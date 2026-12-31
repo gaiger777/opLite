@@ -724,7 +724,11 @@
       "ceph-crush-sync": "Match Ceph CRUSH to the node labels",
       "ceph-key-rotate": "Rotate the Ceph client key",
       "ceph-key-revoke": "Revoke old Ceph client keys",
-      "state-backup": "Back up the cluster state"
+      "state-backup": "Back up the cluster state",
+      "node-restart": "Restart the service on {{target}}",
+      "node-rollback-check": "Check going back a version on {{target}}",
+      "node-standby": "Put {{target}} in standby",
+      "node-wake": "Wake {{target}}"
     },
     "progress": {
       "copyingDisks": "Copying disks {{percent}}% ({{done}}/{{total}} GiB)",
@@ -984,7 +988,22 @@
       "state-backup": "Cluster state backup",
       "vm-os-patch-check": "Check guest OS security updates",
       "vm-os-patch": "Install guest OS patches",
-      "vm-os-patch-many": "Install guest OS patches on several VMs"
+      "vm-os-patch-many": "Install guest OS patches on several VMs",
+      "ceph-crush-sync": "Match Ceph CRUSH",
+      "ceph-key-revoke": "Revoke old Ceph keys",
+      "ceph-key-rotate": "Rotate the Ceph key",
+      "ceph-pool-change": "Change a Ceph pool policy",
+      "node-restart": "Restart node service",
+      "node-rollback-check": "Check going back a version",
+      "node-standby": "Put node in standby",
+      "node-wake": "Wake node",
+      "vm-batch-create": "Create several VMs",
+      "vm-decrypt": "Remove VM encryption",
+      "vm-encrypt": "Encrypt VM",
+      "vm-ft-disable": "Turn off fault tolerance",
+      "vm-ft-protect": "Start fault tolerance",
+      "vm-ft-test-failover": "Test fault tolerance failover",
+      "vm-guest-agent-update": "Update guest agent"
     },
     "took": "Took",
     "filter": {
@@ -1039,6 +1058,8 @@
     "nextPage": "Next page"
   },
   "common": {
+    "resize": "Resize",
+    "resizeHint": "Drag to change the width. Double-click to go back to the original width.",
     "loading": "Loading…",
     "deletedName": "{{name}} (deleted)",
     "copied": "Copied.",

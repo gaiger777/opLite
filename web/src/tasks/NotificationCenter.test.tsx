@@ -457,6 +457,24 @@ describe("bell unread count", () => {
     );
   });
 
+  it("names the rules the cluster made by what they watch, not by their internal name", async () => {
+    const made = {
+      ...alert("warning", "pool/bk"),
+      rule_name: "default-capacity-runway",
+      condition: "capacity_runway",
+    } as AlertView;
+    server.use(
+      http.get(apiUrl("/alerts"), () =>
+        HttpResponse.json({ alerts: [made], unreachable: [], unsupported: [] }),
+      ),
+    );
+    shell();
+    await screen.findByRole("button", { name: /^Tasks and alerts — 1 unread/ });
+    fireEvent.keyDown(document.body, { key: "N", shiftKey: true });
+    const notices = await screen.findByRole("list", { name: /Notifications/ });
+    expect(await within(notices).findByText(/pool\/bk/)).not.toHaveTextContent("default-");
+  });
+
   // 리뷰 1: 경보의 `since`는 조건이 참이 된 때다 — 대기(`for`) 뒤에 울리는 경보는 울릴 때 이미 옛 시각이라, 시각으로 견주면
   // "모두 읽음"(또는 처음 본 때) 뒤에 울린 경보가 영영 숨는다. 경보는 id로 기억한다
   it("still notifies an alert that starts firing after mark-all-read, even though it began before", () => {

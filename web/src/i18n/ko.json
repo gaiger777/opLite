@@ -724,7 +724,11 @@
       "ceph-crush-sync": "Ceph CRUSH를 노드 레이블과 일치",
       "ceph-key-rotate": "Ceph 클라이언트 키 교체",
       "ceph-key-revoke": "이전 Ceph 클라이언트 키 폐기",
-      "state-backup": "클러스터 상태 백업"
+      "state-backup": "클러스터 상태 백업",
+      "node-restart": "{{target}} 서비스 재시작",
+      "node-rollback-check": "{{target}} 이전 버전 복귀 확인",
+      "node-standby": "{{target}} 대기 모드 전환",
+      "node-wake": "{{target}} 깨우기"
     },
     "progress": {
       "copyingDisks": "디스크 복사 {{percent}}% ({{done}}/{{total}} GiB)",
@@ -984,7 +988,22 @@
       "state-backup": "클러스터 상태 백업",
       "vm-os-patch-check": "게스트 OS 보안 업데이트 확인",
       "vm-os-patch": "게스트 OS 패치 설치",
-      "vm-os-patch-many": "여러 VM 게스트 OS 패치 설치"
+      "vm-os-patch-many": "여러 VM 게스트 OS 패치 설치",
+      "ceph-crush-sync": "Ceph CRUSH 위치 맞추기",
+      "ceph-key-revoke": "이전 Ceph 키 폐기",
+      "ceph-key-rotate": "Ceph 키 교체",
+      "ceph-pool-change": "Ceph 풀 정책 변경",
+      "node-restart": "노드 서비스 재시작",
+      "node-rollback-check": "이전 버전 복귀 확인",
+      "node-standby": "노드 대기 모드 전환",
+      "node-wake": "노드 깨우기",
+      "vm-batch-create": "VM 여러 대 생성",
+      "vm-decrypt": "VM 암호화 해제",
+      "vm-encrypt": "VM 암호화",
+      "vm-ft-disable": "무중단 이중화 비활성화",
+      "vm-ft-protect": "무중단 이중화 시작",
+      "vm-ft-test-failover": "무중단 이중화 장애 조치 테스트",
+      "vm-guest-agent-update": "게스트 에이전트 업데이트"
     },
     "took": "소요 시간",
     "filter": {
@@ -1039,6 +1058,8 @@
     "nextPage": "다음 페이지"
   },
   "common": {
+    "resize": "폭 조절",
+    "resizeHint": "끌어서 폭을 조절합니다. 더블클릭하면 원래 폭으로 돌아갑니다.",
     "loading": "불러오는 중…",
     "deletedName": "{{name}} (삭제됨)",
     "copied": "복사했습니다.",

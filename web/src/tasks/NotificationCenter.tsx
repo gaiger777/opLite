@@ -13,6 +13,7 @@ import { ACTION_ICONS } from "@/components/icons";
 import { Stamp } from "@/components/Stamp";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
+import { alertRuleTitle } from "@/dashboard/attentionItems";
 import { errorMessage } from "@/i18n/errors";
 import {
   chunkedSupported,
@@ -318,7 +319,7 @@ function NoticeItems({
         const unread = isUnread(notice);
         const label = notice.task
           ? describeTask(notice.task, t, target(notice.task).name, nodeName)
-          : `${notice.alert!.rule_name} · ${subjectText(notice.alert!.subject)}`;
+          : `${alertRuleTitle(t, notice.alert!.rule_name, notice.alert!.condition)} · ${subjectText(notice.alert!.subject)}`;
         const to = notice.task ? taskHref(notice.task.id) : alertHref(notice.alert!.subject);
         return (
           <li

@@ -10,7 +10,8 @@ import type { Task } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { CopyButton } from "@/components/CopyButton";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { ResizableSheetContent } from "@/components/ResizableSheet";
+import { Sheet, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { diagnoseHref } from "@/diagnose/link";
 import { serverSkew } from "@/fileRestore/fileRestore";
 import { formatTime, uuidTime } from "@/lib/format";
@@ -381,9 +382,9 @@ function OpenTaskDrawer({
     : t("tasks.drawer.title");
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <SheetContent
+      <ResizableSheetContent
+        name="task"
         size="lg"
-        className="overflow-y-auto"
         onCloseAutoFocus={(e) => {
           // 연 곳(링크)이 남아 있으면 그리로, 센터 안의 링크·알림처럼 사라졌으면 알림 종으로
           e.preventDefault();
@@ -397,7 +398,7 @@ function OpenTaskDrawer({
       >
         <SheetTitle className="px-4 pt-4 pr-10 text-lg break-words">{title}</SheetTitle>
         <SheetDescription className="px-4">{t("tasks.drawer.description")}</SheetDescription>
-        <div className="px-4 pb-4">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
           {task ? (
             <TaskDetail task={task} />
           ) : (
@@ -406,7 +407,7 @@ function OpenTaskDrawer({
             </p>
           )}
         </div>
-      </SheetContent>
+      </ResizableSheetContent>
     </Sheet>
   );
 }
