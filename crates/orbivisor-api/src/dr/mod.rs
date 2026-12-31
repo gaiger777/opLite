@@ -12,6 +12,7 @@
 //!   `dr-reprotect-<plan>`(복제 `{remote, pool}`)을 만들거나 바꾼다.
 
 pub(crate) mod protection;
+pub(crate) mod replica;
 pub(crate) mod scheduler;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -57,8 +58,11 @@ use crate::resources::{
     CreateRequest, List, MigratedFromQuery, UpdateRequest, check_name, if_match, lookup,
 };
 use crate::state::AppState;
+use replica::DeleteReplicasQuery;
 
 pub use protection::{DrProtection, DrProtectionConfig};
+pub use replica::agent::{ReplicaAgent, ReplicaAgentConfig};
+pub use replica::keeper::{ReplicaKeeper, ReplicaKeeperConfig};
 pub use scheduler::{DrScheduler, DrSchedulerConfig};
 
 /// 계획된 이전 앞에 운영 쪽(원격)에 닿는지 보는 제한 시간
@@ -222,6 +226,7 @@ pub async fn create_plan(
     state.authorize(&principal, Action::Write, RecoveryPlanSpec::KIND)?;
     let migrated = migrated.check(MigratedFrom::Orbivisor)?;
     require_feature(&state.cluster, DR_PLANS)?;
+    replica::check_feature(&state.cluster, &req.spec)?;
     check_name(&req.name)?;
     audit.detail(format!("dr-plan create {}", req.name));
     check_plan(&state, &req.spec, None, &req.name)?;
@@ -238,24 +243,33 @@ pub async fn create_plan(
 }
 
 /// 계획을 통째로 바꾼다. 도는 실행은 시작한 때의 계획 그대로 간다. 보호 상태는 리더가 곧 다시 센다. 이 계획을 지켜보는
-/// 켠 DR 경보 규칙이 없으면 `warnings`에 적는다.
+/// 켠 DR 경보 규칙이 없으면 `warnings`에 적는다. 복제 시점이 있는 VM을 빼거나 그 풀을 바꾸거나 복제를 끄면 409
+/// `dr_replicas_remain`이고, `delete_replicas=true`면 그 시점과 볼륨을 지운다.
 #[utoipa::path(put, path = "/dr-plans/{key}", tag = "dr",
-    params(("key" = String, Path, description = "id or name"), ("If-Match" = Option<u64>, Header)),
+    params(("key" = String, Path, description = "id or name"), ("If-Match" = Option<u64>, Header), DeleteReplicasQuery),
     request_body = UpdateRequest<RecoveryPlanSpec>,
     responses((status = 200, body = RecoveryPlanWritten), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn update_plan(
     State(state): State<Arc<AppState>>,
     principal: Principal,
     Path(key): Path<String>,
+    Query(query): Query<DeleteReplicasQuery>,
     headers: HeaderMap,
     audit: AuditNote,
     Json(req): Json<UpdateRequest<RecoveryPlanSpec>>,
 ) -> Result<Json<RecoveryPlanWritten>, ApiError> {
     state.authorize(&principal, Action::Write, RecoveryPlanSpec::KIND)?;
     require_feature(&state.cluster, DR_PLANS)?;
+    replica::check_feature(&state.cluster, &req.spec)?;
     let plan = lookup::<RecoveryPlanSpec>(&state.cluster, &key)?;
     audit.detail(format!("dr-plan update {}", plan.name));
     check_plan(&state, &req.spec, Some(plan.id), &plan.name)?;
+    let lost = replica::check_removal(
+        &state.cluster,
+        &plan,
+        Some(&req.spec),
+        query.delete_replicas,
+    )?;
     state
         .cluster
         .update_spec(
@@ -266,6 +280,7 @@ pub async fn update_plan(
             &req.spec,
         )
         .await?;
+    replica::delete_replicas(&state.cluster, &lost, &audit).await?;
     let warnings = alert_warnings(&state, &plan.name);
     Ok(Json(RecoveryPlanWritten {
         plan: lookup::<RecoveryPlanSpec>(&state.cluster, &plan.id.to_string())?,
@@ -275,14 +290,15 @@ pub async fn update_plan(
 
 /// 계획과 그 실행 기록을 지운다. 도는 실행이 있으면 409 `dr_run_active`(취소하고 끝나기를 기다린다), 지난 시험이 남긴 VM·
 /// 거품 네트워크가 있으면 409 `dr_cleanup_required`(먼저 `cleanup` — 기록을 지우면 다시 찾지 못한다). 장애 조치로 만든 VM은
-/// 그대로 둔다.
+/// 그대로 둔다. 복제 시점이 있으면 409 `dr_replicas_remain`이고, `delete_replicas=true`면 그 시점과 볼륨도 지운다.
 #[utoipa::path(delete, path = "/dr-plans/{key}", tag = "dr",
-    params(("key" = String, Path, description = "id or name"), ("If-Match" = Option<u64>, Header)),
+    params(("key" = String, Path, description = "id or name"), ("If-Match" = Option<u64>, Header), DeleteReplicasQuery),
     responses((status = 204, description = "Deleted"), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn delete_plan(
     State(state): State<Arc<AppState>>,
     principal: Principal,
     Path(key): Path<String>,
+    Query(query): Query<DeleteReplicasQuery>,
     headers: HeaderMap,
     audit: AuditNote,
 ) -> Result<StatusCode, ApiError> {
@@ -311,10 +327,12 @@ pub async fn delete_plan(
             ),
         ));
     }
+    let lost = replica::check_removal(&state.cluster, &plan, None, query.delete_replicas)?;
     state
         .cluster
         .delete::<RecoveryPlanSpec>(plan.id, if_match(&headers)?)
         .await?;
+    replica::delete_replicas(&state.cluster, &lost, &audit).await?;
     for run in runs {
         delete_run(&state.cluster, &run).await;
     }

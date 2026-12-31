@@ -260,7 +260,10 @@ pub use ceph::CephPeerSource;
 pub use ceph_agent::CephAgent;
 pub use cluster_upgrades::{UpgradeManager, UpgradeManagerConfig};
 pub use cpu::CpuRefresher;
-pub use dr::{DrProtection, DrProtectionConfig, DrScheduler, DrSchedulerConfig};
+pub use dr::{
+    DrProtection, DrProtectionConfig, DrScheduler, DrSchedulerConfig, ReplicaAgent,
+    ReplicaAgentConfig, ReplicaKeeper, ReplicaKeeperConfig,
+};
 pub use drain::start_drain;
 pub use drift::{DriftChecker, DriftCheckerConfig};
 pub use exec_log::{ExecLogTicker, ExecLogTiming};
@@ -1087,6 +1090,11 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(dr::reprotect_plan))
         .routes(routes!(dr::fence_source))
         .routes(routes!(dr::clear_fence))
+        .routes(routes!(dr::replica::list_dr_replicas))
+        .routes(routes!(dr::replica::get_dr_replica))
+        .routes(routes!(dr::replica::pause_dr_replica))
+        .routes(routes!(dr::replica::resume_dr_replica))
+        .routes(routes!(dr::replica::sync_dr_replica))
         // 복구 시험(계획 108)
         .routes(routes!(
             recovery_checks::list_checks,

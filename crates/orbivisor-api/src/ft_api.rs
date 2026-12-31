@@ -179,7 +179,12 @@ fn touches(vm: &Vm, op: &TaskOp, target: Uuid, volume: Option<&Volume>) -> bool 
     vm.id == target || moved || volume.is_some_and(keeps)
 }
 
-fn volume_of(cluster: &Cluster, op: &TaskOp, target: Uuid) -> Result<Option<Volume>, ClusterError> {
+/// `op`가 읽거나 바꾸는 볼륨(Task의 대상이거나 원본)
+pub(crate) fn volume_of(
+    cluster: &Cluster,
+    op: &TaskOp,
+    target: Uuid,
+) -> Result<Option<Volume>, ClusterError> {
     let id = match op {
         TaskOp::VolumeCopy { source, .. } => *source,
         TaskOp::VolumeSnapshot | TaskOp::VolumeSnapshotDelete => {

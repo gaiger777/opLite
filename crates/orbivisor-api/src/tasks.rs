@@ -225,6 +225,7 @@ pub(crate) async fn create_task_with_id(
     check_shared_disks(cluster, &op, target)?;
     crate::containers::check_op(cluster, &op, target)?;
     crate::ft_api::check_op(cluster, &op, target)?;
+    crate::dr::replica::check_op(cluster, &op, target)?;
     crate::lb_proxy::check_op(cluster, &op, target)?;
     // 템플릿 Task와 새 칸은 옛 노드가 풀지 못한다(계획 58). 경로마다 검증 전에 보지만, 빠뜨린 길이 없게 여기서도 본다.
     if op.needs_templates() {
@@ -2664,6 +2665,8 @@ fn check_deletable(ctx: &Ctx, id: Uuid) -> Result<(), String> {
         if snapshots.iter().any(|s| s.spec.volume == id) {
             return Err(format!("volume {:?} has volume snapshots", volume.name));
         }
+        // 복제의 볼륨에는 복구 지점이 있다(계획 196).
+        crate::dr::replica::check_volume(&ctx.cluster, &volume).map_err(|e| e.message)?;
         // 그새 템플릿이 된 VM의 디스크도 지우지 않는다(다음 배포의 기반이다).
         let (_, vms) = ctx.cluster.list::<VmSpec>().map_err(|e| e.to_string())?;
         if let Some(template) = crate::volumes::template_of(&vms, &volume.name) {

@@ -302,6 +302,7 @@ pub(crate) fn check_new_volume(
             "base is set only by deploying from a template",
         ));
     }
+    crate::dr::replica::check_new(&req.spec)?;
     let pool = find_pool(state, &req.spec.pool)?;
     state
         .authz
@@ -1331,6 +1332,7 @@ pub async fn set_volume_role(
         ));
     }
     if req.image {
+        crate::dr::replica::check_volume(&state.cluster, &volume)?;
         let (_, vms) = state.cluster.list::<VmSpec>()?;
         if let Some(vm) = vms.iter().find(|vm| vm_uses_volume(vm, &volume.name)) {
             return Err(ApiError::conflict(

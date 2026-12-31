@@ -8,8 +8,9 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use http_body_util::{BodyExt, Empty};
+use http_body_util::{BodyExt, Empty, Full};
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
+use hyper::client::conn::http1::SendRequest;
 use hyper::header::{
     ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONNECTION, CONTENT_ENCODING, ETAG, HOST, HeaderMap,
     HeaderValue, IF_NONE_MATCH, UPGRADE,
@@ -145,6 +146,7 @@ fn single_cert(pem: &str) -> Result<CertificateDer<'static>, RemoteError> {
 }
 
 /// 원격 클러스터 하나의 클라이언트. 경로는 `/api/v1` 아래 경로다(예: `/vms`).
+#[derive(Clone)]
 pub struct RemoteClient {
     target: Target,
     config: Arc<ClientConfig>,
@@ -477,6 +479,105 @@ impl RemoteClient {
     }
 }
 
+/// 연결 하나를 이어 쓰는 요청(계획 196 — 작은 구역을 많이 읽을 때 요청마다 TLS를 새로 맺지 않는다). 저장한 토큰은 보내지 않는다.
+pub struct RemoteConnection {
+    target: Target,
+    config: Arc<ClientConfig>,
+    sender: Option<SendRequest<IdleTimeout<Full<Bytes>>>>,
+}
+
+impl RemoteClient {
+    /// 같은 CA만 믿고 토큰 없이 `url`에 붙는 연결. 첫 요청 때 맺는다.
+    pub fn connection(&self, url: &str) -> Result<RemoteConnection, RemoteError> {
+        Ok(RemoteConnection {
+            target: Target::parse(url)?,
+            config: self.config.clone(),
+            sender: None,
+        })
+    }
+}
+
+impl RemoteConnection {
+    /// 2xx의 본문(`limit`까지), 아니면 [`RemoteError::Status`]. 이어 쓰던 연결이 끊겼으면 새로 맺어 한 번 더 보내므로 되풀이해도 되는
+    /// 요청에만 쓴다.
+    pub async fn request(
+        &mut self,
+        method: Method,
+        path_and_query: &str,
+        headers: HeaderMap,
+        body: Bytes,
+        limit: usize,
+        header_timeout: Duration,
+    ) -> Result<Vec<u8>, RemoteError> {
+        let uri = self.target.uri(path_and_query)?;
+        let host = HeaderValue::from_str(&self.target.authority).map_err(invalid)?;
+        let request = || {
+            let (body, method) = (Full::new(body.clone()), method.clone());
+            let mut request = Request::new(IdleTimeout::new(body, None));
+            *request.method_mut() = method;
+            *request.uri_mut() = uri.clone();
+            *request.headers_mut() = headers.clone();
+            request.headers_mut().insert(HOST, host.clone());
+            request
+        };
+        if let Some(mut sender) = self.sender.take()
+            && sender.ready().await.is_ok()
+        {
+            match answer(
+                &mut sender,
+                request(),
+                limit,
+                header_timeout,
+                path_and_query,
+            )
+            .await
+            {
+                Err(RemoteError::Unreachable(_)) => {}
+                done => {
+                    self.sender = done.is_ok().then_some(sender);
+                    return done;
+                }
+            }
+        }
+        let tls = connect(&self.target, self.config.clone()).await?;
+        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
+            .await
+            .map_err(unreachable)?;
+        tokio::spawn(async move {
+            let _ = connection.await;
+        });
+        let done = answer(
+            &mut sender,
+            request(),
+            limit,
+            header_timeout,
+            path_and_query,
+        )
+        .await;
+        self.sender = done.is_ok().then_some(sender);
+        done
+    }
+}
+
+async fn answer(
+    sender: &mut SendRequest<IdleTimeout<Full<Bytes>>>,
+    request: Request<IdleTimeout<Full<Bytes>>>,
+    limit: usize,
+    header_timeout: Duration,
+    what: &str,
+) -> Result<Vec<u8>, RemoteError> {
+    let response = tokio::time::timeout(header_timeout, sender.send_request(request))
+        .await
+        .map_err(|_| unreachable("timed out waiting for a response"))?
+        .map_err(unreachable)?;
+    success(
+        response.map(|body| IdleTimeout::new(body, None)),
+        limit,
+        what,
+    )
+    .await
+}
+
 /// 원격 클러스터와 HTTP Upgrade로 연 날 바이트 연결(계획 90-6 통로)
 pub type RemoteUpgraded = TokioIo<hyper::upgrade::Upgraded>;
 
@@ -557,6 +658,7 @@ impl RemoteClient {
 pub type RemoteBody = IdleTimeout<Incoming>;
 
 /// 연결할 곳
+#[derive(Clone)]
 struct Target {
     /// 연결할 호스트(IPv6 주소는 괄호 없이)
     host: String,

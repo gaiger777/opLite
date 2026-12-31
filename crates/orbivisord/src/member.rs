@@ -313,6 +313,9 @@ struct Services {
     vmware: VmwareScheduler,
     /// 리더가 복구 계획의 보호 상태(RPO)를 센다(계획 76).
     dr_protection: orbivisor_api::DrProtection,
+    dr_replicas: orbivisor_api::ReplicaKeeper,
+    /// 이 노드가 맡은 복제의 회차를 돈다(계획 196).
+    dr_replica_agent: orbivisor_api::ReplicaAgent,
     /// 리더가 DR 실행(시험·장애 조치·뒷정리)을 진행한다(계획 76).
     dr_scheduler: orbivisor_api::DrScheduler,
     recovery_checks: orbivisor_api::RecoveryCheckScheduler,
@@ -445,6 +448,8 @@ impl Services {
         self.replication.shutdown().await;
         self.vmware.shutdown().await;
         self.dr_protection.shutdown().await;
+        self.dr_replicas.shutdown().await;
+        self.dr_replica_agent.shutdown().await;
         self.dr_scheduler.shutdown().await;
         self.recovery_checks.shutdown().await;
         self.upgrades.shutdown().await;
@@ -2138,6 +2143,20 @@ impl Member {
         let dr_protection = on(&rt.work, || {
             orbivisor_api::DrProtection::spawn(state.clone(), Default::default())
         });
+        // 연속 복제: 리더가 계획대로 복제를 두고 맡을 노드를 고른다(계획 196).
+        let dr_replicas = on(&rt.work, || {
+            orbivisor_api::ReplicaKeeper::spawn(state.clone(), Default::default())
+        });
+        let dr_replica_agent = on(&rt.work, || {
+            orbivisor_api::ReplicaAgent::spawn(
+                state.clone(),
+                storage.clone(),
+                orbivisor_api::ReplicaAgentConfig::new(
+                    config.qemu_nbd(),
+                    config.data_dir.join(BACKUP_RUN_DIR),
+                ),
+            )
+        });
         let dr_scheduler = on(&rt.work, || {
             orbivisor_api::DrScheduler::spawn(state.clone(), Default::default())
         });
@@ -2219,6 +2238,8 @@ impl Member {
                 replication,
                 vmware,
                 dr_protection,
+                dr_replicas,
+                dr_replica_agent,
                 dr_scheduler,
                 recovery_checks,
                 upgrades,

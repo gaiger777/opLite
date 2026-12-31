@@ -709,7 +709,7 @@ fn block(
     {
         return Some(StorageBlock::FaultTolerance);
     }
-    if users.iter().any(|vm| !vm.spec.replication.is_empty()) {
+    if v.spec.replica_of.is_some() || users.iter().any(|vm| !vm.spec.replication.is_empty()) {
         return Some(StorageBlock::Replication);
     }
     if v.spec.content == VolumeContent::Rootfs && facts.live {

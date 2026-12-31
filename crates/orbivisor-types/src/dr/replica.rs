@@ -8,11 +8,13 @@ use uuid::Uuid;
 
 use super::{DrPlanError, range};
 use crate::resource::{Kind, Resource, ResourceSpec};
+use crate::snapshot::Consistency;
 
 pub type VmReplica = Resource<VmReplicaSpec, VmReplicaStatus>;
 
-/// 운영 쪽 백업 API에서 복제가 쓰는 사슬
-pub const REPLICA_CHAIN: &str = "dr";
+/// 운영 쪽 백업 API에서 복제가 쓰는 사슬의 머리. 뒤에 복구 클러스터와 계획의 해시가 붙는다: 한 VM을 두 계획이나 두 클러스터가 복제해도
+/// 서로의 기준을 지우지 않는다.
+pub const REPLICA_CHAIN: &str = "dr-";
 /// 회차의 간격(초)
 pub const MIN_INTERVAL_SECS: u64 = 60;
 pub const MAX_INTERVAL_SECS: u64 = 86_400;
@@ -209,10 +211,10 @@ pub struct ReplicaPoint {
     pub id: Uuid,
     /// 운영 쪽에서 시점을 잡은 때(유닉스 초)
     pub at: u64,
-    /// 게스트 파일 시스템을 얼리고 잡았다
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "openapi", schema(default))]
-    pub consistent: bool,
+    /// 켜진 VM의 디스크를 잡은 시점의 일관성. 꺼진 VM이었으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub consistency: Option<Consistency>,
     /// 이 회차에 바뀐 바이트
     pub changed_bytes: u64,
     /// VM 설정의 열쇠([`VmReplicaStatus::settings`])
@@ -287,7 +289,7 @@ mod tests {
             .map(|i| ReplicaPoint {
                 id: Uuid::from_u128(u128::from(i) + 1),
                 at: 1000 * 86_400 + i * every,
-                consistent: true,
+                consistency: None,
                 changed_bytes: 0,
                 settings: "a".into(),
                 suspicious: false,

@@ -1,0 +1,832 @@
+//! 복제 에이전트(계획 196 §2.3): 맡은 복제마다 정한 간격으로 회차를 돈다. 운영 쪽 세션에서 바뀐 곳만 머리에 쓰고, 모든 디스크에 같은
+//! 태그의 스냅샷을 찍어 시점으로 적고, 세션을 commit해 다음 증분의 기준을 남긴다.
+//!
+//! 어디서 끊겨도 앞 시점은 그대로다. 머리는 반쯤 새것일 수 있지만 기준이 그대로라 다음 회차가 같은 구역을 다시 받는다. commit의 답을
+//! 잃으면 다음 회차가 그 세션(`pending`)을 먼저 기준으로 써 본다.
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use orbivisor_cluster::types::Rejection;
+use orbivisor_cluster::{Cluster, ClusterError};
+use orbivisor_driver::Storage;
+use orbivisor_types::cluster::ClusterSpec;
+use orbivisor_types::disk_key::Purpose;
+use orbivisor_types::dr::replica::{
+    ReplicaDisk, ReplicaPhase, ReplicaPoint, ReplicationPolicy, VmReplica, VmReplicaSpec,
+    VmReplicaStatus, due, expired, parse_point_tag, point_tag,
+};
+use orbivisor_types::dr::{RecoveryPlan, RecoveryPlanSpec};
+use orbivisor_types::node::NodeSpec;
+use orbivisor_types::remote::RemoteSpec;
+use orbivisor_types::resource::Resource;
+use orbivisor_types::runtime::ImageFormat;
+use orbivisor_types::storage::{
+    StoragePool, StoragePoolSpec, Volume, VolumePhase, VolumeSpec, pool_usable_on,
+};
+use orbivisor_types::task::{TaskOp, TaskSpec};
+use sha2::{Digest, Sha256};
+use tokio::sync::{oneshot, watch};
+use tokio::task::{JoinHandle, JoinSet};
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+use super::head::{Head, Mode};
+use super::source::{RoundError, SourceSession, Want};
+use crate::backups::now;
+use crate::fleet_tunnel::Bucket;
+use crate::state::AppState;
+use crate::tasks::create_task;
+
+/// 풀이 이만큼(%) 차면 새 시점을 만들지 않고, 더 차면 회차를 돌지 않는다. 가득 찬 thin 풀은 이미 있는 시점까지 망가뜨린다.
+const POOL_NO_POINTS: u64 = 85;
+const POOL_STOP: u64 = 95;
+/// 한 회차에 디스크의 이만큼(%) 넘게 바뀌면 의심하고 그 앞 시점을 지킨다.
+const SUSPICIOUS: u64 = 30;
+const PROTECT_SECS: u64 = 7 * 86_400;
+/// 볼륨을 만들기까지
+const CREATE_WAIT: Duration = Duration::from_secs(600);
+/// 켜지 않은 VM을 다시 견주기까지: 견주는 데 걸린 시간의 이 배수와 이 시간 가운데 긴 것
+const IDLE_FACTOR: u32 = 10;
+const IDLE_MIN: Duration = Duration::from_secs(600);
+/// Raft에 두는 오류·경고 글의 길이
+const MAX_TEXT: usize = 500;
+
+#[derive(Debug, Clone)]
+pub struct ReplicaAgentConfig {
+    pub tick: Duration,
+    /// 동시에 도는 회차
+    pub parallel: usize,
+    /// 회차 중 아직 이 노드가 맡았는지 다시 확인하는 간격
+    pub fence: Duration,
+    pub qemu_nbd: PathBuf,
+    /// 유닉스 소켓을 두는 곳
+    pub run_dir: PathBuf,
+}
+
+impl ReplicaAgentConfig {
+    pub fn new(qemu_nbd: PathBuf, run_dir: PathBuf) -> Self {
+        Self {
+            tick: Duration::from_secs(2),
+            parallel: 4,
+            fence: Duration::from_secs(10),
+            qemu_nbd,
+            run_dir,
+        }
+    }
+}
+
+/// 노드마다 하나. 그 노드가 맡은 복제의 회차를 돈다.
+pub struct ReplicaAgent {
+    shutdown: oneshot::Sender<()>,
+    task: JoinHandle<()>,
+}
+
+impl ReplicaAgent {
+    pub fn spawn(
+        state: Arc<AppState>,
+        storage: Arc<dyn Storage>,
+        config: ReplicaAgentConfig,
+    ) -> Self {
+        let (shutdown, rx) = oneshot::channel();
+        let agent = Arc::new(Agent {
+            state,
+            storage,
+            config,
+            idle: Mutex::default(),
+        });
+        Self {
+            shutdown,
+            task: tokio::spawn(run(agent, rx)),
+        }
+    }
+
+    /// 도는 회차가 다음 구역에서 멈추기를 기다린다.
+    pub async fn shutdown(self) {
+        let _ = self.shutdown.send(());
+        let _ = self.task.await;
+    }
+}
+
+struct Agent {
+    state: Arc<AppState>,
+    storage: Arc<dyn Storage>,
+    config: ReplicaAgentConfig,
+    /// 꺼진 VM의 마지막 견주기(복제 id별)
+    idle: Mutex<HashMap<Uuid, Idle>>,
+}
+
+/// 꺼진 채 바뀌지 않은 VM은 회차마다 디스크를 다 견주지 않는다.
+#[derive(Clone, Copy)]
+struct Idle {
+    /// 견준 때의 운영 쪽 VM revision(켜고 끄거나 되돌리면 바뀐다)
+    revision: u64,
+    at: Instant,
+    took: Duration,
+}
+
+async fn run(agent: Arc<Agent>, mut shutdown: oneshot::Receiver<()>) {
+    let mut interval = tokio::time::interval(agent.config.tick);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let (stop, stopped) = watch::channel(false);
+    let mut rounds = JoinSet::new();
+    let mut running = BTreeSet::new();
+    loop {
+        tokio::select! {
+            _ = &mut shutdown => break,
+            _ = interval.tick() => {}
+            Some(done) = rounds.join_next() => {
+                if let Ok(id) = done {
+                    running.remove(&id);
+                }
+                continue;
+            }
+        }
+        // 회차가 패닉으로 끝났으면 id를 모르므로 다 끝났을 때 비운다.
+        if rounds.is_empty() {
+            running.clear();
+        }
+        let room = agent.config.parallel.saturating_sub(rounds.len());
+        match agent.due(&running) {
+            Ok(due) => {
+                for (replica, policy, plan) in due.into_iter().take(room) {
+                    running.insert(replica.id);
+                    let (agent, stopped) = (agent.clone(), stopped.clone());
+                    rounds.spawn(async move {
+                        agent.round(&replica, &policy, &plan, stopped).await;
+                        replica.id
+                    });
+                }
+            }
+            Err(e) => tracing::warn!(error = %e, "cannot read the replicas"),
+        }
+    }
+    let _ = stop.send(true);
+    while rounds.join_next().await.is_some() {}
+}
+
+impl Agent {
+    /// 이제 돌 회차(오래 기다린 것부터): 복제와 그 규칙, 계획
+    fn due(
+        &self,
+        running: &BTreeSet<Uuid>,
+    ) -> Result<Vec<(VmReplica, ReplicationPolicy, RecoveryPlan)>, ClusterError> {
+        let cluster = &self.state.cluster;
+        let (_, mut replicas) = cluster.list::<VmReplicaSpec>()?;
+        let me = cluster.id().0;
+        replicas.retain(|r| r.spec.node == me && !r.spec.paused && !running.contains(&r.id));
+        if replicas.is_empty() || crate::restore_hold::active(cluster) {
+            return Ok(Vec::new());
+        }
+        replicas.sort_by_key(|r| r.status.last_try);
+        let (_, plans) = cluster.list::<RecoveryPlanSpec>()?;
+        let now = now();
+        Ok(replicas
+            .into_iter()
+            .filter_map(|r| {
+                let plan = plans.iter().find(|p| p.id == r.spec.plan)?;
+                let policy = plan.spec.replication.clone()?;
+                due(&r.status, policy.interval_secs, now).then(|| (r, policy, plan.clone()))
+            })
+            .collect())
+    }
+
+    async fn round(
+        &self,
+        replica: &VmReplica,
+        policy: &ReplicationPolicy,
+        plan: &RecoveryPlan,
+        stop: watch::Receiver<bool>,
+    ) {
+        let started = now();
+        let round = Round {
+            agent: self,
+            id: replica.id,
+            policy,
+            started,
+            began: Instant::now(),
+            bucket: policy
+                .bandwidth_mib
+                .and_then(|mib| Bucket::new(u64::from(mib) << 20)),
+            stop,
+            checked: Mutex::new(Instant::now()),
+        };
+        let (error, stopped) = match round.run(replica, plan).await {
+            Ok(()) => return,
+            // 맡지 않게 된 복제에는 아무것도 적지 않는다.
+            Err(RoundError::Cancelled) => return,
+            Err(RoundError::Retry(e)) => (e, false),
+            Err(RoundError::Stop(e)) => (e, true),
+        };
+        let error = clip(&error);
+        if replica.status.error.as_ref() != Some(&error) {
+            tracing::warn!(vm = %replica.spec.vm, error = %error, "a replication round failed");
+        }
+        let noted = round
+            .update(|s| {
+                s.error = Some(error.clone());
+                s.failures = s.failures.saturating_add(1);
+                s.last_try = Some(started);
+                if stopped {
+                    s.phase = ReplicaPhase::Failed;
+                }
+            })
+            .await;
+        if let Err(e) = noted {
+            tracing::warn!(vm = %replica.spec.vm, error = %e, "cannot record a failed replication round");
+        }
+    }
+}
+
+/// 도는 회차 하나
+pub(super) struct Round<'a> {
+    agent: &'a Agent,
+    /// `VmReplica`의 id
+    id: Uuid,
+    policy: &'a ReplicationPolicy,
+    /// 시작한 때(유닉스 초). 시점을 잡기 전이므로 시점의 때로 적어도 더 새것으로 보이지 않는다.
+    started: u64,
+    began: Instant,
+    bucket: Option<Bucket>,
+    stop: watch::Receiver<bool>,
+    checked: Mutex<Instant>,
+}
+
+/// 이 회차가 쓸 머리 하나
+struct Target<'a> {
+    head: Head<'a>,
+    /// 이 회차가 만들었다
+    fresh: bool,
+    /// 이 회차가 늘렸다
+    grown: bool,
+}
+
+impl Round<'_> {
+    fn cluster(&self) -> &Cluster {
+        &self.agent.state.cluster
+    }
+
+    /// 이 노드가 아직 맡았으면 지금의 복제. 옮겨졌거나 멈췄거나 없어졌으면 [`RoundError::Cancelled`].
+    fn replica(&self) -> Result<VmReplica, RoundError> {
+        match self
+            .cluster()
+            .get::<VmReplicaSpec>(self.id)
+            .map_err(retry)?
+        {
+            Some(r) if r.spec.node == self.cluster().id().0 && !r.spec.paused => Ok(r),
+            _ => Err(RoundError::Cancelled),
+        }
+    }
+
+    /// 계속해도 되는지. 다른 노드로 옮겨진 뒤에도 쓰면 두 노드가 같은 머리에 쓰므로, 과반수에 닿지 못해도 멈춘다. 옮기기는 노드가
+    /// 오프라인이 된 뒤 [`ReplicaKeeperConfig::offline_grace`](super::keeper::ReplicaKeeperConfig)를 기다리므로 그보다 훨씬 먼저 멈춘다.
+    pub async fn check(&self) -> Result<(), RoundError> {
+        if *self.stop.borrow() {
+            return Err(RoundError::Cancelled);
+        }
+        if self.checked.lock().unwrap().elapsed() < self.agent.config.fence {
+            return Ok(());
+        }
+        self.confirm().await
+    }
+
+    async fn confirm(&self) -> Result<(), RoundError> {
+        self.cluster()
+            .read_index(Duration::from_secs(5))
+            .await
+            .map_err(retry)?;
+        self.replica()?;
+        *self.checked.lock().unwrap() = Instant::now();
+        Ok(())
+    }
+
+    /// 대역 한도가 있으면 `n`바이트를 받아도 될 때까지 기다린다.
+    pub async fn pace(&self, n: usize) {
+        if let Some(bucket) = &self.bucket {
+            bucket.take(n).await;
+        }
+    }
+
+    /// 상태를 읽어 `change`로 바꾼다. 그사이 다른 쪽이 썼으면 다시 읽는다.
+    async fn update(&self, change: impl Fn(&mut VmReplicaStatus)) -> Result<(), RoundError> {
+        loop {
+            let replica = self.replica()?;
+            let mut status = replica.status.clone();
+            change(&mut status);
+            let written = self
+                .cluster()
+                .update_status_checked::<VmReplicaSpec>(self.id, replica.revision, &status)
+                .await;
+            match written {
+                Ok(_) => return Ok(()),
+                Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => continue,
+                Err(e) => return Err(retry(e)),
+            }
+        }
+    }
+
+    async fn run(&self, replica: &VmReplica, plan: &RecoveryPlan) -> Result<(), RoundError> {
+        self.confirm().await?;
+        let source = &plan.spec.source;
+        let remote = self
+            .cluster()
+            .get_by_name::<RemoteSpec>(source)
+            .map_err(retry)?
+            .ok_or_else(|| {
+                RoundError::Stop(format!(
+                    "remote {source:?} is not registered; register the source cluster again"
+                ))
+            })?;
+        let pool = self.pool(&replica.spec.pool)?;
+        let used = self.used_percent(&pool).await?;
+        if used >= POOL_STOP {
+            return Err(RoundError::Retry(format!(
+                "storage pool {:?} is {used}% full; replication waits below {POOL_STOP}% so that the recovery points it holds stay intact",
+                pool.name
+            )));
+        }
+        let (_, info) = self.cluster().list::<ClusterSpec>().map_err(retry)?;
+        let chain = super::chain(info.first().map_or(Uuid::nil(), |c| c.id), &plan.name);
+        let session = self.open(&remote.spec, replica, &chain).await?;
+        let done = self.copy(&session, &pool, used).await;
+        if let Err(e) = &done {
+            tracing::debug!(vm = %replica.spec.vm, session = %session.id, error = %e, "closing the backup session of a failed round");
+            session.abort().await;
+        }
+        done
+    }
+
+    fn pool(&self, name: &str) -> Result<StoragePool, RoundError> {
+        let pool = self
+            .cluster()
+            .get_by_name::<StoragePoolSpec>(name)
+            .map_err(retry)?
+            .ok_or_else(|| RoundError::Stop(format!("storage pool {name:?} not found")))?;
+        let node = self
+            .cluster()
+            .get::<NodeSpec>(self.cluster().id().0)
+            .map_err(retry)?;
+        match node.is_some_and(|n| pool_usable_on(&pool, &n)) {
+            true => Ok(pool),
+            false => Err(RoundError::Retry(format!(
+                "storage pool {name:?} is not ready on this node"
+            ))),
+        }
+    }
+
+    async fn used_percent(&self, pool: &StoragePool) -> Result<u64, RoundError> {
+        let c = self.agent.storage.capacity(pool).await.map_err(retry)?;
+        let used = c.total_bytes.saturating_sub(c.available_bytes);
+        Ok(u64::try_from(u128::from(used) * 100 / u128::from(c.total_bytes.max(1))).unwrap_or(100))
+    }
+
+    /// 앞 회차가 commit한 세션부터 이어 본다. commit했는지 모르는 것(`pending`)이 기준이 되지 않으면 그 앞 것으로 다시 연다.
+    async fn open(
+        &self,
+        remote: &RemoteSpec,
+        replica: &VmReplica,
+        chain: &str,
+    ) -> Result<SourceSession, RoundError> {
+        let status = &replica.status;
+        let mut want = Want {
+            vm: &replica.spec.vm,
+            known: status.source_vm,
+            since: status.pending.or(status.checkpoint),
+            chain,
+            quiesce: self.policy.quiesce,
+        };
+        let session = SourceSession::open(remote, &want).await?;
+        if session.info.incremental || status.pending.is_none() || status.checkpoint.is_none() {
+            return Ok(session);
+        }
+        session.close().await?;
+        want.since = status.checkpoint;
+        SourceSession::open(remote, &want).await
+    }
+
+    async fn copy(
+        &self,
+        session: &SourceSession,
+        pool: &StoragePool,
+        used: u64,
+    ) -> Result<(), RoundError> {
+        let info = &session.info;
+        let mut warnings: Vec<String> = info.warning.iter().cloned().collect();
+        let encrypted = info.disks.iter().any(|d| d.encrypted);
+        let mut targets = Vec::new();
+        for d in &info.disks {
+            let target = self
+                .target(pool, Some(d.volume_id), d.size, d.encrypted)
+                .await?;
+            targets.push(target);
+        }
+        // 켜진 적 없이 그대로인 꺼진 VM은 다시 견주지 않는다.
+        let stopped = info.checkpoint.is_none();
+        let known = self.agent.idle.lock().unwrap().get(&self.id).copied();
+        let same = stopped
+            && known.is_some_and(|k| {
+                session.revision == Some(k.revision)
+                    && k.at.elapsed() < (k.took * IDLE_FACTOR).max(IDLE_MIN)
+            });
+        let (mut changed, mut received, mut size) = (0, 0, 0);
+        for (i, t) in targets.iter().enumerate() {
+            size += session.size(i);
+            let zeroed = self.reads_zero(pool, &t.head.volume).await?;
+            let mode = match (t.fresh, t.grown) {
+                (true, _) if zeroed => Mode::Seed,
+                (false, false) if same => continue,
+                (false, grown) if info.incremental && (!grown || zeroed) => Mode::Changed,
+                _ => Mode::Compare,
+            };
+            let done = t.head.sync(self, session, i, mode).await?;
+            received += done.received;
+            // 처음 채우는 것은 바뀐 것이 아니다.
+            if !t.fresh {
+                changed += done.changed;
+            }
+        }
+        if !info.firmware.is_empty() {
+            let blob = firmware(session).await?;
+            let target = self
+                .target(pool, None, blob.len() as u64, encrypted)
+                .await?;
+            target.head.write(&blob).await?;
+            targets.push(target);
+        }
+        if session
+            .settings
+            .get("encryption")
+            .is_some_and(|e| !e.is_null())
+            && !info.firmware.iter().any(|f| f == "tpm")
+        {
+            warnings.push(
+                "the vTPM state is locked with a key of the source cluster and is not replicated; have the recovery key of the guest's disk encryption at hand"
+                    .into(),
+            );
+        }
+
+        self.confirm().await?;
+        let point = match used >= POOL_NO_POINTS {
+            true => {
+                warnings.push(format!(
+                    "storage pool {:?} is {used}% full; the replica is updated but no new recovery point is made at {POOL_NO_POINTS}% or more",
+                    pool.name
+                ));
+                None
+            }
+            false => {
+                self.snapshot(session.id, &targets).await?;
+                Some(ReplicaPoint {
+                    id: session.id,
+                    at: self.started,
+                    consistency: info.consistency,
+                    changed_bytes: changed,
+                    settings: settings_key(&session.settings),
+                    suspicious: u128::from(changed) * 100
+                        > u128::from(size) * u128::from(SUSPICIOUS),
+                    keep_until: None,
+                })
+            }
+        };
+        // commit보다 먼저 적는다: 여기서 운영 쪽을 잃어도 방금 만든 시점은 남는다.
+        self.update(|s| {
+            s.source_vm = Some(session.vm);
+            s.pending = info.checkpoint;
+            if let Some(p) = &point {
+                if p.suspicious
+                    && let Some(last) = s.points.last_mut()
+                {
+                    last.keep_until = Some(self.started + PROTECT_SECS);
+                }
+                s.settings
+                    .insert(p.settings.clone(), session.settings.clone());
+                s.points.push(p.clone());
+            }
+        })
+        .await?;
+        session.commit().await?;
+        if stopped
+            && let Some(revision) = session.revision
+            && !same
+        {
+            let took = self.began.elapsed();
+            let idle = Idle {
+                revision,
+                at: Instant::now(),
+                took,
+            };
+            self.agent.idle.lock().unwrap().insert(self.id, idle);
+        }
+        let warning = (!warnings.is_empty()).then(|| clip(&warnings.join("; ")));
+        self.update(|s| {
+            // 꺼진 VM의 세션은 기준을 남기지 않는다. 앞 기준이 살아 있으면 그 뒤 바뀐 것을 다 알려 주므로 그대로 쓴다.
+            if info.checkpoint.is_some() {
+                s.checkpoint = info.checkpoint;
+            }
+            s.pending = None;
+            let old = expired(&s.points, &self.policy.keep, &[], now());
+            s.points.retain(|p| !old.contains(&p.id));
+            let used: BTreeSet<&String> = s.points.iter().map(|p| &p.settings).collect();
+            s.settings.retain(|k, _| used.contains(k));
+            s.phase = match s.points.is_empty() {
+                true => ReplicaPhase::Seeding,
+                false => ReplicaPhase::Ready,
+            };
+            s.error = None;
+            s.warning = warning.clone();
+            s.failures = 0;
+            s.last_try = Some(self.started);
+            s.last_secs = Some(self.began.elapsed().as_secs());
+            s.last_bytes = Some(received);
+            s.full_reason = info.full_reason.as_deref().map(clip);
+        })
+        .await?;
+        let sources = info.disks.iter().map(|d| Some(d.volume_id)).chain([None]);
+        if let Err(e) = self.sweep(pool, &sources.collect::<Vec<_>>()).await {
+            tracing::warn!(error = %e, "cannot remove old recovery points of a replica");
+        }
+        Ok(())
+    }
+
+    /// 새로 만들었거나 늘린 곳이 0으로 읽히는지. LUKS raw 볼륨은 쓰지 않은 곳을 풀어 읽으므로 0이 아니다.
+    async fn reads_zero(&self, pool: &StoragePool, volume: &Volume) -> Result<bool, RoundError> {
+        if volume.spec.encryption.is_some() && volume.spec.format == ImageFormat::Raw {
+            return Ok(false);
+        }
+        self.agent
+            .storage
+            .target_reads_zero(pool)
+            .await
+            .map_err(retry)
+    }
+
+    /// 운영 쪽 볼륨 `source`(없으면 펌웨어 상태)의 머리. 없으면 만들고 `size`보다 작으면 늘린다.
+    async fn target<'s>(
+        &'s self,
+        pool: &'s StoragePool,
+        source: Option<Uuid>,
+        size: u64,
+        encrypted: bool,
+    ) -> Result<Target<'s>, RoundError> {
+        let size = size.next_multiple_of(1 << 20);
+        let id = self.volume_id(source).await?;
+        let (mut volume, fresh) = match self.volume(id)? {
+            Some(v) if v.status.phase == VolumePhase::Ready => (v, false),
+            _ => (self.create(pool, id, size, encrypted).await?, true),
+        };
+        let grown = volume.spec.size_bytes < size;
+        if grown {
+            volume = self.grow(pool, volume, size).await?;
+        }
+        let keys = self.agent.state.keys.as_ref();
+        let key = orbivisor_reconciler::resolve::volume_secret(Some(keys as _), &volume)
+            .map_err(retry)?;
+        let storage = self.agent.storage.as_ref();
+        if !storage.supports_snapshots(pool, volume.spec.format) {
+            return Err(RoundError::Stop(format!(
+                "storage pool {:?} cannot keep recovery points; choose another pool for the plan",
+                pool.name
+            )));
+        }
+        Ok(Target {
+            head: Head {
+                storage,
+                qemu_nbd: &self.agent.config.qemu_nbd,
+                socket: self
+                    .agent
+                    .config
+                    .run_dir
+                    .join(format!("drr-{}.sock", id.simple())),
+                pool,
+                volume,
+                key,
+            },
+            fresh,
+            grown,
+        })
+    }
+
+    fn volume(&self, id: Uuid) -> Result<Option<Volume>, RoundError> {
+        self.cluster().get::<VolumeSpec>(id).map_err(retry)
+    }
+
+    /// 머리의 볼륨 id. 볼륨을 만들기 전에 복제에 적으므로, 만들다 끊겨도 다음 회차가 같은 것을 이어 만든다.
+    async fn volume_id(&self, source: Option<Uuid>) -> Result<Uuid, RoundError> {
+        loop {
+            let replica = self.replica()?;
+            if let Some(d) = replica.spec.volumes.iter().find(|d| d.source == source) {
+                return Ok(d.volume);
+            }
+            let mut spec = replica.spec.clone();
+            spec.volumes.push(ReplicaDisk {
+                source,
+                volume: Uuid::now_v7(),
+            });
+            self.set_spec(&replica, &spec).await?;
+        }
+    }
+
+    /// 그사이 바뀌었으면 아무것도 하지 않는다(부르는 쪽이 다시 읽는다).
+    async fn set_spec(&self, replica: &VmReplica, spec: &VmReplicaSpec) -> Result<(), RoundError> {
+        let written = self
+            .cluster()
+            .update_spec(
+                self.id,
+                Some(replica.revision),
+                replica.labels.clone(),
+                spec,
+            )
+            .await;
+        match written {
+            Ok(_) | Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => Ok(()),
+            Err(e) => Err(retry(e)),
+        }
+    }
+
+    async fn create(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        size: u64,
+        encrypted: bool,
+    ) -> Result<Volume, RoundError> {
+        let state = &self.agent.state;
+        if self.volume(id)?.is_none() {
+            let encryption = match encrypted {
+                false => None,
+                true => {
+                    let provider = crate::encryption::provider(state, "").map_err(|_| {
+                        RoundError::Stop(
+                            "the disks of this VM are encrypted; set up a default key provider on this cluster first".into(),
+                        )
+                    })?;
+                    let key = crate::encryption::fresh(state, &provider, id, Purpose::Disk).await;
+                    Some(key.map_err(|e| RoundError::Retry(e.message))?)
+                }
+            };
+            let vm: String = self.replica()?.spec.vm.chars().take(40).collect();
+            let mut volume: Volume = Resource::new(
+                format!("{vm}-dr-{}", &id.simple().to_string()[20..]),
+                VolumeSpec {
+                    pool: pool.name.clone(),
+                    size_bytes: size,
+                    format: crate::volumes::pool_default(&state.cluster, pool).map_err(retry)?,
+                    content: Default::default(),
+                    base: None,
+                    encryption,
+                    shared: false,
+                    replica_of: Some(self.id),
+                },
+            );
+            volume.id = id;
+            volume.status.node = Some(state.cluster.id().0);
+            state.cluster.create(&volume).await.map_err(retry)?;
+        }
+        let me = self.cluster().id().0;
+        let task = create_task(self.cluster(), TaskOp::VolumeCreate, id, me)
+            .await
+            .map_err(|e| RoundError::Retry(e.message))?;
+        let until = Instant::now() + CREATE_WAIT;
+        loop {
+            if let Some(v) = self.volume(id)?
+                && v.status.phase == VolumePhase::Ready
+            {
+                return Ok(v);
+            }
+            let now = self.cluster().get::<TaskSpec>(task.id).map_err(retry)?;
+            if now.is_none_or(|t| t.status.state.is_finished() && t.status.error.is_some())
+                || Instant::now() > until
+            {
+                return Err(RoundError::Retry(format!(
+                    "cannot create a replica volume in storage pool {:?}; see task {}",
+                    pool.name, task.id
+                )));
+            }
+            self.check().await?;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    async fn grow(
+        &self,
+        pool: &StoragePool,
+        volume: Volume,
+        size: u64,
+    ) -> Result<Volume, RoundError> {
+        let failed =
+            |e: String| RoundError::Retry(format!("cannot grow volume {:?}: {e}", volume.name));
+        let storage = &self.agent.storage;
+        let (id, format) = (volume.id, volume.spec.format);
+        storage
+            .resize_volume(pool, id, format, size)
+            .await
+            .map_err(|e| failed(e.to_string()))?;
+        let mut volume = volume.clone();
+        volume.spec.size_bytes = storage
+            .volume_info(pool, id, format)
+            .await
+            .map_or(size, |i| i.virtual_bytes);
+        self.cluster()
+            .update_spec(id, None, volume.labels.clone(), &volume.spec)
+            .await
+            .map_err(|e| failed(e.to_string()))?;
+        Ok(volume)
+    }
+
+    /// 모든 머리에 시점 `id`의 스냅샷을 찍는다. 하나라도 찍지 못하면 찍은 것을 지운다.
+    async fn snapshot(&self, id: Uuid, targets: &[Target<'_>]) -> Result<(), RoundError> {
+        let (storage, tag) = (&self.agent.storage, point_tag(id));
+        for (i, t) in targets.iter().enumerate() {
+            let (pool, v) = (t.head.pool, &t.head.volume);
+            let made = storage
+                .snapshot_create(pool, v.id, v.spec.format, &tag)
+                .await;
+            let Err(e) = made else { continue };
+            for t in &targets[..=i] {
+                let v = &t.head.volume;
+                let gone = storage
+                    .snapshot_delete(pool, v.id, v.spec.format, &tag)
+                    .await;
+                if let Err(e) = gone {
+                    tracing::warn!(volume = %v.name, error = %e, "cannot remove an unfinished recovery point");
+                }
+            }
+            return Err(RoundError::Retry(format!(
+                "cannot take a snapshot of volume {:?}: {e}",
+                v.name
+            )));
+        }
+        Ok(())
+    }
+
+    /// 시점에 없는 스냅샷(지난 시점, 끊긴 회차)을 지운다. 운영 쪽에서 뺀 디스크(`sources`에 없음)는 담은 시점이 다 지났을 때 복제에서
+    /// 빼고, 그 볼륨은 리더가 치운다([`super::keeper`]).
+    async fn sweep(&self, pool: &StoragePool, sources: &[Option<Uuid>]) -> Result<(), RoundError> {
+        let storage = &self.agent.storage;
+        let replica = self.replica()?;
+        let mut spec = replica.spec.clone();
+        for d in &replica.spec.volumes {
+            let Some(v) = self.volume(d.volume)? else {
+                continue;
+            };
+            let tags = storage.snapshot_tags(pool, v.id, v.spec.format).await;
+            let mut points = 0;
+            for tag in tags.map_err(retry)? {
+                let Some(id) = parse_point_tag(&tag) else {
+                    continue;
+                };
+                if replica.status.points.iter().any(|p| p.id == id) {
+                    points += 1;
+                    continue;
+                }
+                storage
+                    .snapshot_delete(pool, v.id, v.spec.format, &tag)
+                    .await
+                    .map_err(retry)?;
+            }
+            if points == 0 && !sources.contains(&d.source) {
+                spec.volumes.retain(|other| other.volume != d.volume);
+            }
+        }
+        match spec == replica.spec {
+            true => Ok(()),
+            false => self.set_spec(&replica, &spec).await,
+        }
+    }
+}
+
+/// 펌웨어 볼륨의 내용: `[머리 길이 u64 LE][머리 JSON: [[이름, 길이], …]][내용 …]`
+async fn firmware(session: &SourceSession) -> Result<Zeroizing<Vec<u8>>, RoundError> {
+    let mut files = Vec::new();
+    for name in &session.info.firmware {
+        files.push((name, session.firmware(name).await?));
+    }
+    let head: Vec<(&String, usize)> = files.iter().map(|(n, b)| (*n, b.len())).collect();
+    let head = serde_json::to_vec(&head).map_err(retry)?;
+    let len = 8 + head.len() + files.iter().map(|(_, b)| b.len()).sum::<usize>();
+    // 다시 잡으며 비밀을 남기지 않게 한 번에 잡는다.
+    let mut out = Zeroizing::new(Vec::with_capacity(len));
+    out.extend((head.len() as u64).to_le_bytes());
+    out.extend(head);
+    for (_, bytes) in &files {
+        out.extend_from_slice(bytes);
+    }
+    Ok(out)
+}
+
+/// VM 설정의 열쇠. 같은 설정은 한 번만 둔다.
+fn settings_key(settings: &serde_json::Value) -> String {
+    hex::encode(&Sha256::digest(settings.to_string())[..8])
+}
+
+fn retry(e: impl std::fmt::Display) -> RoundError {
+    RoundError::Retry(e.to_string())
+}
+
+/// 운영 쪽이 준 글이 섞이므로 길이를 막고 제어 문자를 뺀다.
+fn clip(text: &str) -> String {
+    let text = text.chars().map(|c| if c.is_control() { ' ' } else { c });
+    text.take(MAX_TEXT).collect()
+}

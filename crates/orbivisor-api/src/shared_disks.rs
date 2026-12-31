@@ -69,6 +69,7 @@ pub async fn set_volume_shared(
     if volume.spec.shared == req.shared {
         return Ok(Json(redacted(volume)));
     }
+    crate::dr::replica::check_volume(&state.cluster, &volume)?;
     let (_, vms) = state.cluster.list::<VmSpec>()?;
     let users: Vec<&Vm> = vms
         .iter()

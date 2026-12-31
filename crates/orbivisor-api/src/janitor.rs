@@ -25,6 +25,7 @@ use orbivisor_types::backup::{Backup, BackupPhase, BackupSpec};
 use orbivisor_types::backup_store::BackupStoreSpec;
 use orbivisor_types::clock::{Clock, SystemClock};
 use orbivisor_types::cpu::{CpuCatalog, CpuCatalogSpec};
+use orbivisor_types::dr::replica::REPLICA_CHAIN;
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::snapshot::{Snapshot, SnapshotPhase, SnapshotSpec};
 use orbivisor_types::task::{Task, TaskFailure, TaskOp, TaskSpec, TaskState, TaskStatus};
@@ -59,6 +60,10 @@ pub struct ClusterJanitorConfig {
     /// 만든 시각은 UUIDv7 id의 시각이다.
     pub receiving_max_age: Duration,
 }
+
+/// 다른 클러스터의 연속 복제가 연 백업 세션(계획 196)은 성공하고 이만큼 지나면 지운다. VM마다 분마다 하나씩 생겨 사람이 볼 Task를 밀어낸다.
+/// 실패한 것은 다른 Task처럼 남긴다.
+const REPLICA_SESSION_KEEP: Duration = Duration::from_secs(60);
 
 /// 한 tick에 지우는 끝난 Task의 최대 수. 나머지는 다음 tick에 지운다.
 const TASK_DELETES_PER_TICK: usize = 200;
@@ -292,7 +297,13 @@ fn expired_tasks(
         .iter()
         .take_while(|(at, _)| now.duration_since(*at).unwrap_or_default() > config.task_max_age)
         .count();
-    let settled = |t: &Task| instant.duration_since(seen.finished[&t.id]) >= config.finished_grace;
+    let since = |t: &Task| instant.duration_since(seen.finished[&t.id]);
+    let settled = |t: &Task| since(t) >= config.finished_grace;
+    let replicated = |t: &Task| {
+        matches!(&t.spec.op, TaskOp::BackupApiSession { chain: Some(c), .. } if c.starts_with(REPLICA_CHAIN))
+            && t.status.state == TaskState::Succeeded
+            && since(t) >= REPLICA_SESSION_KEEP
+    };
     // 볼륨마다 마지막 디스크 이동은 개수가 넘어도 하루 동안 남긴다: 스토리지 균형(계획 192)이 방금 옮긴 디스크를 알아본다.
     let moved: HashMap<Uuid, Uuid> = finished
         .iter()
@@ -306,7 +317,9 @@ fn expired_tasks(
     finished
         .iter()
         .enumerate()
-        .filter(|(i, (_, t))| (*i < old || (*i < over && !kept(t))) && settled(t))
+        .filter(|(i, (_, t))| {
+            replicated(t) || ((*i < old || (*i < over && !kept(t))) && settled(t))
+        })
         .take(limit)
         .map(|(_, (_, t))| Action::DeleteTask {
             id: t.id,
@@ -1099,6 +1112,41 @@ mod tests {
         assert_eq!(at(t0 + 2 * FINISHED_GRACE, tasks), vec![delete(&old)]);
         assert!(seen.finished.contains_key(&old.id));
         assert!(!seen.finished.contains_key(&older.id));
+    }
+
+    #[test]
+    fn finished_replica_sessions_go_after_a_minute() {
+        let now = SystemTime::now();
+        let session = |chain: Option<&str>, state| {
+            let mut t = task_made(now, Duration::from_secs(5), state);
+            t.spec.op = TaskOp::BackupApiSession {
+                mode: orbivisor_types::backup_api::SessionMode::Read,
+                since: None,
+                quiesce: false,
+                lease_s: 600,
+                ticket_sha256: String::new(),
+                chain: chain.map(Into::into),
+                firmware: false,
+            };
+            t
+        };
+        let done = session(Some("dr-1f0c2a9b7d3e"), TaskState::Succeeded);
+        let tasks = [
+            done.clone(),
+            session(Some("dr-1f0c2a9b7d3e"), TaskState::Failed),
+            session(Some("dr-1f0c2a9b7d3e"), TaskState::Running),
+            session(Some("nightly"), TaskState::Succeeded),
+            session(None, TaskState::Succeeded),
+        ];
+        let mut seen = Seen::default();
+        let t0 = Instant::now();
+        let mut at = |secs| {
+            let instant = t0 + Duration::from_secs(secs);
+            expired_tasks(now, instant, &CONFIG, &tasks, &mut seen, 200)
+        };
+        assert_eq!(at(0), vec![]);
+        assert_eq!(at(59), vec![]);
+        assert_eq!(at(60), vec![delete(&done)]);
     }
 
     /// 볼륨마다 마지막 디스크 이동은 개수가 넘어도 하루 동안 남는다(스토리지 균형이 방금 옮긴 디스크를 알아본다 — 계획 192).

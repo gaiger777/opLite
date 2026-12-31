@@ -632,6 +632,7 @@ pub(crate) fn prepare_with(
         }
         crate::containers::check_volume(spec, volume)?;
         crate::ft_api::check_attach(&inv.vms, volume)?;
+        crate::dr::replica::check_volume(&state.cluster, volume)?;
         if volume.status.phase != VolumePhase::Ready {
             return Err(ApiError::conflict(
                 "volume_not_ready",

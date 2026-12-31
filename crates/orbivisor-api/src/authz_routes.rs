@@ -1157,6 +1157,23 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         "/dr-plans/{key}/actions/clear-fence",
         Root(ClusterAdmin),
     ),
+    ("GET", "/dr-replicas", Root(ClusterRead)),
+    ("GET", "/dr-replicas/{key}", Root(ClusterRead)),
+    (
+        "POST",
+        "/dr-replicas/{key}/actions/pause",
+        Root(ClusterAdmin),
+    ),
+    (
+        "POST",
+        "/dr-replicas/{key}/actions/resume",
+        Root(ClusterAdmin),
+    ),
+    (
+        "POST",
+        "/dr-replicas/{key}/actions/sync",
+        Root(ClusterAdmin),
+    ),
     ("GET", "/vmware-vms", Root(SystemRead)),
     ("GET", "/vmware-vms/{key}", Root(SystemRead)),
     ("POST", "/vmware-vms/{key}/retry", Root(VmCreate)),
