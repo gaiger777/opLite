@@ -21,10 +21,10 @@ use orbivisor_types::authz::Privilege;
 use orbivisor_types::backup_api::{
     DataDisk, DataInfo, EXTENT_PAGE, ExtentKind, ExtentPage, FinishSession, LABEL_CHECKPOINT,
     LABEL_CLOSE, LABEL_RESULT, MAX_TRANSFER, OpenBackupSession, OpenRestoreSession, SessionMode,
-    SessionOpened, SessionState, SessionView, TICKET_HEADER, ZeroRange, clip_extents, lease,
-    parse_content_range, parse_range, ticket_digest, ticket_matches,
+    SessionOpened, SessionState, SessionView, TICKET_HEADER, ZeroRange, check_chain, clip_extents,
+    lease, parse_content_range, parse_range, ticket_digest, ticket_matches,
 };
-use orbivisor_types::node::{BACKUP_API, NodeSpec};
+use orbivisor_types::node::{BACKUP_API, DR_REPLICATION, NodeSpec};
 use orbivisor_types::storage::{VolumeSpec, is_shared, pool_usable_on};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState};
 use orbivisor_types::vm::VmSpec;
@@ -354,6 +354,10 @@ fn view_of(state: &AppState, task: &Task) -> SessionView {
             .get(LABEL_CHECKPOINT)
             .and_then(|s| s.parse().ok()),
         error: task.status.error.clone(),
+        chain: match &task.spec.op {
+            TaskOp::BackupApiSession { chain, .. } => chain.clone(),
+            _ => None,
+        },
         opened_by: owner_of(task),
     }
 }
@@ -415,7 +419,7 @@ fn opened(state: &AppState, task: &Task, ticket: String, lease_s: u32) -> Sessio
 }
 
 /// 읽기(백업) 세션을 연다(§5). 실행 중인 VM은 그 노드에서 fleecing으로, 꺼진 VM은 읽기 전용으로 디스크를 연다. `since`가
-/// 그 VM의 마지막 체크포인트면 증분이다. 답의 `ticket`은 다시 보이지 않는다. 기능 `backup-api`가 없는 노드가 있으면 409
+/// 그 VM의(사슬 `chain`의) 마지막 체크포인트면 증분이다. 답의 `ticket`은 다시 보이지 않는다. 기능 `backup-api`가 없는 노드가 있으면 409
 /// `cluster_upgrading`, 시작·정지·이주 중이면 409 `vm_busy`.
 #[utoipa::path(post, path = "/vms/{key}/backup-sessions", tag = "backup-api",
     params(("key" = String, Path, description = "VM id or name")),
@@ -429,6 +433,10 @@ pub async fn open_backup_session(
     Json(req): Json<OpenBackupSession>,
 ) -> Result<(StatusCode, Json<SessionOpened>), ApiError> {
     require_feature(&state.cluster, BACKUP_API)?;
+    if let Some(chain) = &req.chain {
+        check_chain(chain).map_err(ApiError::bad_request)?;
+        require_feature(&state.cluster, DR_REPLICATION)?;
+    }
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;
     crate::containers::refuse(&vm, "backup API sessions")?;
     let lease_s = lease(req.lease_s).map_err(ApiError::bad_request)?;
@@ -453,10 +461,13 @@ pub async fn open_backup_session(
     )?;
     let ticket = crate::auth::random_hex(32);
     audit.detail(format!(
-        "backup-session open {}{}",
+        "backup-session open {}{}{}",
         vm.name,
         req.since
-            .map_or_else(String::new, |s| format!(" since {s}"))
+            .map_or_else(String::new, |s| format!(" since {s}")),
+        req.chain
+            .as_ref()
+            .map_or_else(String::new, |c| format!(" chain {c}"))
     ));
     let task = create_task(
         &state.cluster,
@@ -466,6 +477,7 @@ pub async fn open_backup_session(
             quiesce: req.quiesce.unwrap_or(true),
             lease_s,
             ticket_sha256: ticket_digest(&ticket),
+            chain: req.chain,
         },
         vm.id,
         node,
@@ -513,6 +525,7 @@ pub async fn open_restore_session(
             quiesce: false,
             lease_s,
             ticket_sha256: ticket_digest(&ticket),
+            chain: None,
         },
         volume.id,
         node,

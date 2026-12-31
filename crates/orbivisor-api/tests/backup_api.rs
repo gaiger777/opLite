@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{Client, Env, FakeStorage, vm_request};
-use orbivisor_types::backup_api::{TICKET_HEADER, checkpoint_bitmap};
-use orbivisor_types::node::BACKUP_API;
+use orbivisor_types::backup_api::{TICKET_HEADER, checkpoint_name, parse_checkpoint};
+use orbivisor_types::node::{BACKUP_API, DR_REPLICATION};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::storage::{PoolBackend, StoragePoolSpec, VolumeSpec};
 use orbivisor_types::task::TaskSpec;
@@ -238,7 +238,7 @@ async fn full_then_incremental_backup_session() {
     assert_eq!(status, StatusCode::ACCEPTED);
     let done = wait_state(&admin, &id, "committed").await;
     assert_eq!(done["checkpoint"], id.as_str());
-    let ext = checkpoint_bitmap(id.parse().unwrap());
+    let ext = checkpoint_name(None, id.parse().unwrap());
     let calls = env.hv.fleece_calls();
     assert_eq!(calls.last().unwrap().2, Some(true), "{calls:?}");
     assert_eq!(calls.last().unwrap().1.bitmap, ext);
@@ -494,4 +494,103 @@ async fn sessions_need_the_feature_on_every_node() {
         (StatusCode::CONFLICT, Some("cluster_upgrading")),
         "{e}"
     );
+}
+
+/// 디스크 0에 남은 바깥 체크포인트의 이름
+async fn checkpoints(env: &Env, vm: Uuid) -> Vec<String> {
+    use orbivisor_driver::Hypervisor;
+    let disks = env.hv.backup_bitmaps(vm).await.unwrap();
+    disks[0]
+        .bitmaps
+        .iter()
+        .map(|b| b.name.clone())
+        .filter(|n| parse_checkpoint(n).is_some())
+        .collect()
+}
+
+/// 세션을 열어 곧바로 commit한다. 답은 (세션 id, 증분이었는지).
+async fn back_up(env: &Env, admin: &Client, body: Value) -> (String, bool) {
+    let (id, ticket) = open(admin, body).await;
+    wait_state(admin, &id, "ready").await;
+    let (_, info) = json_of(data(env, reqwest::Method::GET, &id, &ticket)).await;
+    let (status, _) = json_of(
+        data(env, reqwest::Method::POST, &format!("{id}/finish"), &ticket)
+            .json(&json!({"commit": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    wait_state(admin, &id, "committed").await;
+    (id, info["incremental"].as_bool().unwrap())
+}
+
+/// 계획 196: 체크포인트는 사슬마다 하나라 백업 제품과 복제가 서로의 증분을 끊지 않는다.
+#[tokio::test]
+async fn chains_do_not_touch_each_other() {
+    let (env, admin, _, vm) = setup().await;
+    let (a, _) = back_up(&env, &admin, json!({})).await;
+    let (b, _) = back_up(&env, &admin, json!({ "chain": "dr" })).await;
+    let (a2, inc) = back_up(&env, &admin, json!({ "since": a })).await;
+    assert!(inc);
+    let (b2, inc) = back_up(&env, &admin, json!({ "since": b, "chain": "dr" })).await;
+    assert!(inc);
+    // 남의 사슬의 체크포인트로는 증분하지 않는다.
+    let (_, inc) = back_up(&env, &admin, json!({ "since": b2, "chain": "other" })).await;
+    assert!(!inc);
+    let left = checkpoints(&env, vm).await;
+    assert!(left.contains(&checkpoint_name(None, a2.parse().unwrap())));
+    assert!(left.contains(&checkpoint_name(Some("dr"), b2.parse().unwrap())));
+    assert_eq!(left.len(), 3, "{left:?}");
+    let (_, s) = admin.get(&format!("/backup-sessions/{b2}")).await;
+    assert_eq!(s["chain"], "dr");
+}
+
+/// 전체 백업을 거듭해도 사슬에는 마지막 체크포인트 하나만 남는다(앞에서는 비트맵이 쌓였다).
+#[tokio::test]
+async fn repeated_full_sessions_leave_one_checkpoint() {
+    let (env, admin, _, vm) = setup().await;
+    let mut last = String::new();
+    for _ in 0..3 {
+        last = back_up(&env, &admin, json!({})).await.0;
+    }
+    assert_eq!(
+        checkpoints(&env, vm).await,
+        [checkpoint_name(None, last.parse().unwrap())]
+    );
+}
+
+#[tokio::test]
+async fn a_fifth_chain_is_refused() {
+    let (env, admin, _, vm) = setup().await;
+    for chain in ["a", "b", "c", "d"] {
+        back_up(&env, &admin, json!({ "chain": chain })).await;
+    }
+    let (id, _) = open(&admin, json!({ "chain": "e" })).await;
+    let s = wait_state(&admin, &id, "failed").await;
+    let error = s["error"].as_str().unwrap();
+    assert!(
+        error.contains("already has 4 backup chains (a, b, c, d)"),
+        "{error}"
+    );
+    // 있는 사슬은 계속된다.
+    back_up(&env, &admin, json!({ "chain": "d" })).await;
+    assert_eq!(checkpoints(&env, vm).await.len(), 4);
+}
+
+#[tokio::test]
+async fn a_named_chain_needs_every_node() {
+    let (env, admin, _, _) = setup().await;
+    let (status, e) = admin
+        .post("/vms/web/backup-sessions", json!({ "chain": "A b" }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{e}");
+    env.without_feature(DR_REPLICATION).await;
+    let (status, e) = admin
+        .post("/vms/web/backup-sessions", json!({ "chain": "dr" }))
+        .await;
+    assert_eq!(
+        (status, e["code"].as_str()),
+        (StatusCode::CONFLICT, Some("cluster_upgrading")),
+        "{e}"
+    );
+    back_up(&env, &admin, json!({})).await;
 }

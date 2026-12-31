@@ -33,18 +33,18 @@ use orbivisor_types::node::{
     CAPACITY_FORECAST, CEPH_CRUSH_TOPOLOGY, CEPH_FS, CEPH_KEY_ROTATION, CEPH_LIFECYCLE,
     CEPH_MAINTENANCE, CEPH_POOL_CHANGE, CEPH_POOL_POLICY, CEPH_S3, CLONE_SNAPSHOT, CLUSTER_UPGRADE,
     CONFIDENTIAL_VM, CONTAINER_VM, CONTAINERS, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE, DPM,
-    ENCRYPTED_DISK_MOVE, EVPN_ZONE, FC_SAN, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES,
-    FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_AGENT_UPDATE, GUEST_TOOLS,
-    GUEST_TOOLS_INJECT, GUEST_TOOLS_RERUN, HA_FLAP, HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH,
-    HOST_RESERVE, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LB_AUTOSCALE, LB_METRICS, LB_PROXY,
-    LB_TLS, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, MEMORY_RECLAIM, METRICS_STREAM,
-    MIGRATE_MACHINE_PIN, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS,
-    OS_PATCHING, OVN_CA, OVN_PINS, PDU_FENCE, PDU_POWER, POOL_IMPORT_FILES, PORT_MIRROR,
-    POWER_METRICS, RECOVERY_CHECK, RESTORE_RUNNING_ON, ROLE_MENUS, ROUTER_BGP, ROUTER_POLICIES,
-    RULE_BUILDER, S3_BUCKETS, SAML_SCIM, SAN_CONNECT, SDN_BUILTIN, SDN_FAILOVER, SEALED_SECRETS,
-    SECURITY_ADVISORIES, SHARED_DISKS, SHARED_FOLDERS, SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP,
-    STORAGE_BALANCE, UPDATE_BUNDLES, UPGRADE_ROLLBACK, USAGE_ENERGY, USB_REDIRECT, VM_BATCH, VM_FT,
-    VM_SERIAL_LOG, VOLUME_RECLAIM, VOLUME_WIPE, WIRE_ENCRYPTION,
+    DR_REPLICATION, ENCRYPTED_DISK_MOVE, EVPN_ZONE, FC_SAN, FEATURES, FOLDER_HOSTS,
+    FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_AGENT_UPDATE,
+    GUEST_TOOLS, GUEST_TOOLS_INJECT, GUEST_TOOLS_RERUN, HA_FLAP, HA_LIVE_ENABLE, HARDENED_VM,
+    HARDWARE_HEALTH, HOST_RESERVE, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LB_AUTOSCALE,
+    LB_METRICS, LB_PROXY, LB_TLS, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY,
+    MEMORY_RECLAIM, METRICS_STREAM, MIGRATE_MACHINE_PIN, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES,
+    NIC_MULTIQUEUE, NODE_LOGS, OS_PATCHING, OVN_CA, OVN_PINS, PDU_FENCE, PDU_POWER,
+    POOL_IMPORT_FILES, PORT_MIRROR, POWER_METRICS, RECOVERY_CHECK, RESTORE_RUNNING_ON, ROLE_MENUS,
+    ROUTER_BGP, ROUTER_POLICIES, RULE_BUILDER, S3_BUCKETS, SAML_SCIM, SAN_CONNECT, SDN_BUILTIN,
+    SDN_FAILOVER, SEALED_SECRETS, SECURITY_ADVISORIES, SHARED_DISKS, SHARED_FOLDERS, SINGLE_VOTER,
+    SPACES_ONLY, STATE_BACKUP, STORAGE_BALANCE, UPDATE_BUNDLES, UPGRADE_ROLLBACK, USAGE_ENERGY,
+    USB_REDIRECT, VM_BATCH, VM_FT, VM_SERIAL_LOG, VOLUME_RECLAIM, VOLUME_WIPE, WIRE_ENCRYPTION,
 };
 use serde_json::Value;
 
@@ -79,6 +79,8 @@ const MIXED_CHECKED: &[&str] = &[
     CEPH_S3,
     // 계획 195 2부: 버킷 만들기가 섞인 버전에서 409
     S3_BUCKETS,
+    // 계획 196: 사슬 이름이 든 백업 세션이 섞인 버전에서 409
+    DR_REPLICATION,
     SHARED_FOLDERS,
     // 계획 199: 게스트 OS 패치와 그 경보 조건이 섞인 버전에서 409(노드 OS 패치와 설정 `os_patches`는 API 시험이 본다)
     OS_PATCHING,
@@ -947,6 +949,7 @@ async fn rolling_upgrade() {
     let ceph_fs_is_new = new.contains(&CEPH_FS);
     let ceph_s3_is_new = new.contains(&CEPH_S3);
     let s3_buckets_is_new = new.contains(&S3_BUCKETS);
+    let dr_replication_is_new = new.contains(&DR_REPLICATION);
     let shares_is_new = new.contains(&SHARED_FOLDERS);
     let wire_encryption_is_new = new.contains(&WIRE_ENCRYPTION);
     let port_mirror_is_new = new.contains(&PORT_MIRROR);
@@ -1552,6 +1555,18 @@ async fn rolling_upgrade() {
                 &token,
                 "/vms/web/backup-sessions",
                 serde_json::json!({}),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && dr_replication_is_new {
+            // 섞인 버전: 옛 노드는 세션 Task의 `chain`을 풀지 못한다(계획 196).
+            let (status, body) = post_api(
+                &nodes[i],
+                &token,
+                "/vms/web/backup-sessions",
+                serde_json::json!({ "chain": "dr" }),
             )
             .await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");

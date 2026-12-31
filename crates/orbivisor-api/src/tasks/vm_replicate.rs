@@ -477,9 +477,9 @@ async fn send(
 }
 
 /// 도는 VM에서 비트맵들을 지운다. 실패는 경고만 남긴다(다음 성공한 회차가 다시 지운다).
-async fn drop_bitmaps(ctx: &Ctx, vm: Uuid, names: &[String]) {
+pub(super) async fn drop_bitmaps(ctx: &Ctx, vm: Uuid, names: &[String]) {
     if let Err(e) = ctx.hv.remove_named_bitmaps(vm, names).await {
-        tracing::warn!(vm = %vm, ?names, error = %e, "cannot remove replication bitmaps");
+        tracing::warn!(vm = %vm, ?names, error = %e, "cannot remove dirty bitmaps");
     }
 }
 

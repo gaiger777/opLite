@@ -632,3 +632,5 @@
 1 771a8c330c40e3ff2b3d17fba056fe81c94f5846ed4081e237d318c4b757ebdf
 # CephView.fs_made(`GET /ceph` 응답의 칸) — 저장하지 않는다 → 같은 번호
 1 77205da26e13592e98d34e31f438b89d9f627e14540f37606e630ba35c86d987
+# 계획 196 1부: 백업 API 세션의 사슬(`TaskOp::BackupApiSession.chain`) — 모든 노드가 `dr-replication`을 알릴 때만 적는다
+1 d85d89768af0e07c1699a78eae8b2289effcb05db93f968934c85d6aba26e72b

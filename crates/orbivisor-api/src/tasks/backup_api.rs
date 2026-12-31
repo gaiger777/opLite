@@ -7,13 +7,14 @@
 //! - 읽기, 꺼진 VM: 디스크마다 읽기 전용 `qemu-nbd`. 바뀐 구역도 체크포인트도 없다.
 //! - 쓰기: 볼륨을 쓰기로 연다(`open_target`). commit이면 flush.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
 use orbivisor_driver::{FleeceRequest, MirrorProgress, NbdSource, NbdTarget, nbd_source};
 use orbivisor_types::backup_api::{
-    DataDisk, LABEL_CHECKPOINT, LABEL_CLOSE, LABEL_RESULT, SESSION_MAX_S, SessionMode,
-    checkpoint_bitmap,
+    DataDisk, LABEL_CHECKPOINT, LABEL_CLOSE, LABEL_RESULT, MAX_CHAINS, SESSION_MAX_S, SessionMode,
+    checkpoint_name, parse_checkpoint,
 };
 use orbivisor_types::storage::{StoragePool, Volume, VolumeSpec};
 use orbivisor_types::task::{Task, TaskSpec};
@@ -41,6 +42,7 @@ pub(super) struct Args<'a> {
     pub quiesce: bool,
     pub lease_s: u32,
     pub ticket_sha256: &'a str,
+    pub chain: Option<&'a str>,
 }
 
 /// 등록부에서 뺀다(버려도 — 실행기가 멈춰 Task가 끊겨도).
@@ -115,6 +117,7 @@ pub(super) async fn run(ctx: &Ctx, task: &Task, args: Args<'_>) -> Result<Option
     match end {
         Close::Commit => {
             if let Some(c) = checkpoint {
+                prune_chain(ctx, task.spec.target, args.chain, c).await;
                 set_task_label(&ctx.cluster, task.id, LABEL_CHECKPOINT, &c.to_string()).await?;
             }
             set_task_label(&ctx.cluster, task.id, LABEL_RESULT, "committed").await?;
@@ -151,6 +154,51 @@ async fn wait(ctx: &Ctx, id: Uuid, session: &ApiSession) -> Close {
     }
 }
 
+/// 이미 있는 체크포인트 이름들에 사슬 `chain`을 더할 수 있는지(VM마다 [`MAX_CHAINS`]개)
+fn check_chain_room<'a>(
+    names: impl Iterator<Item = &'a str>,
+    chain: Option<&str>,
+) -> Result<(), String> {
+    let mut chains: BTreeSet<Option<String>> = names
+        .filter_map(parse_checkpoint)
+        .map(|(chain, _)| chain)
+        .collect();
+    if chains.contains(&chain.map(Into::into)) || chains.len() < MAX_CHAINS {
+        return Ok(());
+    }
+    let default = chains.remove(&None).then(|| "default".to_string());
+    let names: Vec<String> = default
+        .into_iter()
+        .chain(chains.into_iter().flatten())
+        .collect();
+    Err(format!(
+        "this VM already has {MAX_CHAINS} backup chains ({}); a chain ends when its checkpoint is gone",
+        names.join(", ")
+    ))
+}
+
+/// 사슬 `chain`의 체크포인트를 `keep` 하나만 남긴다. `since` 없이 연 세션은 앞 체크포인트를 부모로 삼지 않으므로 하이퍼바이저가
+/// 지우지 않는다. 지우지 못하면 다음 commit이 다시 지운다.
+async fn prune_chain(ctx: &Ctx, vm: Uuid, chain: Option<&str>, keep: Uuid) {
+    let old = match ctx.hv.backup_bitmaps(vm).await {
+        Ok(disks) => disks
+            .iter()
+            .flat_map(|d| &d.bitmaps)
+            .filter(|b| {
+                parse_checkpoint(&b.name).is_some_and(|(c, id)| c.as_deref() == chain && id != keep)
+            })
+            .map(|b| b.name.clone())
+            .collect::<BTreeSet<_>>(),
+        Err(e) => {
+            tracing::warn!(%vm, error = %e, "cannot read the dirty bitmaps to remove old checkpoints");
+            return;
+        }
+    };
+    if !old.is_empty() {
+        super::vm_replicate::drop_bitmaps(ctx, vm, &Vec::from_iter(old)).await;
+    }
+}
+
 async fn open_read(ctx: &Ctx, task: &Task, args: &Args<'_>) -> Result<(Opened, Ready), String> {
     let vm = get_vm(ctx, task.spec.target)?;
     check_settled(&vm)?;
@@ -170,16 +218,20 @@ async fn open_read(ctx: &Ctx, task: &Task, args: &Args<'_>) -> Result<(Opened, R
         size,
     };
     if running {
+        let bitmaps = ctx
+            .hv
+            .backup_bitmaps(vm.id)
+            .await
+            .map_err(|e| format!("cannot read the dirty bitmaps: {e}"))?;
+        check_chain_room(
+            bitmaps.iter().flat_map(|d| &d.bitmaps).map(|b| &*b.name),
+            args.chain,
+        )?;
         // 체크포인트가 모든 디스크에 살아 있으면 증분
         let (parent, full_reason) = match args.since {
             None => (None, None),
             Some(since) => {
-                let name = checkpoint_bitmap(since);
-                let bitmaps = ctx
-                    .hv
-                    .backup_bitmaps(vm.id)
-                    .await
-                    .map_err(|e| format!("cannot read the dirty bitmaps: {e}"))?;
+                let name = checkpoint_name(args.chain, since);
                 let alive = !bitmaps.is_empty()
                     && bitmaps
                         .iter()
@@ -200,7 +252,7 @@ async fn open_read(ctx: &Ctx, task: &Task, args: &Args<'_>) -> Result<(Opened, R
         let req = FleeceRequest {
             run: task.id,
             parent,
-            bitmap: checkpoint_bitmap(task.id),
+            bitmap: checkpoint_name(args.chain, task.id),
             quiesce: args.quiesce && vm.spec.guest_agent.is_some(),
             reserve_min: ctx.config.fleece_reserve_min,
             min_free: ctx.config.fleece_min_free,

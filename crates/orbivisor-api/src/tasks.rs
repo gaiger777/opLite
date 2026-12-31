@@ -2003,6 +2003,7 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             quiesce,
             lease_s,
             ticket_sha256,
+            chain,
         } => {
             let args = backup_api::Args {
                 mode: *mode,
@@ -2010,6 +2011,7 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
                 quiesce: *quiesce,
                 lease_s: *lease_s,
                 ticket_sha256,
+                chain: chain.as_deref(),
             };
             return boxed(|| backup_api::run(ctx, task, args)).await;
         }

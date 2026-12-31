@@ -735,6 +735,10 @@ pub enum TaskOp {
         lease_s: u32,
         /// 데이터 평면 티켓의 SHA-256(16진)
         ticket_sha256: String,
+        /// 백업 사슬(계획 196, 읽기). 옛 노드는 이 칸을 풀지 못하므로 기능 `dr-replication`이 모든 노드에 있을 때만 적는다.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+        chain: Option<String>,
     },
     /// 여러 VM 한꺼번에 만들기(계획 124): 받은 노드 메모리의 묶음 계획 `batch`(대상과 같은 id)대로 대마다 새 볼륨 → VM을
     /// 만든 사용자로 만든다. 실패한 대는 그 볼륨을 지우고 다음 대로 간다. `names`는 만들 VM 이름(보이기용). 이어 가지 않는다.

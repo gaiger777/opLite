@@ -2,7 +2,7 @@
 //! 다음 증분의 시작점(체크포인트)을 받고, 볼륨에 되돌려 쓰는 세션의 타입.
 //!
 //! - 세션 = Task `backup-api-session`(id가 세션 id). 읽기는 대상 VM, 쓰기는 대상 볼륨.
-//! - 체크포인트 = 성공으로 끝낸 읽기 세션의 id. 그 시점 뒤 바뀐 곳을 따라가는 dirty bitmap [`checkpoint_bitmap`]이 VM 디스크에
+//! - 체크포인트 = 성공으로 끝낸 읽기 세션의 id. 그 시점 뒤 바뀐 곳을 따라가는 dirty bitmap [`checkpoint_name`]이 VM 디스크에
 //!   남는다(VM마다 마지막 하나만).
 //! - 티켓 = 세션을 열 때 한 번 보이는 무작위 값. Raft에는 SHA-256([`ticket_digest`])만 Task op에 간다.
 
@@ -81,6 +81,11 @@ pub struct OpenBackupSession {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub lease_s: Option<u32>,
+    /// 백업 사슬의 이름(`[a-z0-9-]` 1~32자, 계획 196). 체크포인트는 사슬마다 하나라, 이름이 다른 백업 제품끼리 서로의
+    /// 체크포인트를 지우지 않는다. VM마다 4개까지. 없으면 기본 사슬이다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub chain: Option<String>,
 }
 
 /// 복원(쓰기) 세션 열기 본문
@@ -141,6 +146,10 @@ pub struct SessionView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub error: Option<String>,
+    /// 백업 사슬의 이름(기본 사슬이면 없음)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub chain: Option<String>,
     /// 연 사용자 id
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
@@ -237,10 +246,42 @@ pub struct ZeroRange {
     pub length: u64,
 }
 
-/// 체크포인트(읽기 세션 `session`)가 VM 디스크에 남기는 dirty bitmap 이름 `opl-ext-<id simple>`. 안쪽 백업 비트맵
-/// ([`crate::backup::is_backup_bitmap`])이 아니므로 안쪽 백업이 지우지 않는다.
-pub fn checkpoint_bitmap(session: Uuid) -> String {
-    format!("{BITMAP_PREFIX}ext-{}", session.simple())
+/// VM 하나에 둘 수 있는 백업 사슬 수(기본 사슬 포함)
+pub const MAX_CHAINS: usize = 4;
+
+/// 사슬 이름을 검사한다.
+pub fn check_chain(chain: &str) -> Result<(), String> {
+    let ok = (1..=32).contains(&chain.len())
+        && chain
+            .bytes()
+            .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-'));
+    ok.then_some(()).ok_or_else(|| {
+        format!("chain {chain:?} must be 1 to 32 lowercase letters, digits or hyphens")
+    })
+}
+
+/// 체크포인트(읽기 세션 `session`)가 VM 디스크에 남기는 dirty bitmap·RBD 스냅샷의 이름: 기본 사슬은 `opl-ext-<id simple>`,
+/// 그 밖은 `opl-ext-<사슬>-<id simple>`. 안쪽 백업 비트맵([`crate::backup::is_backup_bitmap`])이 아니므로 안쪽 백업이 지우지
+/// 않고, UUID로 읽히지 않으므로 남은 스냅샷 치우기도 지우지 않는다.
+pub fn checkpoint_name(chain: Option<&str>, session: Uuid) -> String {
+    let id = session.simple();
+    match chain {
+        Some(chain) => format!("{BITMAP_PREFIX}ext-{chain}-{id}"),
+        None => format!("{BITMAP_PREFIX}ext-{id}"),
+    }
+}
+
+/// [`checkpoint_name`]의 반대: `(사슬, 세션 id)`. 체크포인트의 이름이 아니면 `None`.
+pub fn parse_checkpoint(name: &str) -> Option<(Option<String>, Uuid)> {
+    let rest = name.strip_prefix(BITMAP_PREFIX)?.strip_prefix("ext-")?;
+    let (chain, id) = match rest.rsplit_once('-') {
+        Some((chain, id)) => (Some(chain), id),
+        None => (None, rest),
+    };
+    if let Some(chain) = chain {
+        check_chain(chain).ok()?;
+    }
+    Some((chain.map(Into::into), crate::replication::parse_simple(id)?))
 }
 
 /// 티켓의 SHA-256(소문자 16진)
@@ -314,12 +355,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn checkpoint_bitmaps_are_not_backup_bitmaps() {
-        let id = Uuid::now_v7();
-        let name = checkpoint_bitmap(id);
-        assert_eq!(name, format!("opl-ext-{}", id.simple()));
-        assert!(!crate::backup::is_backup_bitmap(&name));
-        assert!(name.starts_with(BITMAP_PREFIX));
+    fn a_chain_is_part_of_the_checkpoint_name() {
+        let id = Uuid::from_u128(7);
+        assert_eq!(
+            checkpoint_name(None, id),
+            format!("opl-ext-{}", id.simple())
+        );
+        assert_eq!(
+            checkpoint_name(Some("dr-1"), id),
+            format!("opl-ext-dr-1-{}", id.simple())
+        );
+        let long = "0123456789abcdef0123456789abcdef";
+        for chain in [None, Some("dr-1"), Some("a"), Some("-"), Some(long)] {
+            let name = checkpoint_name(chain, id);
+            assert_eq!(parse_checkpoint(&name), Some((chain.map(Into::into), id)));
+            assert!(name.parse::<Uuid>().is_err() && !crate::backup::is_backup_bitmap(&name));
+        }
+        let upper = format!("opl-ext-A-{}", id.simple());
+        for other in ["opl-ext-", "opl-ext-x", "opl-repl-1", "s1", &upper] {
+            assert_eq!(parse_checkpoint(other), None, "{other}");
+        }
+        for bad in ["", "A", "a b", "a_b", "opl/x", &"a".repeat(33)] {
+            assert!(check_chain(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
