@@ -40,12 +40,12 @@ use orbivisor_types::node::{
     LB_METRICS, LB_PROXY, LB_TLS, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY,
     MEMORY_RECLAIM, METRICS_STREAM, MIGRATE_MACHINE_PIN, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES,
     NIC_MULTIQUEUE, NODE_LOGS, OS_PATCHING, OVN_CA, OVN_PINS, PDU_FENCE, PDU_POWER,
-    POOL_IMPORT_FILES, PORT_MIRROR, POWER_METRICS, RECOVERY_CHECK, RECOVERY_PROOF,
-    RESTORE_RUNNING_ON, ROLE_MENUS, ROUTER_BGP, ROUTER_POLICIES, RULE_BUILDER, S3_BUCKETS,
-    SAML_SCIM, SAN_CONNECT, SDN_BUILTIN, SDN_FAILOVER, SEALED_SECRETS, SECURITY_ADVISORIES,
-    SHARED_DISKS, SHARED_FOLDERS, SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP, STORAGE_BALANCE,
-    UPDATE_BUNDLES, UPGRADE_ROLLBACK, USAGE_ENERGY, USB_REDIRECT, VM_BATCH, VM_FT, VM_SERIAL_LOG,
-    VOLUME_RECLAIM, VOLUME_WIPE, WIRE_ENCRYPTION,
+    POOL_IMPORT_FILES, PORT_MIRROR, POWER_METRICS, RANSOMWARE_GUARD, RECOVERY_CHECK,
+    RECOVERY_PROOF, RESTORE_RUNNING_ON, ROLE_MENUS, ROUTER_BGP, ROUTER_POLICIES, RULE_BUILDER,
+    S3_BUCKETS, SAML_SCIM, SAN_CONNECT, SDN_BUILTIN, SDN_FAILOVER, SEALED_SECRETS,
+    SECURITY_ADVISORIES, SHARED_DISKS, SHARED_FOLDERS, SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP,
+    STORAGE_BALANCE, UPDATE_BUNDLES, UPGRADE_ROLLBACK, USAGE_ENERGY, USB_REDIRECT, VM_BATCH, VM_FT,
+    VM_SERIAL_LOG, VOLUME_RECLAIM, VOLUME_WIPE, WIRE_ENCRYPTION,
 };
 use serde_json::Value;
 
@@ -84,6 +84,8 @@ const MIXED_CHECKED: &[&str] = &[
     DR_REPLICATION,
     // 계획 202: 정기 복구 테스트 만들기와 그 경보 조건이 섞인 버전에서 409
     RECOVERY_PROOF,
+    // 계획 203: 랜섬웨어 대응 정책과 그 경보 조건이 섞인 버전에서 409
+    RANSOMWARE_GUARD,
     SHARED_FOLDERS,
     // 계획 199: 게스트 OS 패치와 그 경보 조건이 섞인 버전에서 409(노드 OS 패치와 설정 `os_patches`는 API 시험이 본다)
     OS_PATCHING,
@@ -954,6 +956,7 @@ async fn rolling_upgrade() {
     let s3_buckets_is_new = new.contains(&S3_BUCKETS);
     let dr_replication_is_new = new.contains(&DR_REPLICATION);
     let recovery_proof_is_new = new.contains(&RECOVERY_PROOF);
+    let ransomware_is_new = new.contains(&RANSOMWARE_GUARD);
     let shares_is_new = new.contains(&SHARED_FOLDERS);
     let wire_encryption_is_new = new.contains(&WIRE_ENCRYPTION);
     let port_mirror_is_new = new.contains(&PORT_MIRROR);
@@ -1829,6 +1832,16 @@ async fn rolling_upgrade() {
                 recovery_proof_is_new,
                 "/alert-rules",
                 rule(serde_json::json!({ "kind": "recovery_proof_failed" })),
+            ),
+            (
+                ransomware_is_new,
+                "/ransomware-policies",
+                serde_json::json!({ "name": "guard", "spec": { "vms": { "all": true } } }),
+            ),
+            (
+                ransomware_is_new,
+                "/alert-rules",
+                rule(serde_json::json!({ "kind": "ransomware_suspected" })),
             ),
             (
                 os_patching_is_new,
