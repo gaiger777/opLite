@@ -244,6 +244,26 @@ it("still gives the cause and fix of an alert that has cleared", async () => {
   ).toBeInTheDocument();
 });
 
+it("does not call a pending alert cleared", async () => {
+  mockLists({});
+  const pending = {
+    at: AT,
+    source: "alert",
+    level: "warning",
+    title_code: "alert_pending",
+    params: {
+      rule: "default-node-unknown-executable",
+      subject: NODE.name,
+      condition: "node_unknown_executable",
+    },
+  };
+  mockDiagnose({ ...alertDiagnosis([]), timeline: [pending] });
+  renderPage(<DiagnosePage />, at);
+  const conclusion = await screen.findByRole("region", { name: "Cause and fix" });
+  expect(conclusion).toHaveTextContent("The condition is met and this alert is pending.");
+  expect(conclusion).not.toHaveTextContent("already cleared");
+});
+
 it("splits a fix into one step per sentence", () => {
   expect(fixSteps("케이블을 확인합니다. 본드(bond)이면 남은 링크로 동작합니다.")).toHaveLength(2);
   expect(fixSteps("Check the cable (e.g. eth0). Replace it.\nDone.")).toEqual([

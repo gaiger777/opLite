@@ -309,7 +309,7 @@ orbivisorctl perm who /teamA                   # 이 대상에 닿는 grant와 �
 ```
 
 대상 인자는 `root`, 폴더(접두사 없는 경로는 VM 트리, `network:/x`·`storage:/x`, `folder/<id>`), `vm/NAME`, `network/NAME`,
-`storage-pool/NAME`(`pool/NAME`)이다. 그룹으로 닿는 사용자는 `perm who`에 그룹 grant의 주체로 보인다.
+`storage-pool/NAME`(`pool/NAME`)·`shared-folder/NAME`(`share/NAME`)·`s3-bucket/NAME`(`bucket/NAME`)이다. 그룹으로 닿는 사용자는 `perm who`에 그룹 grant의 주체로 보인다.
 
 ### 위임과 상승 막기
 

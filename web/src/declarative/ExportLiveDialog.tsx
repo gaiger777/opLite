@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { FormDialog } from "@/components/FormDialog";
 import { saveText } from "@/declarative/api";
-import { docKey } from "@/declarative/documents";
+import { docKey, withoutOwner } from "@/declarative/documents";
 import { LivePicker, useLiveDocuments } from "@/declarative/LivePicker";
 import { toYaml } from "@/declarative/toYaml";
 
@@ -23,7 +23,7 @@ export function ExportLiveDialog({ onClose }: { onClose(): void }) {
       onClose={onClose}
       onSubmit={async () => {
         const picked = (docs.data ?? []).filter((d) => chosen.has(docKey(d)));
-        saveText("orbivisor.yaml", toYaml(picked));
+        saveText("orbivisor.yaml", toYaml(picked.map(withoutOwner)));
       }}
     >
       <LivePicker chosen={chosen} onChange={setChosen} />

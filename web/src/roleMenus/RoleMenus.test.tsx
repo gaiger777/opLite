@@ -1,4 +1,5 @@
 // 역할별 메뉴(사용자 2026-12-31): 관리자가 역할마다 왼쪽 메뉴에 보일 항목을 고른다
+import { useQueryClient } from "@tanstack/react-query";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -159,4 +160,40 @@ it("uses menu ids the server accepts", () => {
   const ids = GROUPS.flatMap((g) => g.items.map((i) => i.id));
   expect(ids.filter((id) => !/^[A-Za-z0-9-]{1,40}$/.test(id))).toEqual([]);
   expect(new Set(ids).size).toBe(ids.length);
+});
+
+it("keeps menus it does not know and what another admin saved meanwhile", async () => {
+  const sent = mockSettings({ viewer: ["future-tab", "network"] });
+  const user = userEvent.setup();
+  function Reload() {
+    const queryClient = useQueryClient();
+    return <button onClick={() => void queryClient.invalidateQueries()}>Reload</button>;
+  }
+  renderPage(
+    <>
+      <Menus />
+      <Reload />
+    </>,
+  );
+  const box = (role: string, menu: string) =>
+    screen.getByRole("checkbox", { name: `Show ${menu} to ${role}` });
+  await waitFor(() => expect(screen.getAllByRole("checkbox").length).toBeGreaterThan(0));
+  await waitFor(() => expect(box("Viewer", "Networking")).not.toBeChecked());
+  await user.click(box("Operator", "Backups"));
+  // 다른 관리자가 감사자의 메뉴를 바꿨다
+  const later = mockSettings({ viewer: ["future-tab", "network"], auditor: ["storage"] });
+  await user.click(screen.getByRole("button", { name: "Reload" }));
+  await waitFor(() => expect(box("Auditor", "Storage")).not.toBeChecked());
+  expect(box("Operator", "Backups")).not.toBeChecked();
+  await user.click(screen.getByRole("button", { name: "Save menus" }));
+  await waitFor(() => expect(later).toHaveLength(1));
+  expect(sent).toEqual([]);
+  expect(later[0]).toEqual({
+    hidden_menus: {
+      admin: [],
+      operator: ["backups"],
+      viewer: ["network", "future-tab"],
+      auditor: ["storage"],
+    },
+  });
 });

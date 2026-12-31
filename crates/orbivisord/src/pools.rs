@@ -965,12 +965,13 @@ fn sets_nfs_version(options: &str) -> bool {
     })
 }
 
-/// NFS 풀을 마운트한다. 서버가 [`NFS_VERSION`]을 모르면(NFSv3만 하는 서버) 버전을 서버와 정하게 다시 한다.
-async fn mount_nfs(ops: &dyn MountOps, args: &[OsString]) -> Result<(), String> {
+/// NFS 풀을 마운트한다. 풀이 버전을 정하지 않았고(`any_version`) 서버가 [`NFS_VERSION`]을 모르면(NFSv3만 하는 서버) 버전을
+/// 서버와 정하게 다시 한다.
+async fn mount_nfs(ops: &dyn MountOps, args: &[OsString], any_version: bool) -> Result<(), String> {
     let result = ops.mount(args).await;
     let plain = format!("{NFS_OPTIONS}{NFS_VERSION}");
     match &result {
-        Err(e) if e.contains("rotocol not supported") => {
+        Err(e) if any_version && e.contains("rotocol not supported") => {
             let opts = args[3].to_string_lossy();
             let Some(rest) = opts.strip_prefix(&plain) else {
                 return result;
@@ -1987,10 +1988,12 @@ impl Pools {
         self.mounting.insert(pool.id);
         let (ops, finished, done) = (self.ops.clone(), self.finished.clone(), self.done.clone());
         let (id, name, timeout) = (pool.id, pool.name.clone(), self.mount_timeout);
+        let any_version = !matches!(&pool.spec.backend,
+            PoolBackend::Nfs { options: Some(o), .. } if sets_nfs_version(o));
         tokio::spawn(async move {
             let mount = async {
                 match kind {
-                    "nfs" => mount_nfs(ops.as_ref(), &args).await,
+                    "nfs" => mount_nfs(ops.as_ref(), &args, any_version).await,
                     _ => ops.mount(&args).await,
                 }
             };
@@ -2713,13 +2716,13 @@ mod tests {
     async fn an_nfs_pool_avoids_version_4_2_unless_it_is_chosen() {
         let fake = FakeMount::default();
         let args = mount_args("nas", "/srv/vm", None, Path::new("/p"));
-        mount_nfs(&fake, &args).await.unwrap();
+        mount_nfs(&fake, &args, true).await.unwrap();
         let opts = "mount -t nfs -o nosuid,nodev,noexec,retry=0";
         assert_eq!(fake.calls(), [format!("{opts},vers=4.1 nas:/srv/vm /p")]);
 
         let refused = "mount.nfs: Protocol not supported for nas:/srv/vm on /p";
         *fake.mount_error.lock().unwrap() = Some(refused.into());
-        assert_eq!(mount_nfs(&fake, &args).await.unwrap_err(), refused);
+        assert_eq!(mount_nfs(&fake, &args, true).await.unwrap_err(), refused);
         assert_eq!(
             fake.calls(),
             [
@@ -2729,12 +2732,14 @@ mod tests {
         );
         // 다른 오류나 풀이 정한 버전은 다시 시도하지 않는다.
         *fake.mount_error.lock().unwrap() = Some("mount.nfs: access denied".into());
-        mount_nfs(&fake, &args).await.unwrap_err();
+        mount_nfs(&fake, &args, true).await.unwrap_err();
         assert_eq!(fake.calls().len(), 1);
         *fake.mount_error.lock().unwrap() = Some(refused.into());
-        let chosen = mount_args("nas", "/srv/vm", Some("vers=4.2"), Path::new("/p"));
-        mount_nfs(&fake, &chosen).await.unwrap_err();
-        assert_eq!(fake.calls().len(), 1);
+        for version in ["vers=4.2", "vers=4.1", "vers=4.1,hard"] {
+            let chosen = mount_args("nas", "/srv/vm", Some(version), Path::new("/p"));
+            mount_nfs(&fake, &chosen, false).await.unwrap_err();
+            assert_eq!(fake.calls().len(), 1, "{version}");
+        }
     }
 
     const CEPH_FSID: &str = "7520fa29-b99f-4352-9ff2-954c06eb4e20";

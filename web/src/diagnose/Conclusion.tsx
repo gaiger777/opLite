@@ -242,6 +242,12 @@ export function Conclusion({ data }: { data: Diagnosis }) {
     data.condition !== undefined && !alerts.some((a) => alertKey(a) === data.target.id)
       ? data.condition
       : null;
+  // 조건은 이미 맞고 지속 시간이 차기를 기다리는 경보는 풀린 것이 아니다(경보 대상의 이름은 "규칙 · 대상").
+  const waiting = data.timeline.some(
+    (e) =>
+      e.title_code === "alert_pending" &&
+      `${e.params?.rule} · ${e.params?.subject}` === data.target.name,
+  );
   // 울리는 경보는 위의 경보로 이미 말한다(옛 서버는 `alerts`가 없으니 점검으로).
   const problems = data.checks.filter(
     (c) => c.state === "problem" && !(c.id === "firing_alerts" && alerts.length > 0),
@@ -253,7 +259,11 @@ export function Conclusion({ data }: { data: Diagnosis }) {
       <h2 id="diagnose-conclusion" className="text-base font-semibold">
         {t("diagnoseUi.conclusion")}
       </h2>
-      {ended && <p className="text-sm break-keep text-muted-foreground">{t("diagnoseUi.ended")}</p>}
+      {ended && (
+        <p className="text-sm break-keep text-muted-foreground">
+          {t(waiting ? "diagnoseUi.waiting" : "diagnoseUi.ended")}
+        </p>
+      )}
       {count === 0 && !ended ? (
         <p className="rounded-md border bg-muted/40 p-3 text-sm break-keep">
           {t("diagnoseUi.allOk")}

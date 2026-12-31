@@ -350,6 +350,17 @@ async fn a_subscription_key_is_recorded_by_its_id() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(entry(&env, "PUT /subscription", 400).await.detail, None);
+
+    // 여러 칸을 한 번에 바꾸면 칸마다 적는다.
+    let change =
+        json!({ "memory_reclaim": { "enabled": true }, "sessions": { "idle_minutes": 30 } });
+    let (status, body) = admin.patch("/settings", change, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let patched = entry(&env, "PATCH /settings", 200).await;
+    assert_eq!(
+        patched.detail.as_deref(),
+        Some("settings sessions idle_minutes=30; settings memory-reclaim on")
+    );
 }
 
 /// 시각 `time`에 `user`가 `path`로 한 바꾸는 요청

@@ -381,9 +381,8 @@ export function livePart(
   data: NodeLive,
   cpus: Readonly<Record<string, number>>,
   id: string,
-): ReturnType<typeof liveSeries>["columns"] {
-  return liveSeries(smoothLive(clusterLive(data.series, data.answered, cpus, LIVE_MS, MINUTE, id)))
-    .columns;
+): ReturnType<typeof liveSeries> {
+  return liveSeries(smoothLive(clusterLive(data.series, data.answered, cpus, LIVE_MS, MINUTE, id)));
 }
 
 /**

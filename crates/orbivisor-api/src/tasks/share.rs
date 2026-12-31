@@ -188,7 +188,17 @@ impl Managed<'_> {
         name: &str,
         scheduled: bool,
     ) -> Result<(), String> {
-        if share.status.snapshots.len() >= MAX_SNAPSHOTS {
+        let mut taken = share.status.snapshots.len();
+        if scheduled && taken >= MAX_SNAPSHOTS {
+            // 보존 수를 줄였거나 앞에서 지우지 못해 남은 것을 먼저 지운다.
+            self.trim(ctx).await?;
+            taken = ctx
+                .cluster
+                .get::<ShareSpec>(self.id)
+                .map_err(|e| e.to_string())?
+                .map_or(0, |s| s.status.snapshots.len());
+        }
+        if taken >= MAX_SNAPSHOTS {
             return Err(format!(
                 "a shared folder can have at most {MAX_SNAPSHOTS} snapshots"
             ));

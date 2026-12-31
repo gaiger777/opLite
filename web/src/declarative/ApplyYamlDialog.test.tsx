@@ -5,9 +5,11 @@ import { http, HttpResponse } from "msw";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import * as declarativeApi from "@/declarative/api";
 import { ApplySetPage } from "@/declarative/ApplySetPage";
 import { ApplySetsPage } from "@/declarative/ApplySetsPage";
 import { ApplyYamlDialog } from "@/declarative/ApplyYamlDialog";
+import { ExportLiveDialog } from "@/declarative/ExportLiveDialog";
 import { expectNoAxeViolations } from "@/test/axe";
 import { applySet, DRIFTED, LIVE_MANIFESTS, plan, SET_ID } from "@/test/declarative";
 import { task } from "@/test/fixtures";
@@ -252,4 +254,77 @@ it("deletes a set without its resources, and tells viewers why they cannot chang
     "aria-disabled",
     "true",
   );
+});
+
+it("tells folders apart by tree and path when something is taken out", async () => {
+  mockApply();
+  const folder = (id: string, name: string, kind: string, parent?: string) => ({
+    kind: "folder" as const,
+    id: `019a0f3c-0000-7000-8073-0000000001${id}`,
+    name,
+    revision: 1,
+    declared: { metadata: parent ? { folder: parent } : {}, spec: { kind } },
+  });
+  const set = applySet("folders", {
+    objects: [
+      folder("01", "web", "vm", "/a"),
+      folder("02", "web", "vm", "/b"),
+      folder("03", "web", "network", "/a"),
+    ],
+  });
+  server.use(http.get(apiUrl("/apply-sets/:key"), () => HttpResponse.json(set)));
+  const user = userEvent.setup();
+  renderPage(<ApplySetPage />, { path: "/apply-sets/:name", url: "/apply-sets/folders" });
+  await user.click(await screen.findByRole("button", { name: "Edit YAML" }));
+  const dialog = await screen.findByRole("dialog", { name: "folders: edit YAML" });
+  const text = (editor(dialog) as HTMLTextAreaElement).value;
+  await user.clear(editor(dialog));
+  await user.click(editor(dialog));
+  await user.paste(text.slice(0, text.indexOf("---", 4)));
+  await user.click(button(dialog, "Next: review changes"));
+  expect(
+    await within(dialog).findByRole("checkbox", {
+      name: "Delete 2 resources that are not in the YAML",
+    }),
+  ).toBeVisible();
+});
+
+it("exports only the folder that was picked, says who manages what, and leaves that out of the file", async () => {
+  mockApply();
+  const folder = (kind: string) => ({
+    apiVersion: "orbivisor.io/v1",
+    kind: "Folder",
+    metadata: { name: "prod" },
+    spec: { kind },
+  });
+  const pool = {
+    apiVersion: "orbivisor.io/v1",
+    kind: "StoragePool",
+    metadata: { name: "fast" },
+    spec: {},
+  };
+  server.use(
+    http.get(apiUrl("/manifests"), () =>
+      HttpResponse.json({
+        revision: 9,
+        documents: [folder("vm"), folder("network"), pool],
+        ids: ["f1", "f2", "p1"],
+        owners: { p1: { "orbivisor.io/managed-by": "terraform" } },
+      }),
+    ),
+  );
+  const save = vi.spyOn(declarativeApi, "saveText").mockImplementation(() => undefined);
+  const user = userEvent.setup();
+  renderPage(<ExportLiveDialog onClose={() => undefined} />);
+  const list = await screen.findByRole("list");
+  expect(within(list).getAllByRole("listitem")[2]).toHaveTextContent("Managed by Terraform");
+  await user.click(within(list).getAllByRole("checkbox")[0]!);
+  await user.click(within(list).getAllByRole("checkbox")[2]!);
+  await user.click(screen.getByRole("button", { name: /^Download 2/ }));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  const file = save.mock.calls[0]![1];
+  expect(file.match(/^kind: /gm)).toHaveLength(2);
+  expect(file).toContain("kind: vm");
+  expect(file).not.toContain("terraform");
+  save.mockRestore();
 });

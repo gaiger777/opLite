@@ -1660,7 +1660,7 @@ pub async fn patch_settings(
     })
     .await?;
     if let Some(next) = &carbon {
-        audit.detail(carbon_note(next.as_ref()));
+        audit.also(carbon_note(next.as_ref()));
     }
     if dpm_patch.is_some() {
         let mode = written
@@ -1670,7 +1670,7 @@ pub async fn patch_settings(
             .and_then(|e| e.dpm.as_ref())
             .map(|d| d.mode)
             .unwrap_or_default();
-        audit.detail(format!(
+        audit.also(format!(
             "settings dpm mode={}",
             serde_json::to_value(mode)
                 .ok()
@@ -1680,15 +1680,15 @@ pub async fn patch_settings(
     }
     let overcommit_notes = overcommit_notes.into_inner().unwrap();
     if !overcommit_notes.is_empty() {
-        audit.detail(overcommit_notes.join("; "));
+        audit.also(overcommit_notes.join("; "));
     }
     let cpu_notes = cpu_notes.into_inner().unwrap();
     if !cpu_notes.is_empty() {
-        audit.detail(format!("settings {}", cpu_notes.join(" ")));
+        audit.also(format!("settings {}", cpu_notes.join(" ")));
     }
     let affected_running_vms = affected.into_inner().unwrap();
     if let Some(m) = req.metering.and(written.spec.metering()) {
-        audit.detail(format!(
+        audit.also(format!(
             "settings metering {} hourly={}d keep={}y",
             if m.enabled { "on" } else { "off" },
             m.hourly_retention_days,
@@ -1696,21 +1696,21 @@ pub async fn patch_settings(
         ));
     }
     if let Some(enabled) = req.prometheus.and_then(|p| p.enabled) {
-        audit.detail(format!(
+        audit.also(format!(
             "settings prometheus {}",
             if enabled { "on" } else { "off" }
         ));
     }
     if let Some(policy) = &req.two_factor {
         let roles: Vec<&str> = policy.roles.iter().map(|r| r.as_str()).collect();
-        audit.detail(format!(
+        audit.also(format!(
             "settings two-factor roles=[{}] realms=[{}]",
             roles.join(","),
             policy.realms.join(",")
         ));
     }
     if let Some(patch) = &req.lockdown {
-        audit.detail(format!(
+        audit.also(format!(
             "settings lockdown mode={} except=[{}]",
             patch.mode.as_str(),
             patch.exception_users.join(",")
@@ -1719,7 +1719,7 @@ pub async fn patch_settings(
     if req.migration.is_some() {
         let m = written.spec.migration();
         let l = m.limits(0);
-        audit.detail(format!(
+        audit.also(format!(
             "settings migration send={} receive={} bandwidth={}%{}{}",
             l.send,
             l.receive,
@@ -1734,7 +1734,7 @@ pub async fn patch_settings(
     }
     if let Some(patch) = &req.host_trust {
         let h = written.spec.host_trust();
-        audit.detail(format!(
+        audit.also(format!(
             "settings host-trust mode={} pcrs=[{}] tpm_cas={} require_tpm_cert={} exec_watch_keys=[{}]{}",
             h.mode.as_str(),
             h.pcrs
@@ -1753,32 +1753,32 @@ pub async fn patch_settings(
     }
     if req.api_tokens.is_some() {
         let p = written.spec.api_tokens();
-        audit.detail(format!(
+        audit.also(format!(
             "settings api-tokens max_days={} allow_no_expiry={} rotation_max_days={}",
             p.max_days, p.allow_no_expiry, p.rotation_max_days
         ));
     }
     if req.passwords.is_some() {
         let p = written.spec.passwords();
-        audit.detail(format!(
+        audit.also(format!(
             "settings passwords min_length={} min_classes={} history={} max_age_days={} lockout_threshold={} lockout_minutes={}",
             p.min_length, p.min_classes, p.history, p.max_age_days, p.lockout_threshold, p.lockout_minutes
         ));
     }
     if req.sessions.is_some() {
-        audit.detail(format!(
+        audit.also(format!(
             "settings sessions idle_minutes={}",
             written.spec.sessions().idle_minutes
         ));
     }
     if let Some(r) = req.memory_reclaim {
-        audit.detail(format!(
+        audit.also(format!(
             "settings memory-reclaim {}",
             if r.enabled { "on" } else { "off" }
         ));
     }
     if let Some(m) = &hidden_menus {
-        audit.detail(format!(
+        audit.also(format!(
             "settings hidden-menus admin={} operator={} viewer={} auditor={}",
             m.admin.join(","),
             m.operator.join(","),
@@ -1788,7 +1788,7 @@ pub async fn patch_settings(
     }
     if let Some(patch) = &req.os_patches {
         let source = Some(patch.source.trim()).filter(|s| !s.is_empty());
-        audit.detail(format!(
+        audit.also(format!(
             "settings os-patches source={}",
             source.unwrap_or("repositories")
         ));
@@ -1800,7 +1800,7 @@ pub async fn patch_settings(
             .iter()
             .map(|g| format!("{}({})", g.name, g.pools.join(",")))
             .collect();
-        audit.detail(format!(
+        audit.also(format!(
             "settings storage-balance mode={} threshold={} days={} groups={}",
             b.mode.as_str(),
             b.threshold,
@@ -1813,7 +1813,7 @@ pub async fn patch_settings(
         ));
     }
     if req.audit.is_some() {
-        audit.detail(format!(
+        audit.also(format!(
             "settings audit on_failure={} retention_days={}",
             written.spec.audit().on_failure.as_str(),
             written
@@ -1824,7 +1824,7 @@ pub async fn patch_settings(
         ));
     }
     if let Some(n) = &req.login_notice {
-        audit.detail(match n {
+        audit.also(match n {
             Some(n) => format!(
                 "settings login-notice chars={} require_ack={} nodes={}",
                 n.text.chars().count(),
@@ -1836,7 +1836,7 @@ pub async fn patch_settings(
     }
     if req.images.is_some() {
         let images = written.spec.images.clone().unwrap_or_default();
-        audit.detail(format!(
+        audit.also(format!(
             "settings images pool={} offline={}",
             images.pool.as_deref().unwrap_or("-"),
             images.offline

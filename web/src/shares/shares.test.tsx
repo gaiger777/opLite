@@ -194,6 +194,19 @@ it("sends no limit for a pool that has none and says so", async () => {
   expect(sent[0]!.body).toEqual({ name: "raw", spec: { pool: "nas" } });
 });
 
+it("leaves a limit alone that was not edited, even when it is shown rounded", async () => {
+  const docs = share("docs", { quota_bytes: 2 ** 20 }, { snapshots: [] });
+  const sent = serve([docs], []);
+  renderPage(<SharesPage />, { as: ADMIN });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: /^Edit/ }));
+  expect(await screen.findByLabelText("Size limit (GiB)")).toHaveValue("0.001");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toMatchObject({ body: { snapshots: null } });
+  expect(sent[0]!.body).not.toHaveProperty("quota_bytes");
+});
+
 it("clears the limit, takes a snapshot and deletes the folder after its name is typed", async () => {
   const docs = share("docs", { quota_bytes: 10 * GIB }, { snapshots: [] });
   const sent = serve([docs], []);

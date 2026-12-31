@@ -2,6 +2,18 @@
   "about": "화면의 YAML 읽개(readYaml.ts)와 CLI(orbivisorctl apply)가 같은 글을 같은 문서로 읽는지 두 쪽 시험이 함께 본다. 비밀은 read-secret.txt의 값이다.",
   "cases": [
     {
+      "name": "a label named like a size stays text",
+      "yaml": "apiVersion: orbivisor.io/v1\nkind: Volume\nmetadata: {name: d, labels: {note_bytes: example, tier_mib: 4Gi}}\nspec: {size_bytes: 1Gi}\n",
+      "value": [
+        {
+          "apiVersion": "orbivisor.io/v1",
+          "kind": "Volume",
+          "metadata": { "name": "d", "labels": { "note_bytes": "example", "tier_mib": "4Gi" } },
+          "spec": { "size_bytes": 1073741824 }
+        }
+      ]
+    },
+    {
       "name": "sizes, a secret and an anchor in two documents",
       "yaml": "---\n# note\napiVersion: orbivisor.io/v1\nkind: Vm\nmetadata: {name: web, folder: /prod}\nspec:\n  memory_mib: 4Gi\n  vcpus: 2\n  disks:\n    - &disk {size_bytes: 40Gi, pool: ssd}\n    - *disk\n  cloud_init:\n    password:\n      secretFrom: {file: read-secret.txt}\n---\n---\napiVersion: orbivisor.io/v1\nkind: Network\nmetadata:\n  name: 'on'\nspec: {bridge: br0, mtu: 0x5dc, tag: yes, note: \"010\"}\n",
       "value": [

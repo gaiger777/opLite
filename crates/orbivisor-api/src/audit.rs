@@ -1047,6 +1047,18 @@ impl AuditNote {
         }
     }
 
+    /// 앞 설명 뒤에 잇는다(한 요청이 여러 칸을 바꿀 때).
+    pub(crate) fn also(&self, detail: impl Into<String>) {
+        if let Some(slot) = &self.0 {
+            let mut data = slot.0.lock().unwrap();
+            let detail = detail.into();
+            data.detail = Some(match data.detail.take() {
+                Some(before) => format!("{before}; {detail}"),
+                None => detail,
+            });
+        }
+    }
+
     /// 이 요청이 다룬 폴더(계획 83 리뷰 1): 폴더 기록 탭이 경로 문자열 대신 id로 거른다. 없음(루트)·겹침은 버린다.
     pub(crate) fn folders(&self, folders: impl IntoIterator<Item = Option<Uuid>>) {
         if let Some(slot) = &self.0 {

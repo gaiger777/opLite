@@ -14,7 +14,7 @@ import { usePermissions } from "@/auth/usePermissions";
 import type { Node, Vm } from "@/api/types";
 import { formatValue, type Unit } from "@/charts/format";
 import { TimeChart } from "@/charts/lazyTimeChart";
-import { MetricChart } from "@/charts/MetricChart";
+import { MetricChart, nowValue } from "@/charts/MetricChart";
 import {
   type ChartSpec,
   type ClusterHistory,
@@ -467,6 +467,7 @@ function BigChart({
   const hourly = useMemo(() => (live && live.t.length > 0 ? liveSeries(live) : undefined), [live]);
   const series = range === "hour" ? hourly : history.data;
   const spec = SPEC[id];
+  const now = useNow(30_000);
   const parts = useMemo<NodePart[]>(() => {
     if (range !== "hour") {
       return (history.data?.nodes ?? []).map((n) => ({ ...n, values: n.avg }));
@@ -476,11 +477,14 @@ function BigChart({
     return !data
       ? []
       : nodes.map((n) => {
-          const columns = livePart(data, cpus, n.id);
-          const last = spec.fields.map((f) => [f, columns[f]?.avg.at(-1)] as const);
+          const { start, step_ms: step, columns } = livePart(data, cpus, n.id);
+          // 차트의 "지금"과 같이, 오래된 값은 지금 값이 아니다.
+          const last = spec.fields.map(
+            (f) => [f, nowValue(columns[f]?.avg ?? [], { start, step, now })] as const,
+          );
           return { name: n.name, cpus: n.status.cpus, values: Object.fromEntries(last) };
         });
-  }, [range, history.data, liveQuery.data, nodes, spec]);
+  }, [range, history.data, liveQuery.data, nodes, spec, now]);
   return (
     <>
       <DialogHeader>

@@ -407,3 +407,34 @@ async fn a_leftover_resize_permit_is_cleared_first() {
     assert_eq!(task["status"]["state"], "succeeded", "{task}");
     assert_eq!(get().status.disk_bytes, None);
 }
+
+/// 공유 폴더와 S3 버킷의 크기 제한은 디스크 사용량에 보이고, VM의 사전 확인도 함께 센다.
+#[tokio::test]
+async fn shared_folder_and_bucket_limits_count_as_disk() {
+    const MIB: u64 = 1 << 20;
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let team = folder(&admin, "team", None, json!({"disk_bytes": 100 * MIB})).await;
+    let id: uuid::Uuid = team.parse().unwrap();
+    let share: orbivisor_types::share::ShareSpec =
+        serde_json::from_value(json!({"folder": id, "pool": "files", "quota_bytes": 60 * MIB}))
+            .unwrap();
+    let share = orbivisor_types::resource::Resource::new("docs", share);
+    env.cluster.create(&share).await.unwrap();
+    let bucket: orbivisor_types::bucket::BucketSpec =
+        serde_json::from_value(json!({"folder": id, "quota_bytes": 30 * MIB})).unwrap();
+    let bucket = orbivisor_types::resource::Resource::new("logs", bucket);
+    env.cluster.create(&bucket).await.unwrap();
+
+    let (status, body) = admin.get(&format!("/folders/{team}/usage")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["usage"]["disk_bytes"], 90 * MIB, "{body}");
+
+    volume(&env, "d1", 20 * MIB).await;
+    let mut vm = vm_in("a", Some(&team));
+    vm["spec"]["disks"] = json!([{"volume": "d1", "bus": "virtio-blk"}]);
+    let (status, body) = admin.post("/vms", vm).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "quota_exceeded", "{body}");
+    assert_eq!(body["details"]["used"], 110 * MIB, "{body}");
+}

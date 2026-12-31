@@ -602,3 +602,25 @@ async fn saml_realms_keep_their_scim_tokens() {
         assert!(plan.to_string().contains(text), "{plan}");
     }
 }
+
+/// 모든 노드가 알아야 하는 설정은 쓰다가가 아니라 계획에서 막힌다.
+#[tokio::test]
+async fn a_settings_plan_waits_for_the_feature_of_each_field() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    drop_feature(&env, orbivisor_types::node::ROLE_MENUS).await;
+    let body = json!({ "documents": [
+        doc("Settings", "cluster", json!({ "hidden_menus": { "viewer": ["network"] } })),
+    ]});
+    let plan = dry_run(&admin, body).await;
+    assert_eq!(summary(&plan)[4], 1, "{plan}");
+    let problem = &plan["steps"][0]["problems"][0];
+    assert_eq!(problem["code"], "cluster_upgrading", "{plan}");
+    assert_eq!(problem["path"], "hidden_menus", "{plan}");
+    // 그 칸을 바꾸지 않는 계획은 그대로다.
+    let body = json!({ "documents": [
+        doc("Settings", "cluster", json!({ "shutdown_policy": "migrate" })),
+    ]});
+    let plan = dry_run(&admin, body).await;
+    assert_eq!(summary(&plan)[4], 0, "{plan}");
+}

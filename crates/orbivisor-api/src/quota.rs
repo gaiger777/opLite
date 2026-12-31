@@ -246,6 +246,33 @@ impl BackupBytes {
     }
 }
 
+/// 공유 폴더와 S3 버킷의 크기 제한을 디스크 몫으로 더한다(상태 머신의 `FolderUsage::of_member_value`와 같다).
+fn add_limits(
+    cluster: &Cluster,
+    at: impl Fn(Uuid, Option<Uuid>) -> Option<Uuid>,
+    direct: &mut DirectUsage,
+) -> Result<(), ApiError> {
+    let shares = cluster.list::<orbivisor_types::share::ShareSpec>()?.1;
+    let buckets = cluster.list::<orbivisor_types::bucket::BucketSpec>()?.1;
+    let limits = shares
+        .iter()
+        .map(|s| (at(s.id, s.spec.folder), s.spec.quota_bytes))
+        .chain(
+            buckets
+                .iter()
+                .map(|b| (at(b.id, b.spec.folder), b.spec.quota_bytes)),
+        );
+    for (folder, limit) in limits {
+        if let (Some(f), Some(disk_bytes)) = (folder, limit) {
+            direct.entry(f).or_default().add(&FolderUsage {
+                disk_bytes,
+                ..FolderUsage::default()
+            });
+        }
+    }
+    Ok(())
+}
+
 /// 폴더마다 바로 든 VM의 사용량과(네트워크 폴더) 라우터·유동 IP 수(계획 66), 네트워크·부하 분산기 수와 바깥 VIP(계획 67)
 fn direct_usage(cluster: &Cluster) -> Result<DirectUsage, ApiError> {
     direct_usage_moved(cluster, &HashMap::new())
@@ -270,6 +297,7 @@ fn direct_usage_moved(
         }
     }
     backups.add_orphans(&mut direct);
+    add_limits(cluster, at, &mut direct)?;
     let networks = cluster.list::<orbivisor_types::network::NetworkSpec>()?.1;
     let routers = cluster.list::<orbivisor_types::router::RouterSpec>()?.1;
     let fips = cluster
@@ -341,6 +369,8 @@ pub(crate) fn precheck(cluster: &Cluster, change: Change) -> Result<(), ApiError
     };
     backups.add_orphans(&mut before);
     backups.add_orphans(&mut after);
+    add_limits(cluster, |_, folder| folder, &mut before)?;
+    add_limits(cluster, |_, folder| folder, &mut after)?;
     for vm in &vms {
         let Some(f) = vm.spec.folder else { continue };
         let mut usage = FolderUsage::of_vm(&vm.spec, disk_bytes(&vm.spec, &sizes));

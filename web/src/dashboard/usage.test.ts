@@ -326,7 +326,7 @@ describe("live cluster line from the 5 s node samples", () => {
       answered: ["a", "b"],
     };
     const whole = liveSeries(smoothLive(clusterLive(data.series, data.answered, cpus))).columns;
-    const part = (id: string) => livePart(data, cpus, id);
+    const part = (id: string) => livePart(data, cpus, id).columns;
     const [pa, pb] = [part("a"), part("b")];
     for (const f of ["mem_used", "mem_total", "disk_read", "disk_write", "net_rx", "net_tx"]) {
       expect(pa[f]!.avg.at(-1)! + pb[f]!.avg.at(-1)!).toBeCloseTo(whole[f]!.avg.at(-1)!);

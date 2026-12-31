@@ -178,6 +178,7 @@
     "go": "Open the page to fix it",
     "goTo": "Fix it on {{name}}",
     "since": "Since",
+    "waiting": "The condition is met and this alert is pending. It fires if the condition lasts as long as the rule says.",
     "ended": "This alert has already cleared. Here is the cause and fix in case it comes back.",
     "unknownFiles_one": "{{count, number}} unapproved file ran on {{node}}.",
     "unknownFiles_other": "{{count, number}} unapproved files ran on {{node}}.",

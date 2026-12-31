@@ -4072,7 +4072,7 @@ export interface paths {
         };
         /**
          * 허브 자신과 원격 클러스터들(허브 자신이 먼저, 그다음 원격 이름 순)의 요약과 신선함(`fresh`·`stale`·`unreachable`·
-         *     `limited`·`unauthorized`). 원격 값은 리더가 15초마다 모은 캐시다. 루트 `cluster.read`, 모든 노드가 `fleet-view`를 알릴 때만.
+         *     `limited`·`unauthorized`). 원격 값은 리더가 15초마다 모은 캐시다. 루트 `cluster.admin`, 모든 노드가 `fleet-view`를 알릴 때만.
          */
         get: operations["fleet_overview"];
         put?: never;
@@ -4092,7 +4092,7 @@ export interface paths {
         };
         /**
          * 클러스터 하나(원격 이름, 허브 자신은 그 클러스터 이름)의 요약·신선함과 인벤토리 쪽(종류로 거른 뒤 `offset`부터 `limit`줄).
-         *     없는 이름은 404, 모르는 종류는 400. 루트 `cluster.read`.
+         *     없는 이름은 404, 모르는 종류는 400. 루트 `cluster.admin`.
          */
         get: operations["fleet_cluster"];
         put?: never;
@@ -4275,7 +4275,7 @@ export interface paths {
         /**
          * 모든 클러스터(허브 자신 + 원격 캐시)의 VM·노드·네트워크·풀 찾기. `q`: 낱말(이름 부분·대소문자 무시), `ip:`·`mac:`·`id:`
          *     (앞부분), `label:<열쇠>[=<값>]` — 여럿은 AND. 순서는 (맞음 정도, 클러스터, 이름), 같은 VM id가 두 클러스터에 보이면(옮기는
-         *     중) 한 줄. 신선하지 않거나 잘린 원격은 `incomplete`. 루트 `cluster.read`(허브 자신의 줄은 볼 수 있는 것만).
+         *     중) 한 줄. 신선하지 않거나 잘린 원격은 `incomplete`. 루트 `cluster.admin`.
          */
         get: operations["fleet_search"];
         put?: never;
@@ -6557,6 +6557,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/nodes/{key}/os-patches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 노드의 OS에 설치하지 않은 보안 공지의 목록. 노드의 `status.os_patches`와 같고 CVE마다의 설명(`flaws`)이 더 있다: 설명은 그 노드가 지난 확인에서
+         *     읽어 메모리에만 둔다. 그 노드에 닿지 못하거나 켜고 아직 확인하지 않았거나 옛 버전이면 `flaws` 없이 준다. 확인한 적이 없으면 `checked_at`이 없다.
+         */
+        get: operations["get_node_os_patches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/nodes/{key}/os-patches/check": {
         parameters: {
             query?: never;
@@ -6945,8 +6965,8 @@ export interface paths {
         /**
          * 켜진 VM들의 게스트 OS에 패치를 설치한다(계획 199). 하나면 Task `vm-os-patch`, 여럿이면 차례로 하는 Task `vm-os-patch-many`다. VM마다
          *     스냅샷 → 패치 → 다시 확인 → 재부팅(고르고 필요할 때)을 한다. 하나가 실패하면 남은 VM은 시작하지 않고, 같은 로드 밸런서의 VM은 동시에
-         *     하지 않는다. 실패한 VM의 스냅샷은 남긴다(되돌리기는 사람이 고른다). 패키지는 게스트에 이미 있는 배포판의 키로 확인한다. VM마다
-         *     `vm.config`와 `vm.power`(스냅샷을 만들면 `vm.snapshot`도) 권한이 있어야 한다. VM 하나가 패치할 수 없는 상태면 아무것도 시작하지 않는다
+         *     하지 않는다. 실패한 VM의 스냅샷은 남긴다(되돌리기는 사람이 고른다). 패키지는 게스트에 이미 있는 배포판의 키로 확인한다. 관리자만
+         *     (루트 `cluster.admin`) 한다. VM 하나가 패치할 수 없는 상태면 아무것도 시작하지 않는다
          *     (409 `vm_not_running`·`guest_agent_unavailable`·`vm_busy`·`snapshot_unsupported`).
          */
         post: operations["patch_vms"];
@@ -10131,7 +10151,7 @@ export interface paths {
         /**
          * 켜진 VM의 게스트 OS에 설치하지 않은 보안 패치가 있는지 지금 확인한다(계획 199, Task `vm-os-patch-check`). `source`를 주면 그 패치 파일을
          *     읽기 전용 디스크로 잠깐 붙여 확인한다(네트워크가 없는 게스트). 확인하지 못하면 Task가 실패하고 까닭이 VM의 `status.os_patches`에도
-         *     남는다. 꺼진 VM은 409 `vm_not_running`, 에이전트 채널이 없으면 409 `guest_agent_unavailable`, 다른 일이 도는 VM은 409 `vm_busy`.
+         *     남는다. 관리자만(루트 `cluster.admin`) 한다. 꺼진 VM은 409 `vm_not_running`, 에이전트 채널이 없으면 409 `guest_agent_unavailable`, 다른 일이 도는 VM은 409 `vm_busy`.
          */
         post: operations["check_vm_os_patches"];
         delete?: never;
@@ -27095,6 +27115,15 @@ export interface components {
              *     않는다. 옛 노드는 없다.
              */
             ids?: string[];
+            /**
+             * @description 적용 묶음이나 Terraform이 관리하는 리소스의 id → 그 표시 레이블. 문서에는 넣지 않는다(파일에 남으면 다른 묶음에서
+             *     어긋남으로 보인다). 옛 노드는 없다.
+             */
+            owners?: {
+                [key: string]: {
+                    [key: string]: string;
+                };
+            };
             /** Format: int64 */
             revision: number;
         };
@@ -30284,6 +30313,8 @@ export interface components {
              * @description CVE 수(자르기 전)
              */
             cves_total?: number;
+            /** @description CVE마다의 설명. 커서 노드·VM의 상태에는 없고 `GET /nodes/{key}/os-patches`·`GET /vms/{key}/os-patches`에만 있다. */
+            flaws?: components["schemas"]["OsFlaw"][];
             /** @description 배포판의 공지 id(`RLSA-2026:105695`). apt는 패키지 이름이다. */
             id: string;
             /** @description 공지가 나온 날(`2026-12-17`) */
@@ -30297,6 +30328,13 @@ export interface components {
             /** @description 심각도. apt는 알려 주지 않는다. */
             severity?: components["schemas"]["AdvisorySeverity"];
             title?: string;
+        };
+        /** @description 공지가 고치는 취약점 하나 */
+        OsFlaw: {
+            /** @description `CVE-2025-21737` */
+            cve: string;
+            /** @description 배포판 공지에 적힌 한 줄 설명(`kernel: ceph: fix memory leak in ceph_mds_auth_match()`). 공지가 설명하지 않은 CVE는 비어 있다. */
+            summary?: string;
         };
         /**
          * @description 확인하지 못한 까닭
@@ -58579,6 +58617,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_node_os_patches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description node id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OsPatchReport"];
                 };
             };
             "4XX": {
