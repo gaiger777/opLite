@@ -140,6 +140,10 @@ pub struct SessionOpened {
     /// 데이터 평면 요청의 `X-Backup-Ticket` 값
     pub ticket: String,
     pub lease_s: u32,
+    /// 이 VM에 열린 랜섬웨어 사건이 있으면(계획 203), 이 시각(유닉스 초) 뒤의 복구 지점은 믿지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub distrust_after: Option<u64>,
 }
 
 /// 제어 평면의 세션 보기

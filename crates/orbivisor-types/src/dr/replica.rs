@@ -388,6 +388,15 @@ pub fn protect_last(points: &mut [ReplicaPoint], now: u64, secs: u64) {
     }
 }
 
+/// 운영 쪽에 랜섬웨어 사건이 열려 있다(계획 203): `after`나 그 앞의 가장 새 시점을 보관 규칙이 `until`까지 지우지 않게 한다. 회차마다
+/// 불러 사건이 열려 있는 동안 늘어난다.
+pub fn protect_before(points: &mut [ReplicaPoint], after: u64, until: u64) {
+    let clean = points.iter_mut().rev().find(|p| p.at <= after);
+    if let Some(p) = clean {
+        p.keep_until = p.keep_until.max(Some(until));
+    }
+}
+
 /// 가장 새 시점의 VM 설정을 이 클러스터가 읽지 못하는지(운영 쪽이 더 새 버전이라 모르는 칸이 있다)
 pub fn unreadable(replica: &VmReplica) -> bool {
     let status = &replica.status;

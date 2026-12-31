@@ -7,6 +7,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use orbivisor_qemu::QmpError;
 use orbivisor_qemu::cmdline::SCSI_CONTROLLER;
+use orbivisor_qemu::qga::Decoys;
 use orbivisor_types::backup::{BITMAP_PREFIX, is_backup_bitmap};
 use orbivisor_types::cloud_init::CloudInitSeed;
 use orbivisor_types::cpu::{Bits, CatalogModel, CpuCatalogSpec};
@@ -15,6 +16,7 @@ use orbivisor_types::file_restore::{
 };
 use orbivisor_types::guest::GuestInfo;
 use orbivisor_types::node::{FirmwareCaps, NodeHotplug};
+use orbivisor_types::ransomware::Restraint;
 use orbivisor_types::replication::{MIGRATION_BITMAP_PREFIX, migration_bitmap};
 use orbivisor_types::runtime::{
     ImageFormat, LiveRestoreDisk, NO_PORT, RuntimeDisk, RuntimeMedium, RuntimeNic, RuntimePinning,
@@ -612,6 +614,15 @@ struct MockState {
     nospace: HashMap<Uuid, Vec<usize>>,
     /// `io_errors`가 알릴 VM별 디스크 I/O 오류(계획 109)
     io_errors: HashMap<Uuid, Vec<DiskIoError>>,
+    /// `restrain`이 정한 VM별 제한
+    restraints: HashMap<Uuid, Restraint>,
+    /// `guest_decoys`의 답과 받은 (둘지, 번호)
+    decoys: HashMap<Uuid, Decoys>,
+    decoy_calls: Vec<(Uuid, bool, u64)>,
+    /// 게스트가 에이전트 포트를 닫은 VM
+    agents_closed: HashSet<Uuid>,
+    /// `sample_writes`가 알릴 VM별 눌리지 않는 몫
+    write_samples: HashMap<Uuid, u8>,
     /// `snapshot_disk`로 디스크 하나에 만든 (VM, 디스크 번호)별 태그(볼륨 스냅샷, 계획 88)
     disk_snapshots: HashMap<(Uuid, usize), Vec<String>>,
     /// `pause`로 멈추고 아직 `resume`하지 않은 VM
@@ -1279,6 +1290,40 @@ impl MockHypervisor {
     /// VM `id`의 디스크 I/O 오류를 알린다(`io_errors`, 계획 109). 빈 목록이면 지운다.
     pub fn set_io_errors(&self, id: Uuid, errors: Vec<DiskIoError>) {
         self.state.lock().unwrap().io_errors.insert(id, errors);
+    }
+
+    /// VM `id`의 표본에서 눌리지 않는 몫(%)을 정한다(`sample_writes`, 계획 203).
+    pub fn set_write_sample(&self, id: Uuid, share: u8) {
+        self.state.lock().unwrap().write_samples.insert(id, share);
+    }
+
+    /// VM `id`의 미끼 파일 상태를 정한다(`guest_decoys`). 정하지 않으면 이 명령을 모르는 에이전트다.
+    pub fn set_decoys(&self, id: Uuid, decoys: Decoys) {
+        self.state.lock().unwrap().decoys.insert(id, decoys);
+    }
+
+    /// VM `id`에 부른 `guest_decoys`의 (둘지, 번호)(차례대로)
+    pub fn decoy_calls(&self, id: Uuid) -> Vec<(bool, u64)> {
+        let st = self.state.lock().unwrap();
+        (st.decoy_calls.iter())
+            .filter(|(vm, _, _)| *vm == id)
+            .map(|(_, enabled, epoch)| (*enabled, *epoch))
+            .collect()
+    }
+
+    /// VM `id`의 에이전트가 포트를 닫거나 연다(`guest_agent_open`).
+    pub fn close_guest_agent(&self, id: Uuid, closed: bool) {
+        let mut st = self.state.lock().unwrap();
+        match closed {
+            true => st.agents_closed.insert(id),
+            false => st.agents_closed.remove(&id),
+        };
+    }
+
+    /// VM `id`에 걸린 제한(`restrain`, 계획 203)
+    pub fn restraint(&self, id: Uuid) -> Restraint {
+        let st = self.state.lock().unwrap();
+        st.restraints.get(&id).copied().unwrap_or_default()
     }
 
     /// `refresh_disk`로 다시 연 (VM, 디스크 순번)(차례대로)
@@ -2846,6 +2891,36 @@ impl Hypervisor for MockHypervisor {
         let st = self.state.lock().unwrap();
         Self::controllable(&st, id)?;
         Ok(st.io_errors.get(&id).cloned().unwrap_or_default())
+    }
+
+    async fn restrain(&self, id: Uuid, want: Restraint) -> Result<bool, DriverError> {
+        let mut st = self.state.lock().unwrap();
+        st.restraints.insert(id, want);
+        Ok(st.vms.contains_key(&id))
+    }
+
+    async fn sample_writes(&self, id: Uuid, _window: Duration) -> Result<Option<u8>, DriverError> {
+        let st = self.state.lock().unwrap();
+        Self::controllable(&st, id)?;
+        Ok(st.write_samples.get(&id).copied())
+    }
+
+    async fn guest_decoys(
+        &self,
+        id: Uuid,
+        enabled: bool,
+        epoch: u64,
+    ) -> Result<Option<Decoys>, DriverError> {
+        let mut st = self.state.lock().unwrap();
+        Self::controllable(&st, id)?;
+        st.decoy_calls.push((id, enabled, epoch));
+        Ok(st.decoys.get(&id).cloned())
+    }
+
+    async fn guest_agent_open(&self, id: Uuid) -> Result<Option<bool>, DriverError> {
+        let st = self.state.lock().unwrap();
+        Self::controllable(&st, id)?;
+        Ok(Some(!st.agents_closed.contains(&id)))
     }
 
     async fn pause(&self, id: Uuid) -> Result<(), DriverError> {

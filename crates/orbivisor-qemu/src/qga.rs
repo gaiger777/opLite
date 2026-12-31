@@ -413,6 +413,46 @@ pub async fn health(session: &mut Session) -> Result<Option<Vec<String>>, QgaErr
     Ok((!results.is_empty()).then(|| failed_names(results.iter())))
 }
 
+/// 게스트의 랜섬웨어 미끼 파일(계획 203). 경로는 믿을 수 없는 글이다.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Decoys {
+    pub placed: u32,
+    pub changed: Vec<String>,
+    /// 사라진 것
+    pub missing: Vec<String>,
+}
+
+/// 미끼 파일을 두고(`enabled`가 아니면 치우고) 지금 상태를 읽는다(`orbivisor-canary`). `epoch`이 앞과 다르면 에이전트가 건드려진 것을
+/// 잊고 새로 둔다. 이 명령을 모르는 에이전트면 None이다.
+pub async fn decoys(
+    session: &mut Session,
+    enabled: bool,
+    epoch: u64,
+) -> Result<Option<Decoys>, QgaError> {
+    let args = json!({ "enabled": enabled, "epoch": epoch });
+    let answer = match session
+        .execute("orbivisor-canary", Some(args), AGENT_TIMEOUT)
+        .await
+    {
+        Err(QgaError::Command { class, .. }) if class == "CommandNotFound" => return Ok(None),
+        answer => answer?,
+    };
+    let paths = |key: &str| -> Option<Vec<String>> {
+        let list = answer[key].as_array()?;
+        list.iter().map(|p| Some(p.as_str()?.to_string())).collect()
+    };
+    let read = || {
+        Some(Decoys {
+            placed: answer["placed"].as_u64()?.try_into().ok()?,
+            changed: paths("changed")?,
+            missing: paths("missing")?,
+        })
+    };
+    read()
+        .map(Some)
+        .ok_or_else(|| QgaError::BadReply("orbivisor-canary".into()))
+}
+
 /// 파일 쓰기 명령 하나를 기다리는 시간(1 MiB `guest-file-write` — TCG 게스트에서도 넉넉히)
 pub const FILE_TIMEOUT: Duration = Duration::from_secs(30);
 

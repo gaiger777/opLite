@@ -25,6 +25,7 @@ use orbivisor_types::node::{
 };
 use orbivisor_types::numa::ResolvedNuma;
 use orbivisor_types::placement::HaGroupSpec;
+use orbivisor_types::ransomware::{RansomwareIncidentSpec, restraint};
 use orbivisor_types::reclaim::{NoReclaim, no_reclaim};
 use orbivisor_types::recovery_check::RECOVERY_CHECK_LABEL;
 use orbivisor_types::runtime::{RuntimeTpm, VmRuntimeSpec};
@@ -1895,6 +1896,14 @@ impl Worker {
             }));
         }
         spec.keep_tpm = keep_tpm;
+        // 랜섬웨어 대응이 막은 VM은 막힌 채로 켠다(계획 203).
+        let (_, incidents) = self.cluster.list::<RansomwareIncidentSpec>()?;
+        if let Err(e) = (self.hv)
+            .restrain(self.id, restraint(&incidents, self.id))
+            .await
+        {
+            tracing::warn!(vm = %self.id, error = %e, "cannot restrain the VM before starting it");
+        }
         let started = self.hv.start(&spec, restore.as_deref()).await;
         if started.is_err() {
             self.deactivate_disks(vm).await;

@@ -23,6 +23,7 @@ use orbivisor_types::guest::GuestInfo;
 use orbivisor_types::network::{tap_name, tap_prefix};
 use orbivisor_types::node::{FirmwareCaps, NodeHotplug};
 use orbivisor_types::numa::CpuSet;
+use orbivisor_types::ransomware::Restraint;
 use orbivisor_types::replication::{MIGRATION_BITMAP_PREFIX, migration_bitmap};
 use orbivisor_types::runtime::{
     DiskKind, ImageFormat, NicBackend, RuntimeDisk, RuntimeMedium, RuntimeNic, RuntimePinning,
@@ -57,6 +58,7 @@ mod agent;
 pub(crate) mod disk_move;
 pub use disk_move::recheck_disk_move;
 pub mod ft;
+mod guard;
 pub(crate) mod live_restore;
 mod serial_console;
 mod store_backup;
@@ -262,6 +264,8 @@ pub struct QemuHypervisor {
     busy: Mutex<HashMap<Uuid, &'static str>>,
     /// 열린 저장소 백업 읽기(계획 68, VM별)
     store_reads: Mutex<HashMap<Uuid, store_backup::StoreRead>>,
+    /// VM에 걸려 있어야 하는 제한(계획 203). 켤 때와 옮겨 받을 때 게스트가 돌기 전에 건다.
+    restraints: Mutex<HashMap<Uuid, Restraint>>,
     /// 기밀 VM을 켤 노드 쪽 값(계획 106). 처음은 설정의 `host.confidential`, [`Hypervisor::confidential_caps`]가 바꾼다.
     cvm: Mutex<orbivisor_qemu::HostCvm>,
     /// 직렬 콘솔 기록 정리 작업을 멈춘다 — 드라이버를 버리면 닫혀 작업이 바로 끝난다(다음 틱까지 남지 않게).
@@ -427,6 +431,8 @@ struct VmHandle {
     console: Option<JoinHandle<()>>,
     /// 플리싱 필터를 끼우는 동안 쥔다([`start_fleecing`]). 스스로 멈춘 VM을 그 사이에 이어서 실행하지 않는다.
     halting: tokio::sync::Mutex<()>,
+    /// QEMU에 하나뿐인 NBD 서버를 켜거나, 내보낸 디스크로는 할 수 없는 일(크기 바꾸기·떼기·이전)을 하는 쪽이 쥔다. 쓰기 표본([`guard`])은 기다리지 않고 물러난다.
+    nbd: tokio::sync::Mutex<()>,
 }
 
 /// QEMU 디스크 번호 → 마지막 I/O 오류
@@ -534,6 +540,7 @@ impl QemuHypervisor {
             receivers: Mutex::default(),
             busy: Mutex::default(),
             store_reads: Mutex::default(),
+            restraints: Mutex::default(),
             _trim_stop: trim_stop,
         };
         hv.remove_dead_receiver_dirs();
@@ -706,6 +713,7 @@ impl QemuHypervisor {
                 colo_left,
                 console,
                 halting: tokio::sync::Mutex::new(()),
+                nbd: tokio::sync::Mutex::new(()),
             }),
         );
         if launched {
@@ -1212,6 +1220,16 @@ impl QemuHypervisor {
                 }
                 return Err(e);
             }
+        }
+        if let Err(e) = self
+            .restrain_before_run(vm.id, &handle, restore.is_some())
+            .await
+        {
+            drop(handle);
+            if let Err(stop) = self.stop(vm.id, StopMode::Force).await {
+                tracing::error!(id = %vm.id, error = %stop, "failed to stop QEMU after restraining it failed");
+            }
+            return Err(e);
         }
         let cont = tokio::time::timeout(QMP_TIMEOUT, handle.qmp.cont()).await;
         if let Err(e) = flatten(cont, "QMP cont") {
@@ -2549,6 +2567,8 @@ impl Hypervisor for QemuHypervisor {
         size_bytes: u64,
     ) -> Result<(), DriverError> {
         let handle = self.running_handle(id)?;
+        // 내보낸 디스크의 크기는 바꿀 수 없다.
+        let _nbd = handle.nbd.lock().await;
         remove_inconsistent_bitmaps(&handle.qmp, id).await;
         let node = disk_node_at(&handle.qmp, disk).await?;
         let r = tokio::time::timeout(QMP_TIMEOUT, handle.qmp.block_resize(&node, size_bytes)).await;
@@ -2607,6 +2627,14 @@ impl Hypervisor for QemuHypervisor {
             .filter(|(_, n)| disk_index(n).is_some_and(|i| full.contains(&i)))
             .map(|(position, _)| position)
             .collect())
+    }
+
+    async fn restrain(&self, id: Uuid, want: Restraint) -> Result<bool, DriverError> {
+        self.set_restraint(id, want).await
+    }
+
+    async fn sample_writes(&self, id: Uuid, window: Duration) -> Result<Option<u8>, DriverError> {
+        self.sample_written(id, window).await
     }
 
     async fn resume_nospace(&self, id: Uuid) -> Result<bool, DriverError> {
@@ -2873,6 +2901,39 @@ impl Hypervisor for QemuHypervisor {
             .map_err(|e| DriverError::GuestAgent(e.to_string()))
     }
 
+    async fn guest_decoys(
+        &self,
+        id: Uuid,
+        enabled: bool,
+        epoch: u64,
+    ) -> Result<Option<qga::Decoys>, DriverError> {
+        let handle = self.running_handle(id)?;
+        let sock = agent_socket(&handle, id)?;
+        let (_agent, mut session) = file_session(&handle, id, &sock).await?;
+        qga::decoys(&mut session, enabled, epoch)
+            .await
+            .map_err(|e| DriverError::GuestAgent(e.to_string()))
+    }
+
+    async fn guest_agent_open(&self, id: Uuid) -> Result<Option<bool>, DriverError> {
+        let handle = self.running_handle(id)?;
+        let Ok(sock) = agent_socket(&handle, id) else {
+            return Ok(None);
+        };
+        let label = match sock == handle.paths.agent_socket {
+            true => "oga0",
+            false => "qga0",
+        };
+        let list = qmp_call(
+            handle.qmp.execute("query-chardev", None),
+            "QMP query-chardev",
+        )
+        .await?;
+        Ok((list.as_array().into_iter().flatten())
+            .find(|c| c["label"] == label)
+            .and_then(|c| c["frontend-open"].as_bool()))
+    }
+
     async fn guest_info(&self, id: Uuid) -> Result<GuestInfo, DriverError> {
         let handle = self.running_handle(id)?;
         agent_socket(&handle, id)?;
@@ -3126,6 +3187,10 @@ impl Hypervisor for QemuHypervisor {
         }
         match state {
             _ if stopped => {
+                // 원본은 이미 멈췄으므로 걸지 못해도 이어서 실행한다. 노드의 반복이 다시 건다.
+                if let Err(e) = self.restrain_before_run(id, &handle, true).await {
+                    tracing::error!(%id, error = %e, "cannot restrain the received VM yet");
+                }
                 tracing::info!(%id, "continuing received VM");
                 let cont = tokio::time::timeout(QMP_TIMEOUT, handle.qmp.cont()).await;
                 flatten(cont, "QMP cont")?;
@@ -3175,6 +3240,7 @@ impl Hypervisor for QemuHypervisor {
         opts: &MigrateOptions,
     ) -> Result<(), DriverError> {
         let handle = self.running_handle(id)?;
+        let _nbd = handle.nbd.lock().await;
         let qmp = &handle.qmp;
         // 받는 쪽은 기록대로 켠다. 게스트가 아직 내려 주지 않은 장치 등으로 다르면 보내지 않는다(장치가 달라 실패하거나
         // 옮긴 뒤 장치가 사라진다).
@@ -3810,6 +3876,7 @@ impl Hypervisor for QemuHypervisor {
         timeout: Duration,
     ) -> Result<bool, DriverError> {
         let handle = self.running_handle(id)?;
+        let _nbd = handle.nbd.lock().await;
         let qmp = &handle.qmp;
         if !unplug(qmp, &format!("disk{index}-dev"), timeout).await? {
             return Ok(false);
@@ -3987,6 +4054,12 @@ impl Hypervisor for QemuHypervisor {
                 tracing::warn!(%id, %ifname, error = %del, "cannot delete the tap of a NIC not added");
             }
             return Err(e);
+        }
+        if self.isolated(id) {
+            let nic = format!("nic{index}");
+            if let Err(e) = qmp_call(qmp.set_link(&nic, false), "QMP set_link").await {
+                tracing::error!(%id, index, error = %e, "cannot isolate the added NIC yet");
+            }
         }
         Ok(AddOutcome::Added)
     }
@@ -4167,7 +4240,11 @@ impl Hypervisor for QemuHypervisor {
         }
         // 게스트가 링크를 다시 보고 DHCP를 다시 묻게 한다. 실패해도 망은 이미 옮겨졌다(경고만).
         let dev = format!("nic{index}");
-        for up in [false, true] {
+        let ups: &[bool] = match self.isolated(id) {
+            true => &[false],
+            false => &[false, true],
+        };
+        for &up in ups {
             if let Err(e) = qmp_call(handle.qmp.set_link(&dev, up), "QMP set_link").await {
                 tracing::warn!(%id, %dev, up, error = %e, "cannot toggle the NIC link after moving its tap");
             }
@@ -12623,6 +12700,103 @@ time.sleep(60)
                 ovn_port: Some(orbivisor_types::sdn::port_name(id, mac)),
                 qos: None,
             },
+        }
+    }
+
+    const ISOLATED: Restraint = Restraint {
+        isolate: true,
+        limit_writes: false,
+    };
+
+    fn links(fake: &FakeQmp) -> Vec<bool> {
+        sent(fake, &["set_link"])
+            .iter()
+            .map(|(_, a)| a["up"].as_bool().unwrap())
+            .collect()
+    }
+
+    /// 계획 203: 건 제한만 풀고, 데몬이 다시 떠도 실행 디렉터리의 기록을 보고 푼다.
+    #[tokio::test]
+    async fn restraints_are_applied_and_lifted_once() {
+        let tmp = short_tempdir();
+        let (hv, id, fake, _qemu) = running_vm(tmp.path()).await;
+        let mark = hv.paths(id).unwrap().dir.join("restraint");
+        let commands = ["set_link", "block_set_io_throttle"];
+        let free = Restraint::default();
+        assert!(hv.restrain(id, free).await.unwrap());
+        assert!(sent(&fake, &commands).is_empty(), "never restrained");
+
+        let both = Restraint {
+            isolate: true,
+            limit_writes: true,
+        };
+        hv.restrain(id, both).await.unwrap();
+        let throttle = |device: &str, bps: u64| {
+            let args = json!({ "id": format!("/machine/peripheral/{device}"),
+                "bps": 0, "bps_rd": 0, "bps_wr": bps, "iops": 0, "iops_rd": 0, "iops_wr": 0 });
+            ("block_set_io_throttle".to_string(), args)
+        };
+        let link = |up: bool| ("set_link".to_string(), json!({ "name": "nic0", "up": up }));
+        let on = [
+            link(false),
+            throttle("disk0-dev/virtio-backend", 1 << 20),
+            throttle("disk1-dev", 1 << 20),
+        ];
+        assert_eq!(sent(&fake, &commands), on);
+
+        // 쓰기만 푼다.
+        hv.restrain(id, ISOLATED).await.unwrap();
+        assert_eq!(links(&fake), [false, false]);
+        assert_eq!(
+            sent(&fake, &commands)[4..],
+            [
+                throttle("disk0-dev/virtio-backend", 0),
+                throttle("disk1-dev", 0)
+            ]
+        );
+        // 새 데몬: 메모리에는 없고 기록만 있다. 풀지 못하면 기록이 남아 다음에 다시 푼다.
+        hv.restraints.lock().unwrap().clear();
+        fake.failing.lock().unwrap().push("set_link");
+        assert!(hv.restrain(id, free).await.is_err());
+        assert!(mark.exists());
+        fake.failing.lock().unwrap().clear();
+        hv.restrain(id, free).await.unwrap();
+        assert_eq!(links(&fake), [false, false, true, true]);
+        assert!(!mark.exists());
+        hv.restrain(id, free).await.unwrap();
+        assert_eq!(links(&fake).len(), 4);
+        assert!(!hv.restrain(Uuid::now_v7(), ISOLATED).await.unwrap());
+    }
+
+    /// 계획 203: 막힌 VM은 옮겨 받아도 게스트가 돌기 전에 막히고, NIC를 다른 브리지로 옮겨도 링크가 올라가지 않는다. 원본에서 막혀
+    /// 있다가 풀린 VM은 링크가 내려간 채 넘어오므로 올린다.
+    #[tokio::test]
+    async fn a_received_vm_is_restrained_before_it_runs() {
+        for isolate in [true, false] {
+            let tmp = short_tempdir();
+            let net = Arc::new(RecordingNet::default());
+            let mut cfg = config(tmp.path(), PathBuf::from("/nonexistent/qemu"));
+            cfg.net = Some(net);
+            let id = spec().id;
+            let dir = cfg.run_dir.join("vm").join(id.to_string());
+            let _qemu = hold_pidfile(&dir).await;
+            std::fs::write(dir.join(INCOMING_MARK), b"").unwrap();
+            let fake = fake_qmp(&dir, "paused").await;
+            let hv = QemuHypervisor::new(cfg).await.unwrap();
+            if isolate {
+                hv.restraints.lock().unwrap().insert(id, ISOLATED);
+            }
+            hv.finish_incoming(id, None).await.unwrap();
+            assert_eq!(
+                names_of(&sent(&fake, &["set_link", "cont"])),
+                ["set_link", "cont"]
+            );
+            assert_eq!(links(&fake), [!isolate]);
+            let (plain, sdn) = (tap_nic(id, 0), sdn_nic(id, 0));
+            let wait = Duration::from_secs(7);
+            hv.relink_nic(id, 0, &plain, &sdn, wait).await.unwrap();
+            let moved: &[bool] = if isolate { &[false] } else { &[false, true] };
+            assert_eq!(links(&fake)[1..], *moved);
         }
     }
 

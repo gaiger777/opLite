@@ -35,6 +35,7 @@ pub mod monitor;
 pub mod os_packages;
 pub use orbivisor_pki as pki;
 pub mod placement;
+pub mod ransomware;
 pub mod replica;
 mod san;
 mod server;
@@ -99,6 +100,7 @@ pub use os_packages::{
     OsPackagesReply, OsPackagesRequest, OsPackagesSource, OsPatchesReply, OsPatchesRequest,
 };
 pub use placement::{PlacementRequest, PlacementSource, ShortfallRequest};
+pub use ransomware::{WriteWatchReply, WriteWatchRequest, WriteWatchSource};
 pub use replica::{
     PrepareMode, PrepareVolume, ReplicaAbortRequest, ReplicaError, ReplicaFinishRequest,
     ReplicaPrepareRequest, ReplicaPrepareResponse, ReplicaReceiver,

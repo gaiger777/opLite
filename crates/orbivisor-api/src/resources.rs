@@ -20,6 +20,7 @@ use orbivisor_types::node::{Node, NodeRole, NodeSpec, NodeStatus};
 use orbivisor_types::placement::{
     HaGroupSpec, HaGroupStatus, PlacementRuleSpec, PlacementRuleStatus,
 };
+use orbivisor_types::ransomware::{RansomwareIncidentSpec, RansomwareIncidentStatus};
 use orbivisor_types::resource::{Resource, ResourceSpec, validate_name};
 use orbivisor_types::security_group::{SecurityGroupSpec, SecurityGroupStatus};
 use orbivisor_types::storage::{
@@ -345,6 +346,16 @@ impl Visible for VmExportSpec {
     }
 }
 
+/// 랜섬웨어 사건(계획 203)은 그 VM을 볼 수 있는 사람이 본다.
+impl Visible for RansomwareIncidentSpec {
+    const SCOPED: bool = true;
+    const NEEDS_OWNERS: bool = true;
+
+    fn owned(owners: &Owners, item: &Typed<Self>) -> Owned {
+        Owned::object(owners.vm(item.spec.vm))
+    }
+}
+
 impl Visible for TaskSpec {
     const SCOPED: bool = true;
     const NEEDS_OWNERS: bool = true;
@@ -580,6 +591,15 @@ list_and_get!(
     "/vm-exports",
     "/vm-exports/{key}",
     "vm-exports"
+);
+list_and_get!(
+    list_ransomware_incidents,
+    get_ransomware_incident,
+    RansomwareIncidentSpec,
+    RansomwareIncidentStatus,
+    "/ransomware-incidents",
+    "/ransomware-incidents/{key}",
+    "backups"
 );
 // VMware 이전 계획(계획 72 — 루트 종류, `system.read`)
 list_and_get!(

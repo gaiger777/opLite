@@ -6,6 +6,7 @@
 compile_error!("orbivisor-agent supports Unix and Windows guests only");
 
 pub mod agent;
+pub mod canary;
 pub mod exec;
 pub mod netapply;
 #[cfg(any(target_os = "linux", test))]

@@ -35,7 +35,7 @@ fn free_bytes(dir: &Path) -> Result<u64, String> {
 }
 
 /// 남은 NBD 내보내기 id들(`query-block-exports`)
-async fn export_ids(qmp: &QmpClient) -> Result<Vec<String>, DriverError> {
+pub(super) async fn export_ids(qmp: &QmpClient) -> Result<Vec<String>, DriverError> {
     let r = qmp_call(
         qmp.execute("query-block-exports", None),
         "QMP query-block-exports",
@@ -233,6 +233,8 @@ impl QemuHypervisor {
     ) -> Result<FleeceExport, DriverError> {
         let handle = self.running_handle(id)?;
         let qmp = &handle.qmp;
+        let _nbd = handle.nbd.lock().await;
+        guard::clear_leftover(qmp, &handle.paths.dir).await?;
         let dir = self.fleece_dir(id, &handle);
         // 같은 VM의 앞선 읽기가 닫히지 않았으면(Task가 사라짐) 지킴이를 멈추고 뗀다. 그 비트맵은 그대로 둔다.
         let earlier = self.store_reads.lock().unwrap().remove(&id);

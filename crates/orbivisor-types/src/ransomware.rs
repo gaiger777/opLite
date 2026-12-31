@@ -37,7 +37,7 @@ pub const TOLERATE_DAYS: u64 = 30;
 const DAY: u64 = 86_400;
 const MAX_PATHS: usize = 8;
 const MAX_PATH: usize = 512;
-const MAX_REASON: usize = 500;
+pub const MAX_REASON: usize = 500;
 const MAX_EVENTS: usize = 100;
 
 /// 얼마나 확실한가
@@ -457,12 +457,48 @@ impl RansomwareIncidentStatus {
     }
 }
 
+/// 노드가 VM에 거는 제한
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Restraint {
+    /// NIC의 링크를 내림
+    pub isolate: bool,
+    /// 디스크 쓰기를 늦춤
+    pub limit_writes: bool,
+}
+
+/// 이 VM에 지금 걸려 있어야 하는 제한
+pub fn restraint(incidents: &[RansomwareIncident], vm: Uuid) -> Restraint {
+    let mut out = Restraint::default();
+    for i in incidents.iter().filter(|i| i.spec.vm == vm) {
+        if let Some(c) = i.status.contains() {
+            out.isolate |= c.isolate;
+            out.limit_writes |= c.limit_writes;
+        }
+    }
+    out
+}
+
 impl RansomwareIncident {
     /// 이 시각 뒤에 만든 복구 지점은 믿지 않는다. 오탐이면 없다.
     pub fn distrust_after(&self) -> Option<u64> {
         let false_alarm = self.status.closed.as_ref().is_some_and(|c| c.false_alarm);
         (!false_alarm).then(|| self.spec.since.saturating_sub(TRUST_MARGIN_SECS))
     }
+}
+
+/// 열린 사건이 있는 VM들. 사건을 닫을 때까지 보존 규칙이 이 VM의 복구 지점을 지우지 않는다.
+pub fn held(incidents: &[RansomwareIncident]) -> BTreeSet<Uuid> {
+    (incidents.iter().filter(|i| i.status.is_open()))
+        .map(|i| i.spec.vm)
+        .collect()
+}
+
+/// VM `vm`의 열린 사건이 있으면, 이 시각 뒤에 만든 복구 지점은 믿지 않는다.
+pub fn distrust_after(incidents: &[RansomwareIncident], vm: Uuid) -> Option<u64> {
+    (incidents.iter())
+        .filter(|i| i.spec.vm == vm && i.status.is_open())
+        .filter_map(RansomwareIncident::distrust_after)
+        .min()
 }
 
 /// 리더가 할 대응 하나

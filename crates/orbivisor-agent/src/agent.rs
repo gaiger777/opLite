@@ -10,6 +10,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use serde_json::{Value, json};
 
+use crate::canary::Canary;
 use crate::exec::{self, Job, ScriptResult};
 use crate::policy::Policy;
 use crate::proto::{self, CmdError, Line, LineReader, Request};
@@ -46,6 +47,7 @@ pub const COMMANDS: &[&str] = &[
     "orbivisor-patch-check",
     "orbivisor-patch-apply",
     "orbivisor-patch-status",
+    "orbivisor-canary",
 ];
 
 /// 얼어 있는 동안 받는 명령(qemu-ga의 얼림 허용 목록과 같은 생각 — 파일 시스템을 건드리지 않는 것)
@@ -280,6 +282,8 @@ impl Agent {
             "orbivisor-update" => self.update(a, after),
             // 계획 128: 이 VM NIC에 Orbivisor IPAM 주소를 다시 올린다(MAC으로 찾고 정해진 argv만 — `netapply`)
             "orbivisor-net-apply" => crate::netapply::apply(a),
+            // 계획 203: 랜섬웨어 미끼 파일
+            "orbivisor-canary" => Canary::new(&self.cfg.config_dir).check(a),
             // 계획 199: OS 보안 패치
             #[cfg(unix)]
             "orbivisor-patch-check" => self.patcher.check(a),

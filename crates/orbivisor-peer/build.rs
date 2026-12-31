@@ -238,6 +238,12 @@ fn main() {
             "orbivisor_types::hardware::HardwareLive",
         ))
         .method(json(
+            "read_write_watch",
+            "ReadWriteWatch",
+            "crate::ransomware::WriteWatchRequest",
+            "crate::ransomware::WriteWatchReply",
+        ))
+        .method(json(
             "read_exec_log",
             "ReadExecLog",
             "crate::exec_log::ExecLogRequest",

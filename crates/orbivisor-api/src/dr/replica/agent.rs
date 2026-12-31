@@ -17,7 +17,8 @@ use orbivisor_types::cluster::ClusterSpec;
 use orbivisor_types::disk_key::Purpose;
 use orbivisor_types::dr::replica::{
     ReplicaDisk, ReplicaPhase, ReplicaPoint, ReplicationPolicy, VmReplica, VmReplicaSpec,
-    VmReplicaStatus, due, expired, parse_point_tag, point_tag, protect_last,
+    VmReplicaStatus, due, expired, parse_point_tag, point_tag, protect_before,
+    protect_last,
 };
 use orbivisor_types::dr::{DrRunSpec, RecoveryPlan, RecoveryPlanSpec};
 use orbivisor_types::node::NodeSpec;
@@ -559,6 +560,9 @@ impl Round<'_> {
             if let Some(p) = &point {
                 if p.suspicious {
                     protect_last(&mut s.points, self.started, PROTECT_SECS);
+                }
+                if let Some(after) = session.distrust_after {
+                    protect_before(&mut s.points, after, self.started + PROTECT_SECS);
                 }
                 s.settings.insert(p.settings.clone(), settings.clone());
                 s.points.push(p.clone());

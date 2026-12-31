@@ -6,8 +6,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 pub use orbivisor_qemu::BitmapInfo;
 pub use orbivisor_qemu::CpuProbe;
+use orbivisor_qemu::qga::Decoys;
 use orbivisor_types::guest::GuestInfo;
 use orbivisor_types::node::{FirmwareCaps, NodeHotplug};
+use orbivisor_types::ransomware::Restraint;
 use orbivisor_types::runtime::{
     LiveRestoreDisk, RuntimeDisk, RuntimeMedium, RuntimeNic, RuntimePinning, VmRuntimeSpec,
 };
@@ -516,6 +518,25 @@ pub trait Hypervisor: Send + Sync {
     async fn io_errors(&self, _id: Uuid) -> Result<Vec<DiskIoError>, DriverError> {
         Ok(Vec::new())
     }
+
+    /// VM에 거는 제한(계획 203)을 정한다. 실행 중이면 바로 걸고(참), 아니면 다음에 켜거나 옮겨 받을 때 게스트가 돌기 전에 건다(거짓).
+    async fn restrain(&self, id: Uuid, want: Restraint) -> Result<bool, DriverError>;
+
+    /// 실행 중인 VM이 `window` 동안 디스크에 새로 쓴 곳의 표본을 읽어 눌리지 않는 몫(%)을 잰다(계획 203). 쓴 것이 없거나 백업·이전이
+    /// 도는 중이면 None이다.
+    async fn sample_writes(&self, id: Uuid, window: Duration) -> Result<Option<u8>, DriverError>;
+
+    /// 게스트에 랜섬웨어 미끼 파일을 두거나 치우고 지금 상태를 읽는다(계획 203, [`qga::decoys`](orbivisor_qemu::qga::decoys)). 이 일을
+    /// 모르는 에이전트면 None이다.
+    async fn guest_decoys(
+        &self,
+        id: Uuid,
+        enabled: bool,
+        epoch: u64,
+    ) -> Result<Option<Decoys>, DriverError>;
+
+    /// 게스트의 에이전트가 포트를 열고 있는가(계획 203). 답하는지는 보지 않는다. 채널이 없는 VM이면 None이다.
+    async fn guest_agent_open(&self, id: Uuid) -> Result<Option<bool>, DriverError>;
 
     /// 실행 중인 VM을 멈춘다(QMP `stop`). 돌아오면 게스트의 블록 I/O가 끝나 있으므로 디스크를
     /// 바깥에서 찍을 수 있다. 반드시 `resume`으로 이어서 실행한다. 그러지 못한 채 opld가 끝나면

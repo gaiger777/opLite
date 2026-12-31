@@ -654,5 +654,8 @@ pub async fn recovery_points_of(
     let visible = state.authz.filter_by(&principal, all, |b| {
         Owned::object(owners.backup(b.spec.vm, b.spec.vm_spec.folder))
     })?;
-    Ok(Json(recovery_points(&visible, id, q.before)))
+    // 랜섬웨어 사건이 열려 있으면(계획 203) 의심이 시작되기 앞의 것부터 권한다.
+    let before = [q.before, crate::ransomware::distrust_after(c, id)?];
+    let before = before.into_iter().flatten().min();
+    Ok(Json(recovery_points(&visible, id, before)))
 }

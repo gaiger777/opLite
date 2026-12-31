@@ -2,7 +2,8 @@
 # deny에 든 명령은 거절한다. guest-exec·guest-file-*은 파일 복원이 쓰는 것만 열려 있다(allow_exec·allow_file_paths).
 
 # 거절할 명령(예: "guest-set-user-password". 웹의 "에이전트로 적용"이 NIC 주소를 다시 올리지 못하게 하려면 "orbivisor-net-apply",
-# 웹의 보안 패치가 이 OS의 패키지를 올리지 못하게 하려면 "orbivisor-patch-apply", 확인도 막으려면 "orbivisor-patch-check")
+# 웹의 보안 패치가 이 OS의 패키지를 올리지 못하게 하려면 "orbivisor-patch-apply", 확인도 막으려면 "orbivisor-patch-check",
+# 랜섬웨어 대응이 미끼 파일을 두지 못하게 하려면 "orbivisor-canary")
 deny = []
 
 # guest-exec로 돌려도 되는 프로그램(파일 복원 — 디렉터리 만들기·덮어쓰기)

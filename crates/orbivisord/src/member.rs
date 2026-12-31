@@ -319,6 +319,9 @@ struct Services {
     /// 리더가 DR 실행(시험·장애 조치·뒷정리)을 진행한다(계획 76).
     dr_scheduler: orbivisor_api::DrScheduler,
     recovery_checks: orbivisor_api::RecoveryCheckScheduler,
+    /// 이 노드의 VM들에서 랜섬웨어의 신호를 보고 막은 VM을 맞춘다(계획 203).
+    ransomware: orbivisor_api::RansomwareWatch,
+    ransomware_responder: orbivisor_api::RansomwareResponder,
     recovery_proofs: orbivisor_api::RecoveryProofScheduler,
     upgrades: orbivisor_api::UpgradeManager,
     /// 리더가 ACME 인증서를 주문한다(계획 73).
@@ -453,6 +456,8 @@ impl Services {
         self.dr_replica_agent.shutdown().await;
         self.dr_scheduler.shutdown().await;
         self.recovery_proofs.shutdown().await;
+        self.ransomware_responder.shutdown().await;
+        self.ransomware.shutdown().await;
         self.recovery_checks.shutdown().await;
         self.upgrades.shutdown().await;
         self.acme.shutdown().await;
@@ -1173,6 +1178,10 @@ impl Member {
                         .unwrap_or_default(),
                 }) as Arc<dyn orbivisor_peer::HardwareSource>
             });
+        // 랜섬웨어 대응이 배운 VM들의 평소(계획 203): 반복 작업이 쓰고 API와 다른 노드(`ReadWriteWatch`)가 읽는다.
+        let write_watch = Arc::new(orbivisor_api::WriteWatchBook::open(
+            config.data_dir.join("write-watch.json"),
+        ));
         // 노드 로그(계획 138-1): API와 다른 노드(`ReadLogs`)가 이 노드의 journald를 읽는다. Linux만(macOS 개발 노드에는
         // journald가 없다 — 409 `logs_unavailable`).
         let logs_source: Option<Arc<dyn orbivisor_peer::NodeLogsSource>> =
@@ -1315,6 +1324,7 @@ impl Member {
         if let Some(source) = &hardware_source {
             service = service.with_hardware(source.clone());
         }
+        service = service.with_write_watch(write_watch.clone());
         if let Some(source) = &exec_log {
             service = service.with_exec_log(source.clone());
         }
@@ -1400,6 +1410,7 @@ impl Member {
             state.ai = ai.clone();
             state.topology = topology_source.clone();
             state.hardware = hardware_source.clone();
+            state.write_watch = Some(write_watch.clone());
             state.exec_log = exec_log.clone();
             state.node_logs = logs_source.clone();
             state.os_packages = Some(os_packages.clone());
@@ -2170,6 +2181,17 @@ impl Member {
         let recovery_proofs = on(&rt.work, || {
             orbivisor_api::RecoveryProofScheduler::spawn(state.clone(), Default::default())
         });
+        let ransomware = on(&rt.work, || {
+            orbivisor_api::RansomwareWatch::spawn(
+                state.clone(),
+                write_watch.clone(),
+                Default::default(),
+            )
+        });
+        // 랜섬웨어 사건의 대응(계획 203 — 리더가 3초마다)
+        let ransomware_responder = on(&rt.work, || {
+            orbivisor_api::RansomwareResponder::spawn(state.clone(), Default::default())
+        });
         // 클러스터 업그레이드(계획 118 — 리더가 2초마다)
         let upgrades = on(&rt.work, || {
             orbivisor_api::UpgradeManager::spawn(state.clone(), Default::default())
@@ -2249,6 +2271,8 @@ impl Member {
                 dr_scheduler,
                 recovery_checks,
                 recovery_proofs,
+                ransomware,
+                ransomware_responder,
                 upgrades,
                 acme,
                 drift,

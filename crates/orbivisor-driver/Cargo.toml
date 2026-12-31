@@ -54,6 +54,8 @@ fs4.workspace = true
 futures-util.workspace = true
 hex.workspace = true
 libc.workspace = true
+# 새로 쓴 조각이 눌리는지 본다(계획 203)
+lz4_flex.workspace = true
 orbivisor-qemu.workspace = true
 # 파일 복원 도우미의 통신 규약과 가짜 도우미(에이전트 몸통, 계획 69)
 orbivisor-restore.workspace = true

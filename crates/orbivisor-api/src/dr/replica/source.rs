@@ -99,6 +99,8 @@ pub(crate) struct SourceSession {
     pub revision: Option<u64>,
     /// 세션을 열기 전에 이미 꺼져 있었다.
     pub stopped: bool,
+    /// 운영 쪽에 열린 랜섬웨어 사건이 있으면, 이 시각 뒤의 시점은 믿지 않는다(계획 203).
+    pub distrust_after: Option<u64>,
     pub info: DataInfo,
     client: RemoteClient,
     origin: String,
@@ -204,6 +206,7 @@ impl SourceSession {
             settings: Value::Null,
             revision: (now.revision == vm.revision).then_some(vm.revision),
             stopped: vm.status.phase == "stopped",
+            distrust_after: opened.distrust_after,
             info: DataInfo {
                 id: opened.id,
                 mode: opened.mode,

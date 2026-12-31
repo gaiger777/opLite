@@ -591,7 +591,7 @@ mod tests {
             .filter(|k| k.history_tracked())
             .map(Kind::as_str)
             .collect();
-        assert_eq!(tracked.len(), 42, "{tracked:?}");
+        assert_eq!(tracked.len(), 43, "{tracked:?}");
         for k in [
             "task",
             "session",

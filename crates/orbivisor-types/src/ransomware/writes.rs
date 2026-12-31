@@ -3,6 +3,7 @@
 //! 복원은 읽지 않고, 데이터베이스 적재는 눌리고, 원래 눌리지 않는 것을 쓰는 VM(미디어)은 판정하지 않는다.
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 const MIB: u64 = 1 << 20;
 
@@ -79,6 +80,33 @@ pub enum WriteWatch {
     /// 평소에도 눌리지 않는 데이터를 쓰는 VM이라 쓰기로는 가려내지 못한다.
     NotAssessed {
         incompressible: u8,
+    },
+}
+
+/// 노드가 VM 하나를 보고 배운 것. 화면이 상태를 읽고, VM이 옮겨 가면 새 노드가 평소를 이어받는다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WatchRecord {
+    pub vm: Uuid,
+    /// 마지막으로 본 시각(유닉스 초)
+    pub at: u64,
+    pub watch: WriteWatch,
+    pub baseline: Baseline,
+    /// 미끼 파일. 정책이 쓰지 않으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decoys: Option<DecoyWatch>,
+}
+
+/// 게스트의 미끼 파일 상태
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum DecoyWatch {
+    Placed {
+        files: u32,
+    },
+    /// 두지 못한 까닭(영어 한 줄)
+    Unavailable {
+        reason: String,
     },
 }
 

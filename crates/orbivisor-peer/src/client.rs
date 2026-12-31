@@ -1587,6 +1587,29 @@ impl Peers {
         }
     }
 
+    /// 노드 `node`(첫 링크 `addr`)가 VM들의 쓰기를 보고 배운 것을 읽는다(계획 203). 그 노드가 이 RPC를 모르면 None이다.
+    pub async fn read_write_watch(
+        &self,
+        node: NodeId,
+        addr: &str,
+        timeout: Duration,
+        request: crate::ransomware::WriteWatchRequest,
+    ) -> Result<Option<crate::ransomware::WriteWatchReply>, Status> {
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(request.clone());
+                req.set_timeout(timeout);
+                addressed(&mut req, Some(node));
+                async move { within(timeout, client.read_write_watch(req)).await }
+            })
+            .await;
+        match reply {
+            Ok(reply) => Ok(Some(reply.into_inner())),
+            Err(s) if s.code() == Code::Unimplemented => Ok(None),
+            Err(s) => Err(s),
+        }
+    }
+
     /// 노드 `node`(첫 링크 `addr`)의 실행 기록을 PCR 10 quote와 함께 읽는다(계획 170-2). 그 노드가 이 RPC를 모르면 None,
     /// 읽지 못하면 `failed_precondition`이다.
     pub async fn read_exec_log(

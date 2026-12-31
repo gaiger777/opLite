@@ -54,6 +54,11 @@ pub fn auto_reason(suspicious: &str) -> String {
     format!("last clean backup before suspicious {suspicious}")
 }
 
+/// 랜섬웨어 사건 `incident`(이름)이 한 자동 잠금의 까닭(계획 203)
+pub fn incident_reason(incident: &str) -> String {
+    format!("last clean backup before ransomware incident {incident}")
+}
+
 /// 백업 `backup`의 실제 잠금. `policy_days`는 그 백업이 든 대상(저장소·풀)의 정책 날 수다. `ready`가 아니면 없고,
 /// 만든 시각이 없으면 정책 몫은 없다. 받은 사본(`origin`이 있음)은 받은 시각이 더 늦으면 그때부터 센다(리뷰 1 A S1 — 늦게
 /// 복제한 옛 백업이 받자마자 풀려 있지 않게). 이미 끝난 잠금도 돌려준다(지금 잠겼는지는 [`is_locked`]). 두 근원의 끝이

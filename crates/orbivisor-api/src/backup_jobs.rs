@@ -720,7 +720,8 @@ async fn advance(
 /// 만든다. 만들지 못한 백업(복제·복원 중이라 `backup_busy`, 파일 복원 세션이 열려 `backup_in_use` 등 — 계획 69)은 tick마다
 /// 다시 본다. 실행이 끝난 뒤
 /// 이미 지우기 Task를 만든 백업은 그 Task가 실패했어도 다음 실행이 끝날 때까지 다시 만들지 않는다. 잠긴 백업(계획 78 §3.2)은
-/// 오류로 세지 않고 건너뛰며 그 수를 `last_run.kept_locked`에 적는다(잠금이 끝나면 다음 tick에 지운다).
+/// 오류로 세지 않고 건너뛰며 그 수를 `last_run.kept_locked`에 적는다(잠금이 끝나면 다음 tick에 지운다). 랜섬웨어 사건이 열린
+/// VM의 백업은 닫을 때까지 지우지 않는다(계획 203).
 async fn prune_after_run(state: &AppState, id: Uuid) -> Result<(), ApiError> {
     let cluster = &state.cluster;
     let Some(job) = cluster.get::<BackupJobSpec>(id)? else {
@@ -737,12 +738,16 @@ async fn prune_after_run(state: &AppState, id: Uuid) -> Result<(), ApiError> {
     let (_, tasks) = cluster.list::<TaskSpec>()?;
     let (_, backups) = cluster.list::<BackupSpec>()?;
     let policies = crate::backup_locks::Policies::load(cluster)?;
+    let held = crate::ransomware::held(cluster)?;
     let now = now();
     let mut kept_locked = 0u32;
     for id in retention(job.id, &job.spec.keep, job.spec.copy_to.as_ref(), &backups) {
         let Some(backup) = backups.iter().find(|b| b.id == id) else {
             continue;
         };
+        if held.contains(&backup.spec.vm) {
+            continue;
+        }
         if crate::backup_locks::locked(&policies, backup, now).is_some() {
             kept_locked += 1;
             continue;

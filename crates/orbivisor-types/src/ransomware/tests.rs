@@ -257,6 +257,12 @@ fn closing_lifts_the_containment_and_a_false_alarm_restores_trust() {
     let mut i = incident(Uuid::now_v7(), Uuid::now_v7(), writes(400), NOW);
     i.status.containment = contained(ContainState::On, NOW);
     assert!(i.status.contains().is_some());
+    let set = restraint(std::slice::from_ref(&i), i.spec.vm);
+    let c = i.status.containment.as_ref().unwrap();
+    assert_eq!((set.isolate, set.limit_writes), (c.isolate, c.limit_writes));
+    assert!(set.isolate || set.limit_writes);
+    let other = restraint(std::slice::from_ref(&i), Uuid::now_v7());
+    assert_eq!(other, Restraint::default());
     assert_eq!(i.distrust_after(), Some(NOW - 180 - 600));
     let vm = i.spec.vm;
     let mut close = |false_alarm| {
@@ -270,6 +276,10 @@ fn closing_lifts_the_containment_and_a_false_alarm_restores_trust() {
     };
     let real = close(false);
     assert!(real.status.contains().is_none());
+    assert_eq!(
+        restraint(std::slice::from_ref(&real), vm),
+        Restraint::default()
+    );
     assert_eq!(real.distrust_after(), Some(NOW - 780));
     assert_eq!(tolerated(&[real], vm, NOW), 0);
     let wrong = [close(true)];

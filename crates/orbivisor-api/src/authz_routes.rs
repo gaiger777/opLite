@@ -21,6 +21,7 @@ use orbivisor_types::folder::FolderSpec;
 use orbivisor_types::load_balancer::LoadBalancerSpec;
 use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::network_migration::NetworkMigrationSpec;
+use orbivisor_types::ransomware::RansomwareIncidentSpec;
 use orbivisor_types::resource::ResourceSpec;
 use orbivisor_types::router::RouterSpec;
 use orbivisor_types::share::ShareSpec;
@@ -59,6 +60,8 @@ pub(crate) enum Obj {
     S3Bucket,
     /// VM 내보내기(계획 72) — 내보낸 VM이 주인
     Export,
+    /// 랜섬웨어 사건(계획 203) — 그 VM이 주인
+    RansomwareIncident,
     /// 볼륨 스냅샷(계획 88) — 그 볼륨의 풀이 주인
     VolumeSnapshot,
     /// 노드·노드 그룹(계획 101 — 호스트 폴더)
@@ -1076,6 +1079,34 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         "/recovery-checks/{key}/actions/promote",
         Root(BackupRestore),
     ),
+    // 랜섬웨어 자동 대응(계획 203)
+    ("GET", "/ransomware-policies", Root(ClusterRead)),
+    ("POST", "/ransomware-policies", Root(ClusterAdmin)),
+    ("GET", "/ransomware-policies/{key}", Root(ClusterRead)),
+    ("PUT", "/ransomware-policies/{key}", Root(ClusterAdmin)),
+    ("DELETE", "/ransomware-policies/{key}", Root(ClusterAdmin)),
+    ("GET", "/ransomware-watch", List),
+    ("GET", "/ransomware-incidents", List),
+    (
+        "GET",
+        "/ransomware-incidents/{key}",
+        Read(RansomwareIncident),
+    ),
+    (
+        "POST",
+        "/ransomware-incidents/{key}/actions/contain",
+        Root(BackupLock),
+    ),
+    (
+        "POST",
+        "/ransomware-incidents/{key}/actions/release",
+        Root(BackupLock),
+    ),
+    (
+        "POST",
+        "/ransomware-incidents/{key}/actions/close",
+        Root(BackupLock),
+    ),
     // 복구 증명(계획 202): 회차는 클러스터가 하므로 폴더 권한으로는 만들 수 없다.
     ("GET", "/recovery-proofs", Root(ClusterRead)),
     ("POST", "/recovery-proofs", Root(ClusterAdmin)),
@@ -1494,6 +1525,13 @@ pub(crate) fn resolve(cluster: &Cluster, obj: Obj, key: &str) -> Result<Option<F
             Some(e) => Some(Found {
                 owned: object(Owners::around_export(cluster, e.spec.vm)?),
                 missing: missing::<VmExportSpec>(key),
+            }),
+        },
+        RansomwareIncident => match get::<RansomwareIncidentSpec>(cluster, key)? {
+            None => None,
+            Some(i) => Some(Found {
+                owned: object(Owners::around_export(cluster, i.spec.vm)?),
+                missing: missing::<RansomwareIncidentSpec>(key),
             }),
         },
         VolumeSnapshot => match get::<VolumeSnapshotSpec>(cluster, key)? {

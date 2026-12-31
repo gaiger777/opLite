@@ -21,6 +21,7 @@ use orbivisor_reconciler::resolve::incoming_spec;
 use orbivisor_types::fleet_move::{FleetDiskMode, FleetIncomingState};
 use orbivisor_types::node::{MIGRATE_MACHINE_PIN, NodeSpec};
 use orbivisor_types::qemu_version;
+use orbivisor_types::ransomware::{RansomwareIncidentSpec, restraint};
 use orbivisor_types::storage::{StoragePoolSpec, VolumeSpec};
 use orbivisor_types::vm::{DiskMove, Vm, VmPhase, VmSpec};
 use uuid::Uuid;
@@ -497,6 +498,15 @@ impl IncomingMigrations {
                 c.listen_host.as_str(),
             ),
         };
+        // 랜섬웨어 대응이 막은 VM은 막힌 채로 받는다(계획 203).
+        let (_, incidents) = (self.cluster.list::<RansomwareIncidentSpec>())
+            .map_err(|e| IncomingError::Failed(e.to_string()))?;
+        if let Err(e) = (self.hv)
+            .restrain(vm.id, restraint(&incidents, vm.id))
+            .await
+        {
+            tracing::warn!(vm = %vm.id, error = %e, "cannot prepare the restraint of an incoming VM");
+        }
         let mut made = Vec::new();
         if let Some(records) = &records {
             // 같은 VM이 되돌아오면 이 노드에 남은 원본 사본이 새 볼륨을 막는다.

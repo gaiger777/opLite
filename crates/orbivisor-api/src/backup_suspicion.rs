@@ -100,7 +100,7 @@ pub(crate) async fn check(
     let clean = earlier_clean(&backups, current, at).last().map(|b| b.id);
     match clean {
         None => warning.push_str("; there is no earlier clean backup to lock"),
-        Some(id) => match auto_lock(cluster, id, &current.name).await {
+        Some(id) => match auto_lock(cluster, id, auto_reason(&current.name)).await {
             Ok((name, until)) => {
                 warning.push_str(&format!(
                     "; the last clean backup {name} is locked until {}",
@@ -119,7 +119,11 @@ pub(crate) async fn check(
 
 /// 백업 `id`에 `locked_until = max(지금 값, now + 14일)`·자동 잠금 까닭을 쓴다(revision 확인 — 겹치면 다시). 이미 더 길게
 /// 잠겼으면(손 잠금 따위) 그대로 둔다. 잠긴 백업 이름과 끝 시각.
-async fn auto_lock(cluster: &Cluster, id: Uuid, suspicious: &str) -> Result<(String, u64), String> {
+pub(crate) async fn auto_lock(
+    cluster: &Cluster,
+    id: Uuid,
+    reason: String,
+) -> Result<(String, u64), String> {
     for _ in 0..10 {
         let b = cluster
             .get::<BackupSpec>(id)
@@ -131,13 +135,13 @@ async fn auto_lock(cluster: &Cluster, id: Uuid, suspicious: &str) -> Result<(Str
         }
         let mut status = b.status.clone();
         status.locked_until = Some(until);
-        status.lock_reason = Some(auto_reason(suspicious));
+        status.lock_reason = Some(reason.clone());
         match cluster
             .update_status_checked::<BackupSpec>(id, b.revision, &status)
             .await
         {
             Ok(_) => {
-                tracing::info!(backup = %b.name, until, suspicious, "last clean backup locked");
+                tracing::info!(backup = %b.name, until, reason, "last clean backup locked");
                 return Ok((b.name, until));
             }
             Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => continue,

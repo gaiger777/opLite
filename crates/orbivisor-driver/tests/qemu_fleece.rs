@@ -16,6 +16,7 @@ use orbivisor_driver::{
 };
 use orbivisor_qemu::HostProfile;
 use orbivisor_store::nbd::{BASE_ALLOCATION, NbdClient, STATE_DIRTY, STATE_ZERO};
+use orbivisor_types::ransomware::Restraint;
 use orbivisor_types::runtime::{DiskKind, ImageFormat, RuntimeDisk, VmRuntimeSpec};
 use orbivisor_types::vm::{Arch, CpuModel, CpuSpec, DiskBus, Firmware};
 use uuid::Uuid;
@@ -323,6 +324,77 @@ async fn fleecing_exports_the_point_in_time_with_the_parent_bitmap() {
             ]
         );
     }
+    hv.stop(id, StopMode::Force).await.unwrap();
+}
+
+/// 계획 203: 새로 쓴 곳의 표본. 쓰는 동안 눌리지 않는 몫을 재고, 백업이 서버를 쓰는 동안은 물러나며, 비트맵과 서버를 남기지 않는다.
+#[tokio::test]
+async fn written_blocks_are_sampled_without_disturbing_backups() {
+    let tmp = short_tempdir();
+    let hv = QemuHypervisor::new(config(tmp.path())).await.unwrap();
+    let d0 = image(tmp.path(), "d0.qcow2", ImageFormat::Qcow2, "64M");
+    let d1 = image(tmp.path(), "d1.raw", ImageFormat::Raw, "32M");
+    let random = tmp.path().join("random");
+    let bytes: Vec<u8> = std::iter::repeat_with(Uuid::new_v4)
+        .flat_map(|u| u.into_bytes())
+        .take(4 * MIB as usize)
+        .collect();
+    std::fs::write(&random, bytes).unwrap();
+    let vm = spec(vec![
+        disk(d0, ImageFormat::Qcow2),
+        disk(d1, ImageFormat::Raw),
+    ]);
+    hv.start(&vm, None).await.unwrap();
+    let id = vm.id;
+    let window = Duration::from_secs(1);
+    let sample = async |writes: &[(usize, String)]| {
+        let write = async {
+            tokio::time::sleep(window / 4).await;
+            for (disk, cmd) in writes {
+                guest_write(&hv, id, *disk, cmd).await;
+            }
+        };
+        let started = std::time::Instant::now();
+        let (share, ()) = tokio::join!(hv.sample_writes(id, window), write);
+        eprintln!(
+            "PROBE sample of {writes:?}: {share:?} in {:?}",
+            started.elapsed()
+        );
+        for disk in bitmaps(&hv, id).await {
+            assert!(disk.iter().all(|(name, _)| name != "ov-guard"), "{disk:?}");
+        }
+        share.unwrap()
+    };
+    let encrypted = |at: &str| format!("write -s {} {at} 4M", random.display());
+    assert_eq!(sample(&[]).await, None);
+    let plain = "write -P 0x41 8M 4M".to_string();
+    assert_eq!(sample(&[(0, plain.clone())]).await, Some(0));
+    assert_eq!(sample(&[(1, encrypted("0"))]).await, Some(100));
+    let mixed = sample(&[(0, plain), (1, encrypted("8M"))]).await.unwrap();
+    assert!((15..=85).contains(&mixed), "{mixed}");
+
+    // 백업 읽기가 열려 있으면 물러난다. 그 읽기는 그대로 된다.
+    let req = request(None, "opl-full");
+    let ex = hv.fleece_begin(id, &req).await.unwrap();
+    assert_eq!(sample(&[(1, encrypted("0"))]).await, None);
+    let mut c = client(&ex, 0).await;
+    assert_eq!(c.read(8 * MIB, 65536).await.unwrap(), vec![0x41; 65536]);
+    hv.fleece_end(id, &req, true).await.unwrap();
+    assert_eq!(sample(&[(1, encrypted("0"))]).await, Some(100));
+
+    let limited = async || {
+        let info = hv.human_monitor_command(id, "info block").await.unwrap();
+        info.matches("bps_wr=1048576").count()
+    };
+    assert_eq!(limited().await, 0);
+    let limit = Restraint {
+        isolate: true,
+        limit_writes: true,
+    };
+    assert!(hv.restrain(id, limit).await.unwrap());
+    assert_eq!(limited().await, 2);
+    assert!(hv.restrain(id, Restraint::default()).await.unwrap());
+    assert_eq!(limited().await, 0);
     hv.stop(id, StopMode::Force).await.unwrap();
 }
 

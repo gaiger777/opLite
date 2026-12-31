@@ -456,6 +456,8 @@ fn opened(state: &AppState, task: &Task, ticket: String, lease_s: u32) -> Sessio
         data_url: data_url(state, task.spec.node, task.id),
         ticket,
         lease_s,
+        distrust_after: crate::ransomware::distrust_after(&state.cluster, task.spec.target)
+            .unwrap_or_default(),
     }
 }
 

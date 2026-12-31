@@ -8,11 +8,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use orbivisor_qemu::qga::Decoys;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use orbivisor_types::guest::GuestInfo;
 use orbivisor_types::node::{FirmwareCaps, NodeHotplug};
+use orbivisor_types::ransomware::Restraint;
 use orbivisor_types::runtime::{
     LiveRestoreDisk, RuntimeDisk, RuntimeMedium, RuntimeNic, RuntimePinning, VmRuntimeSpec,
 };
@@ -344,6 +346,39 @@ impl Hypervisor for SplitHypervisor {
             return Ok(Vec::new());
         }
         self.qemu.io_errors(id).await
+    }
+
+    async fn restrain(&self, id: Uuid, want: Restraint) -> Result<bool, DriverError> {
+        if self.containers.has(id) {
+            return Err(unsupported());
+        }
+        self.qemu.restrain(id, want).await
+    }
+
+    async fn sample_writes(&self, id: Uuid, window: Duration) -> Result<Option<u8>, DriverError> {
+        if self.containers.has(id) {
+            return Err(unsupported());
+        }
+        self.qemu.sample_writes(id, window).await
+    }
+
+    async fn guest_decoys(
+        &self,
+        id: Uuid,
+        enabled: bool,
+        epoch: u64,
+    ) -> Result<Option<Decoys>, DriverError> {
+        if self.containers.has(id) {
+            return Ok(None);
+        }
+        self.qemu.guest_decoys(id, enabled, epoch).await
+    }
+
+    async fn guest_agent_open(&self, id: Uuid) -> Result<Option<bool>, DriverError> {
+        if self.containers.has(id) {
+            return Ok(None);
+        }
+        self.qemu.guest_agent_open(id).await
     }
 
     async fn pause(&self, id: Uuid) -> Result<(), DriverError> {

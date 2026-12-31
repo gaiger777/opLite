@@ -61,6 +61,7 @@ use crate::migration::{IncomingMigration, MigrateIncomingRequest, MigrationRecei
 use crate::pki::{NodeTls, node_id_of};
 use crate::placement::{PlacementRequest, PlacementSource, ShortfallRequest};
 use crate::proto::peer_server::{Peer, PeerServer};
+use crate::ransomware::{WriteWatchReply, WriteWatchRequest, WriteWatchSource};
 use crate::replica::{
     ReplicaAbortRequest, ReplicaFinishRequest, ReplicaPrepareRequest, ReplicaReceiver,
 };
@@ -108,6 +109,7 @@ pub struct PeerService {
     topology: Option<Arc<dyn TopologySource>>,
     /// 이 노드 하드웨어의 지금 값(계획 82). 없으면 `unimplemented`로 거부한다(옛 노드·macOS·위트니스와 같다).
     hardware: Option<Arc<dyn HardwareSource>>,
+    write_watch: Option<Arc<dyn WriteWatchSource>>,
     exec_log: Option<Arc<dyn ExecLogSource>>,
     /// 이 노드의 journald 읽기(계획 138-1). 없으면 `unimplemented`로 거부한다(옛 노드·macOS와 같다).
     logs: Option<Arc<dyn crate::logs::NodeLogsSource>>,
@@ -163,6 +165,7 @@ impl PeerService {
             san: None,
             topology: None,
             hardware: None,
+            write_watch: None,
             exec_log: None,
             logs: None,
             keks: None,
@@ -364,6 +367,12 @@ impl PeerService {
     /// 거부한다(옛 노드와 같다).
     pub fn with_hardware(mut self, source: Arc<dyn HardwareSource>) -> Self {
         self.hardware = Some(source);
+        self
+    }
+
+    /// 이 노드가 VM들의 쓰기를 보고 배운 것을 `source`가 읽어 준다(계획 203). 없으면 `unimplemented`로 거부한다.
+    pub fn with_write_watch(mut self, source: Arc<dyn WriteWatchSource>) -> Self {
+        self.write_watch = Some(source);
         self
     }
 
@@ -1075,6 +1084,16 @@ impl Peer for PeerService {
             .await?
             .map_err(Status::failed_precondition)?;
         Ok(Response::new(live))
+    }
+
+    async fn read_write_watch(
+        &self,
+        req: Request<WriteWatchRequest>,
+    ) -> Result<Response<WriteWatchReply>, Status> {
+        self.authorize(&req)?;
+        let source = (self.write_watch.as_ref())
+            .ok_or_else(|| Status::unimplemented("this node does not watch disk writes"))?;
+        Ok(Response::new(source.read(req.get_ref())))
     }
 
     async fn read_exec_log(

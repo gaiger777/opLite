@@ -242,3 +242,19 @@ async fn orbivisor_hello_metrics_and_health() {
         ] })
     );
 }
+
+/// 계획 203: 호스트의 클라이언트가 미끼 명령의 답을 읽고, 정책이 막으면 까닭을 받는다. 끈 채로만 부른다 — 켜면 이 기계의 사용자
+/// 폴더에 파일을 둔다.
+#[tokio::test]
+async fn decoys_are_asked_with_the_host_client() {
+    let dir = tempfile::tempdir().unwrap();
+    let sock = start(dir.path(), "");
+    let mut s = Session::connect(&sock, SYNC_TIMEOUT).await.unwrap();
+    let got = qga::decoys(&mut s, false, 3).await.unwrap();
+    assert_eq!(got, Some(qga::Decoys::default()));
+    let dir = tempfile::tempdir().unwrap();
+    let sock = start(dir.path(), r#"deny = ["orbivisor-canary"]"#);
+    let mut s = Session::connect(&sock, SYNC_TIMEOUT).await.unwrap();
+    let e = qga::decoys(&mut s, false, 3).await.unwrap_err();
+    assert!(e.to_string().contains("disabled"), "{e}");
+}

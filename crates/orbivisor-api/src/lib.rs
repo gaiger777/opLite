@@ -155,6 +155,7 @@ mod principals;
 mod prometheus;
 pub mod proxy;
 mod quota;
+mod ransomware;
 pub mod realms;
 mod recovery_checks;
 mod recovery_proofs;
@@ -299,6 +300,10 @@ pub use ovn_sync::{CentralHost, OvnSync, OvnSyncConfig, OvnSyncer, OvnTransport,
 pub use placement_board::{PlacementBoard, PlacementStatusSource};
 pub use power_fence::{FenceStatusSource, Fencer, PowerFence, PowerOff, power_off};
 pub use power_manager::{PowerManager, PowerManagerConfig, PowerTicker};
+pub use ransomware::{
+    RansomwareResponder, RansomwareResponderConfig, RansomwareWatch, RansomwareWatchConfig,
+    WriteWatchBook,
+};
 pub use recovery_checks::{RecoveryCheckScheduler, RecoveryCheckSchedulerConfig};
 pub use recovery_proofs::{RecoveryProofScheduler, RecoveryProofSchedulerConfig};
 pub use remotes::RemotePoller;
@@ -1111,6 +1116,22 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(recovery_checks::cancel_check))
         .routes(routes!(recovery_checks::cleanup_check))
         .routes(routes!(recovery_checks::promote_check))
+        // 랜섬웨어 자동 대응(계획 203)
+        .routes(routes!(
+            ransomware::list_ransomware_policies,
+            ransomware::create_ransomware_policy
+        ))
+        .routes(routes!(
+            ransomware::get_ransomware_policy,
+            ransomware::update_ransomware_policy,
+            ransomware::delete_ransomware_policy
+        ))
+        .routes(routes!(ransomware::list_ransomware_watch))
+        .routes(routes!(r::list_ransomware_incidents))
+        .routes(routes!(r::get_ransomware_incident))
+        .routes(routes!(ransomware::contain_ransomware_incident))
+        .routes(routes!(ransomware::release_ransomware_incident))
+        .routes(routes!(ransomware::close_ransomware_incident))
         // 복구 증명(계획 202)
         .routes(routes!(
             recovery_proofs::list_proofs,
