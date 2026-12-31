@@ -301,6 +301,7 @@ pub async fn proof_coverage(
 
 /// 보고서 목록의 한 줄(서명한 본문은 빼고)
 #[derive(Debug, Serialize, ToSchema)]
+#[schema(as = ProofReportSummary)]
 pub struct ReportSummary {
     pub number: u64,
     /// 회차가 끝난 시각(유닉스 초)
