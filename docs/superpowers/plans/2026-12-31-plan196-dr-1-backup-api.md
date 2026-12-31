@@ -18,7 +18,7 @@
 - 티켓·토큰·디스크 내용·TPM 상태를 로그, Task 오류, 감사에 넣지 않는다.
 - 한 요청의 상한: 읽기 64 MiB(지금 그대로), 해시 256 MiB.
 - 쓰지 않는 RBD 체크포인트는 7일 뒤 지운다. RBD 스냅샷은 옛 블록을 붙잡아 풀을 채운다.
-- `rbd diff --whole-object`(fast-diff)를 쓴다. 제품은 이미지를 줄이지 않는다. 손으로 줄였다가 늘린 이미지에서만 빠지는 구역이 있다(실험 2).
+- `rbd diff --whole-object`(fast-diff)는 되돌린 적이 없는 구간에만 쓴다. 복제본 이미지를 되돌리면 구역을 빠뜨린다(설계 §7의 2). 되돌린 구간은 `--whole-object` 없이 구한다.
 - 화면·CLI 글은 ko·en, 콘솔 용어, "버전"("판" 금지). 시험은 svc01·svc02와 컨테이너(ov194).
 
 ## Review Focus
@@ -86,14 +86,16 @@ fn a_chain_is_part_of_the_checkpoint_name() {
 **Interfaces:**
 - Consumes: 있는 `Hypervisor::snapshot_save(vm, tag, memory: false, quiesce)`(모든 디스크를 `transaction` 하나로), `Hypervisor::snapshot_delete`, `Storage::{snapshot_create, snapshot_delete, snapshot_tags, volume_source(.., Some(tag))}`
 - Produces:
-  - `RbdOps::diff(&self, image: &RbdTarget, from: Option<&str>, to: &str) -> Result<Vec<(u64, u64)>, DriverError>`: `rbd diff --format json --whole-object [--from-snap F] IMAGE@TO`. `exists: false`인 구역도 담는다(0으로 읽힌다). 차례대로, 붙은 것은 합침.
+  - `RbdSnapshot.id: u64`(`rbd snap ls`의 `id`)
+  - `RbdOps::{reverted(&self, image) -> Result<Option<u64>, DriverError>, set_reverted(&self, image, snap_id: u64) -> Result<(), DriverError>}`: 이미지의 메타 `orbivisor-reverted`. `snapshot_revert`는 되돌리기 **전에** 그때의 가장 큰 스냅샷 번호를 적는다(적지 못하면 되돌리지 않는다).
+  - `RbdOps::diff(&self, image: &RbdTarget, from: Option<&str>, to: &str, exact: bool) -> Result<Vec<(u64, u64)>, DriverError>`: `rbd diff --format json [--whole-object] [--from-snap F] IMAGE@TO`(`exact`면 `--whole-object`를 뺀다, 시간 제한 `RBD_LONG_TIMEOUT`). `exists: false`인 구역도 담는다(0으로 읽힌다). 차례대로, 붙은 것은 합침.
   - `Storage::snapshot_diff(&self, pool, id, format, from: Option<&str>, to: &str) -> Result<Option<Vec<(u64, u64)>>, DriverError>`: 지원하지 않는 풀은 `Ok(None)`(기본 구현)
   - `OpenDisk.changed: Option<Vec<(u64, u64)>>`: 있으면 `kind=changed`가 NBD 문맥 대신 이것에서 답한다.
   - `rbd::applies(ctx, &[(Volume, StoragePool)]) -> bool`: 디스크가 모두 RBD이고 암호화하지 않았을 때만
 
 세션의 흐름: 스냅샷 `checkpoint_name(chain, task.id)`를 찍는다(켜진 VM은 `snapshot_save`, 꺼진 VM은 디스크마다 `snapshot_create`) → `since` 스냅샷이 모든 디스크에 있으면 증분 → 스냅샷에서 읽기 전용 `qemu-nbd`를 연다. commit이면 같은 사슬의 앞 스냅샷을 지우고, 아니면 이번 것을 지운다. `since` 뒤에 생긴 디스크는 스냅샷이 없으므로 그 세션은 전체가 되고 까닭은 `disk data was added after checkpoint <id>`다.
 
-- [ ] 실패하는 시험(driver, 가짜 `RbdOps`): `a_diff_keeps_discarded_extents`(입력 `[{"offset":0,"length":4194304,"exists":"true"},{"offset":4194304,"length":4194304,"exists":"false"}]` → `[(0, 8388608)]`), `a_missing_snapshot_is_an_error`
+- [ ] 실패하는 시험(driver, 가짜 `RbdOps`): `a_diff_keeps_discarded_extents`(입력 `[{"offset":0,"length":4194304,"exists":"true"},{"offset":4194304,"length":4194304,"exists":"false"}]` → `[(0, 8388608)]`), `a_missing_snapshot_is_an_error`, `a_reverted_image_is_compared_exactly`(기준 스냅샷 번호 5, 표시 5 → `--whole-object` 없음 / 기준 6, 표시 5 → 있음), `a_revert_marks_the_image_first`(메타를 적지 못하면 `rollback`을 부르지 않음)
 - [ ] 실패하는 시험(api, `backup_api_rbd.rs`)
   - `a_checkpoint_survives_a_restart`: commit → VM 끄고 켜기 → `since`로 열면 `incremental: true`
   - `a_stopped_vm_is_incremental_too`: 꺼진 VM에서도 `checkpoint`가 있고 다음 세션이 증분
@@ -137,5 +139,5 @@ fn a_chain_is_part_of_the_checkpoint_name() {
 - [ ] 안내서: 사슬, RBD 체크포인트(남는 때, 7일, 붙잡는 공간), 해시, 펌웨어, 줄에 서지 않는 세션. "앞 체크포인트는 지운다 — VM마다 하나"를 "사슬마다 하나"로
 - [ ] 예제 클라이언트에 `--chain`과 `--resync`(해시로 다른 조각만 받기)를 더하고 `--self-test` 통과
 - [ ] `pnpm gen:api` 차이를 커밋
-- [ ] 진짜 Ceph(ov194): 디스크 둘인 VM(TCG)에 쓰면서 세션 20번, 사본과 스냅샷의 내용이 매번 같음 / VM을 껐다 켠 뒤 증분 / 다른 노드로 라이브 마이그레이션한 뒤 증분 / 세션 중 `orbivisord` 강제 종료 뒤 스냅샷이 남지 않음 / 8 GiB 디스크에서 바뀐 것 64 MiB를 받는 시간
+- [ ] 진짜 Ceph(ov194): 디스크 둘인 VM(TCG)에 쓰면서 세션 20번, 사본과 스냅샷의 내용이 매번 같음 / 템플릿에서 만든(복제본) VM을 여러 번 되돌리며 같은 확인 / VM을 껐다 켠 뒤 증분 / 다른 노드로 라이브 마이그레이션한 뒤 증분 / 세션 중 `orbivisord` 강제 종료 뒤 스냅샷이 남지 않음 / 8 GiB 디스크에서 바뀐 것 64 MiB를 받는 시간
 - [ ] 보안 검토(새 읽기 길 둘, 줄에 서지 않는 세션, 스냅샷이 공간을 채우는 공격), clippy, 전체 시험은 svc01·svc02. 커밋
