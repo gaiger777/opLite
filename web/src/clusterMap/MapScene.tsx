@@ -1698,10 +1698,15 @@ export function MapScene(props: MapSceneProps) {
           aria-hidden
           data-map-card=""
           className="pointer-events-none absolute z-10 w-64 max-w-[calc(100%-1rem)] rounded-md border bg-popover p-3 text-xs text-popover-foreground shadow-md"
-          style={{
-            left: Math.max(8, Math.min(px.x + 16, size.width - 264)),
-            top: Math.max(8, Math.min(px.y + 16, size.height - 160)),
-          }}
+          // 끄는 동안은 커서를 따라다니는 이름표가 가리지 않게 왼쪽 위에 둔다.
+          style={
+            held
+              ? { left: 8, top: 8 }
+              : {
+                  left: Math.max(8, Math.min(px.x + 16, size.width - 264)),
+                  top: Math.max(8, Math.min(px.y + 16, size.height - 160)),
+                }
+          }
         >
           {card}
         </div>
