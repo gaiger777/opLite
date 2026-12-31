@@ -104,10 +104,12 @@ async fn an_encrypting_vm_opens_one_incident_and_stays_restrained() {
     env.hv.set_write_sample(db, 20);
     let hv = env.hv.clone();
     let writing = tokio::spawn(async move {
-        for n in 1.. {
+        let mut total = 0;
+        loop {
+            total += 300 * MIB;
             let counters = DiskCounters {
-                rd_bytes: n * 300 * MIB,
-                wr_bytes: n * 300 * MIB,
+                rd_bytes: total,
+                wr_bytes: total,
                 ..Default::default()
             };
             hv.set_disk_stats(web, counters);
