@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::cli::{Day, KeepArgs, days_value, keep_value, unix_time};
 use crate::client::{ApiError, BACKUP_WAIT, Client, NotLoggedIn, seg};
-use crate::output::{cell, json as print_json, table};
+use crate::output::{bytes, cell, json as print_json, table};
 
 /// 실행을 기다리며 다시 읽는 간격(리더의 DR 스케줄러 주기와 같다)
 const POLL_EVERY: Duration = Duration::from_secs(5);
@@ -92,6 +92,25 @@ pub(crate) enum DrCmd {
     /// 강제 차단 목록(`source_fence_pending`)을 운영 클러스터에 아무 작업도 하지 않고 비운다 — 운영 클러스터의 기존 VM이
     /// 정지했거나 없음을 직접 확인했을 때(페일백 전에 삭제함, 원격을 새 클러스터로 변경함 등).
     ClearFence { plan: String },
+    /// 연속 복제(변경에는 `cluster.admin` 필요): 복제 중인 VM과 복구 지점 조회, 일시 중지·재개·즉시 동기화
+    Replica {
+        #[command(subcommand)]
+        cmd: ReplicaCmd,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ReplicaCmd {
+    /// `NAME VM NODE STATE POINTS NEWEST LAST ERROR`
+    List,
+    /// 복제 하나와 복구 지점 표(최신순)
+    Show { replica: String },
+    /// 복제를 일시 중지한다. 기존 복구 지점은 그대로 남는다.
+    Pause { replica: String },
+    /// 일시 중지한 복제를 재개한다.
+    Resume { replica: String },
+    /// 간격을 기다리지 않고 바로 동기화한다.
+    SyncNow { replica: String },
 }
 
 /// 복구 지점 선택(테스트·재해 장애 조치)
@@ -145,9 +164,17 @@ pub(crate) enum PlanCmd {
         plan: String,
         #[arg(short = 'f', long = "file", value_name = "FILE")]
         file: PathBuf,
+        /// 변경으로 복제 대상에서 빠지는 VM의 복구 지점과 볼륨을 삭제한다(없으면 거부).
+        #[arg(long)]
+        delete_replicas: bool,
     },
     /// 계획과 그 실행 기록을 삭제한다(실행이 생성한 VM·네트워크는 그대로).
-    Delete { plan: String },
+    Delete {
+        plan: String,
+        /// 연속 복제의 복구 지점과 볼륨도 삭제한다(없으면 거부).
+        #[arg(long)]
+        delete_replicas: bool,
+    },
 }
 
 #[derive(Args)]
@@ -155,7 +182,7 @@ pub(crate) struct CreateArgs {
     name: String,
     /// 계획 파일(YAML·JSON, `-`면 표준 입력)
     #[arg(short = 'f', long = "file", value_name = "FILE",
-        conflicts_with_all = ["source", "pool", "groups", "folder"])]
+        conflicts_with_all = ["source", "pool", "groups", "folder", "replicate_every", "bandwidth"])]
     file: Option<PathBuf>,
     /// 운영 클러스터(원격 이름)
     #[arg(long, required_unless_present = "file")]
@@ -170,6 +197,28 @@ pub(crate) struct CreateArgs {
     /// 장애 조치로 생성한 VM의 폴더(경로)
     #[arg(long)]
     folder: Option<String>,
+    /// 계획의 VM을 이 간격으로 연속 복제한다(`1m`~`24h`).
+    #[arg(long, value_name = "1m", value_parser = parse_interval)]
+    replicate_every: Option<u64>,
+    #[command(flatten)]
+    keep: KeepPointArgs,
+    /// VM 하나를 복제할 때 운영 클러스터에서 읽는 속도 상한(MiB/s)
+    #[arg(long, value_name = "MIB", requires = "replicate_every")]
+    bandwidth: Option<u32>,
+}
+
+/// 연속 복제가 보존할 복구 지점 수(지정하지 않은 것은 서버 기본값)
+#[derive(Args)]
+pub(crate) struct KeepPointArgs {
+    /// 최신 N개
+    #[arg(long, value_name = "N", requires = "replicate_every")]
+    keep_last: Option<u32>,
+    /// 그다음 시간마다 최신 하나씩 N개
+    #[arg(long, value_name = "N", requires = "replicate_every")]
+    keep_hourly: Option<u32>,
+    /// 그다음 날마다 최신 하나씩 N개
+    #[arg(long, value_name = "N", requires = "replicate_every")]
+    keep_daily: Option<u32>,
 }
 
 #[derive(Args)]
@@ -284,7 +333,43 @@ fn flag_spec(a: &CreateArgs) -> Value {
     if let Some(f) = &a.folder {
         spec["folder"] = json!(f);
     }
+    if let Some(secs) = a.replicate_every {
+        let mut keep = serde_json::Map::new();
+        for (name, n) in [
+            ("last", a.keep.keep_last),
+            ("hourly", a.keep.keep_hourly),
+            ("daily", a.keep.keep_daily),
+        ] {
+            if let Some(n) = n {
+                keep.insert(name.into(), json!(n));
+            }
+        }
+        let mut rule = json!({ "interval_secs": secs });
+        if !keep.is_empty() {
+            rule["keep"] = Value::Object(keep);
+        }
+        if let Some(mib) = a.bandwidth {
+            rule["bandwidth_mib"] = json!(mib);
+        }
+        spec["replication"] = rule;
+    }
     spec
+}
+
+/// 간격(`90s`, `5m`, `1h`)을 초로
+fn parse_interval(s: &str) -> Result<u64, String> {
+    let unit = |c| match c {
+        's' => Some(1),
+        'm' => Some(60),
+        'h' => Some(3600),
+        _ => None,
+    };
+    s.chars()
+        .last()
+        .and_then(unit)
+        .zip(s.get(..s.len().saturating_sub(1)))
+        .and_then(|(unit, n)| n.parse::<u64>().ok()?.checked_mul(unit))
+        .ok_or_else(|| format!("{s:?} is not an interval such as 90s, 5m or 1h"))
 }
 
 /// 초를 짧게(`45s`, `12m`, `34h`, `3d`)
@@ -446,6 +531,92 @@ fn plan_view(out: &mut dyn Write, p: &Value) -> std::io::Result<()> {
     map_line(out, "test networks", &spec["test_networks"])?;
     map_line(out, "gpu pools", &spec["gpu_pools"])?;
     table(out, GROUP_HEADERS, &group_rows(spec))
+}
+
+const REPLICA_HEADERS: &[&str] = &[
+    "NAME", "VM", "NODE", "STATE", "POINTS", "NEWEST", "LAST", "ERROR",
+];
+
+fn replica_state(r: &Value) -> String {
+    match r["spec"]["paused"].as_bool() {
+        Some(true) => "paused".into(),
+        _ => cell(&r["status"]["phase"]),
+    }
+}
+
+/// 회차를 도는 노드의 이름(모르면 id)
+fn node_name(nodes: &[(String, String)], r: &Value) -> String {
+    let id = cell(&r["spec"]["node"]);
+    let known = nodes.iter().find(|(n, _)| *n == id);
+    known.map_or(id.clone(), |(_, name)| name.clone())
+}
+
+/// `node`는 노드 이름
+fn replica_row(r: &Value, node: &str) -> Vec<String> {
+    let st = &r["status"];
+    let points = st["points"].as_array().map_or(&[][..], Vec::as_slice);
+    let last = match st["last_bytes"].is_null() {
+        true => "-".into(),
+        false => format!(
+            "{} in {}",
+            bytes(&st["last_bytes"]),
+            dur_cell(&st["last_secs"])
+        ),
+    };
+    vec![
+        cell(&r["name"]),
+        cell(&r["spec"]["vm"]),
+        node.into(),
+        replica_state(r),
+        points.len().to_string(),
+        points
+            .last()
+            .map_or_else(|| "-".into(), |p| time_cell(&p["at"])),
+        last,
+        st["error"].as_str().unwrap_or("").to_string(),
+    ]
+}
+
+const POINT_HEADERS: &[&str] = &["AT", "CONSISTENCY", "CHANGED", "NOTE"];
+
+fn point_row(p: &Value) -> Vec<String> {
+    let mut notes = Vec::new();
+    if p["suspicious"] == json!(true) {
+        notes.push("large change (possible ransomware)".to_string());
+    }
+    if let Some(t) = p["keep_until"].as_i64() {
+        notes.push(format!("kept until {}", unix_time(t)));
+    }
+    vec![
+        time_cell(&p["at"]),
+        p["consistency"].as_str().unwrap_or("powered off").into(),
+        bytes(&p["changed_bytes"]),
+        notes.join(", "),
+    ]
+}
+
+fn replica_view(out: &mut dyn Write, r: &Value, node: &str) -> std::io::Result<()> {
+    let st = &r["status"];
+    writeln!(
+        out,
+        "dr-replica {}: VM {}, node {node}, pool {}, {}",
+        cell(&r["name"]),
+        cell(&r["spec"]["vm"]),
+        cell(&r["spec"]["pool"]),
+        replica_state(r)
+    )?;
+    for (label, text) in [
+        ("error", &st["error"]),
+        ("warning", &st["warning"]),
+        ("last sync was full", &st["full_reason"]),
+    ] {
+        if let Some(t) = text.as_str() {
+            writeln!(out, "{label}: {t}")?;
+        }
+    }
+    let points = st["points"].as_array().cloned().unwrap_or_default();
+    let rows: Vec<Vec<String>> = points.iter().rev().map(point_row).collect();
+    table(out, POINT_HEADERS, &rows)
 }
 
 const RUNS_HEADERS: &[&str] = &["NAME", "KIND", "STATE", "STARTED", "RTO", "READY", "ERROR"];
@@ -934,6 +1105,7 @@ async fn run_cmd(
     let plan_path = |p: &str| format!("/dr-plans/{}", seg(p));
     match cmd {
         DrCmd::Plan { cmd } => return plan(client, cmd, json_out, out).await,
+        DrCmd::Replica { cmd } => return replica(client, cmd, json_out, out).await,
         DrCmd::Test {
             plan,
             wait,
@@ -1111,6 +1283,47 @@ async fn run_cmd(
     Ok(())
 }
 
+async fn replica(
+    client: &Client,
+    cmd: ReplicaCmd,
+    json_out: bool,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    let path = |r: &str| format!("/dr-replicas/{}", seg(r));
+    let (replica, action, done) = match cmd {
+        ReplicaCmd::List => {
+            let list = client.get("/dr-replicas").await?;
+            let items = list["items"].as_array().cloned().unwrap_or_default();
+            if json_out {
+                return Ok(print_json(out, &Value::Array(items))?);
+            }
+            let nodes = crate::gpu::node_names(client).await;
+            let rows: Vec<Vec<String>> = items
+                .iter()
+                .map(|r| replica_row(r, &node_name(&nodes, r)))
+                .collect();
+            return Ok(table(out, REPLICA_HEADERS, &rows)?);
+        }
+        ReplicaCmd::Show { replica } => {
+            let r = client.get(&path(&replica)).await?;
+            if json_out {
+                return Ok(print_json(out, &r)?);
+            }
+            let nodes = crate::gpu::node_names(client).await;
+            return Ok(replica_view(out, &r, &node_name(&nodes, &r))?);
+        }
+        ReplicaCmd::Pause { replica } => (replica, "pause", "paused"),
+        ReplicaCmd::Resume { replica } => (replica, "resume", "resumed"),
+        ReplicaCmd::SyncNow { replica } => (replica, "sync", "will sync now"),
+    };
+    let path = format!("{}/actions/{action}", path(&replica));
+    let r = client.post(&path, &json!({})).await?;
+    if json_out {
+        return Ok(print_json(out, &r)?);
+    }
+    Ok(writeln!(out, "dr-replica {} {done}", cell(&r["name"]))?)
+}
+
 async fn plan(
     client: &Client,
     cmd: PlanCmd,
@@ -1118,6 +1331,10 @@ async fn plan(
     out: &mut (dyn Write + Send),
 ) -> anyhow::Result<()> {
     let path = |p: &str| format!("/dr-plans/{}", seg(p));
+    let with_replicas = |path: String, delete: bool| match delete {
+        true => path + "?delete_replicas=true",
+        false => path,
+    };
     /// 계획을 지켜보는 경보 규칙이 없다는 경고(계획 79 — 아무도 모르게 되지 않게)를 한 줄씩
     fn plan_warnings(out: &mut (dyn Write + Send), p: &Value) -> std::io::Result<()> {
         for w in p["warnings"].as_array().into_iter().flatten() {
@@ -1167,7 +1384,11 @@ async fn plan(
             let rows: Vec<Vec<String>> = items.iter().map(plan_row).collect();
             table(out, PLAN_HEADERS, &rows)?;
         }
-        PlanCmd::Set { plan, file } => {
+        PlanCmd::Set {
+            plan,
+            file,
+            delete_replicas,
+        } => {
             let (labels, spec, revision) = plan_parts(read_doc(&file)?);
             // 파일에 revision·labels가 없으면 지금 계획에서(읽은 뒤 바뀌었으면 서버가 412로 거절한다)
             let (labels, revision) = match (labels, revision) {
@@ -1181,7 +1402,7 @@ async fn plan(
                 }
             };
             let r = client
-                .request(Method::PUT, &path(&plan))
+                .request(Method::PUT, &with_replicas(path(&plan), delete_replicas))
                 .header(reqwest::header::IF_MATCH, cell(&revision))
                 .json(&json!({ "labels": labels, "spec": spec }));
             let p = client.send(r).await?;
@@ -1196,8 +1417,13 @@ async fn plan(
             )?;
             plan_warnings(out, &p)?;
         }
-        PlanCmd::Delete { plan } => {
-            client.delete(&path(&plan)).await?;
+        PlanCmd::Delete {
+            plan,
+            delete_replicas,
+        } => {
+            client
+                .delete(&with_replicas(path(&plan), delete_replicas))
+                .await?;
             writeln!(out, "dr-plan {plan} deleted")?;
         }
     }
@@ -1496,6 +1722,129 @@ mod tests {
             seen[1].body,
             json!({ "name": "web", "labels": { "team": "web" }, "spec": { "source": "prod", "pool": "local",
                 "rpo_target_secs": 3600, "groups": [{ "name": "db", "vms": [{ "vm": "db1" }] }] } })
+        );
+    }
+
+    #[test]
+    fn replication_flags_make_a_rule() {
+        let base = [
+            "plan", "create", "p", "--source", "prod", "--pool", "local", "--group", "a=x",
+        ];
+        let spec = |more: &[&str]| match parse(&[&base[..], more].concat()) {
+            Ok(DrCmd::Plan {
+                cmd: PlanCmd::Create(a),
+            }) => flag_spec(&a),
+            Ok(_) => unreachable!(),
+            Err(e) => panic!("{e}"),
+        };
+        assert_eq!(spec(&[])["replication"], Value::Null);
+        assert_eq!(
+            spec(&["--replicate-every", "1m"])["replication"],
+            json!({ "interval_secs": 60 })
+        );
+        let all = [
+            "--replicate-every",
+            "2h",
+            "--keep-last",
+            "3",
+            "--keep-daily",
+            "0",
+            "--bandwidth",
+            "100",
+        ];
+        assert_eq!(
+            spec(&all)["replication"],
+            json!({ "interval_secs": 7200, "keep": { "last": 3, "daily": 0 }, "bandwidth_mib": 100 })
+        );
+        for bad in ["5", "m", "", "1d", "-1m", "5분"] {
+            assert!(parse_interval(bad).is_err(), "{bad}");
+        }
+        // 복제하지 않는 계획에는 보존 규칙이 없다.
+        assert!(parse(&[&base[..], &["--keep-last", "3"]].concat()).is_err());
+        let file = [
+            "plan",
+            "create",
+            "p",
+            "-f",
+            "p.yaml",
+            "--replicate-every",
+            "1m",
+        ];
+        assert!(parse(&file).is_err());
+    }
+
+    #[tokio::test]
+    async fn replicas_are_listed_and_controlled() {
+        let id = "0190d3a4-0000-7000-8000-000000000001";
+        let replica = json!({
+            "name": "web1-aabbccdd",
+            "spec": { "vm": "web1", "node": id, "pool": "dr" },
+            "status": {
+                "phase": "ready", "failures": 1, "last_bytes": 3 << 20, "last_secs": 4,
+                "error": "cannot reach prod",
+                "points": [
+                    { "at": 1_798_000_000, "consistency": "file-system", "changed_bytes": 1 << 20 },
+                    { "at": 1_798_000_060, "changed_bytes": 2 << 20, "suspicious": true }
+                ]
+            }
+        });
+        let answer = replica.clone();
+        let (client, seen) = fake_api(move |method, path| match (method, path) {
+            ("GET", "/api/v1/dr-replicas") => (200, json!({ "items": [answer.clone()] })),
+            ("GET", "/api/v1/nodes") => (200, json!({ "items": [{ "id": id, "name": "n1" }] })),
+            ("GET" | "POST", p) if p.starts_with("/api/v1/dr-replicas/web1-aabbccdd") => {
+                (200, answer.clone())
+            }
+            ("DELETE", _) => (204, Value::Null),
+            _ => not_found(path),
+        })
+        .await;
+        let (r, out, _) = exec(&client, &["replica", "list"], false).await;
+        r.unwrap();
+        let newest = unix_time(1_798_000_060);
+        for want in [
+            "web1-aabbccdd",
+            "n1",
+            "ready",
+            &newest,
+            "3.0MiB in 4s",
+            "cannot reach prod",
+        ] {
+            assert!(out.contains(want), "{want}: {out}");
+        }
+        let (r, out, _) = exec(&client, &["replica", "show", "web1-aabbccdd"], false).await;
+        r.unwrap();
+        assert!(
+            out.contains("node n1, pool dr, ready\nerror: cannot reach prod\n"),
+            "{out}"
+        );
+        let (first, second) = (out.find("powered off"), out.find("file-system"));
+        assert!(
+            first < second && out.contains("possible ransomware"),
+            "{out}"
+        );
+        for (cmd, done) in [
+            ("pause", "paused"),
+            ("resume", "resumed"),
+            ("sync-now", "will sync now"),
+        ] {
+            let (r, out, _) = exec(&client, &["replica", cmd, "web1-aabbccdd"], false).await;
+            r.unwrap();
+            assert_eq!(out, format!("dr-replica web1-aabbccdd {done}\n"));
+        }
+        let args = ["plan", "delete", "web", "--delete-replicas"];
+        exec(&client, &args, false).await.0.unwrap();
+        let seen = seen.lock().unwrap();
+        let sent: Vec<&str> = seen.iter().map(|r| r.line.as_str()).collect();
+        let replica = "/api/v1/dr-replicas/web1-aabbccdd";
+        assert_eq!(
+            sent[sent.len() - 4..],
+            [
+                format!("POST {replica}/actions/pause HTTP/1.1"),
+                format!("POST {replica}/actions/resume HTTP/1.1"),
+                format!("POST {replica}/actions/sync HTTP/1.1"),
+                "DELETE /api/v1/dr-plans/web?delete_replicas=true HTTP/1.1".to_string(),
+            ]
         );
     }
 

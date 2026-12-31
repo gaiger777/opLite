@@ -1022,7 +1022,7 @@ pub(crate) async fn vm_gpu(
 }
 
 /// 노드 (id, 이름). 읽지 못하면(권한) 비어 id를 그대로 보인다.
-async fn node_names(client: &Client) -> Vec<(String, String)> {
+pub(crate) async fn node_names(client: &Client) -> Vec<(String, String)> {
     let Ok(list) = client.get("/nodes").await else {
         return Vec::new();
     };
