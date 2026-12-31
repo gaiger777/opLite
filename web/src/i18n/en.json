@@ -1090,8 +1090,6 @@
     "nextPage": "Next page"
   },
   "common": {
-    "enlarge": "Enlarge: {{name}}",
-    "enlargeHint": "Enlarge",
     "resize": "Resize",
     "resizeHint": "Drag to change the width. Double-click to go back to the original width.",
     "loading": "Loading…",

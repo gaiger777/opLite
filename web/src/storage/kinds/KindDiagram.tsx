@@ -64,7 +64,7 @@ export function KindDiagram({
   );
 }
 
-/** 종류 그림과 확대 보기 */
+/** 종류 그림. 마우스를 올리면 커진다. */
 export function KindPicture({
   kind,
   shared,
@@ -74,14 +74,8 @@ export function KindPicture({
   shared?: boolean;
   className?: string;
 }) {
-  const { t } = useTranslation();
   return (
-    <Zoomable
-      title={t(`pools.kinds.${kind}`)}
-      description={placement(t, kind, shared).alt}
-      className={className}
-      large={<KindDiagram kind={kind} shared={shared} className="h-auto w-full max-w-[420px]" />}
-    >
+    <Zoomable className={className}>
       <KindDiagram kind={kind} shared={shared} className="h-auto w-full" />
     </Zoomable>
   );

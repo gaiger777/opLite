@@ -1090,8 +1090,6 @@
     "nextPage": "다음 페이지"
   },
   "common": {
-    "enlarge": "{{name}} 확대 보기",
-    "enlargeHint": "확대 보기",
     "resize": "폭 조절",
     "resizeHint": "끌어서 폭을 조절합니다. 더블클릭하면 원래 폭으로 복원됩니다.",
     "loading": "불러오는 중…",
