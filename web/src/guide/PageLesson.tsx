@@ -9,6 +9,7 @@ import { type HelpPart, lessonParts, pageAccess } from "@/guide/access";
 import { openManual } from "@/guide/manualEntry";
 import { chapterOf } from "@/guide/path";
 import { GUIDE_STEPS, type GuideStep, guideId } from "@/guide/steps";
+import { Zoomable } from "@/components/Zoomable";
 import { Diagram } from "@/help/Diagram";
 import { DIAGRAM_IDS, type DiagramId } from "@/help/diagramIds";
 import { HelpText } from "@/help/HelpText";
@@ -110,11 +111,20 @@ export function TopicDiagram({ topic }: { topic: string }) {
   const { t, i18n } = useTranslation();
   const key = `helpInfo.${topic}.diagram`;
   const id = i18n.exists(key) ? (t(key) as DiagramId) : undefined;
+  // 그림의 설명은 "<이름>: <설명>"이다.
+  const [name = "", ...rest] = t(`helpInfo.diagram.${id}.alt`).split(": ");
   return (
     id &&
     DIAGRAM_IDS.includes(id) && (
       <figure className="flex flex-col items-center rounded-lg border bg-surface-1 p-3">
-        <Diagram id={id} className="w-full max-w-[460px]" />
+        <Zoomable
+          title={name}
+          description={rest.join(": ")}
+          className="w-full max-w-[460px]"
+          large={<Diagram id={id} className="w-full max-w-[460px]" />}
+        >
+          <Diagram id={id} />
+        </Zoomable>
       </figure>
     )
   );

@@ -12,6 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Zoomable } from "@/components/Zoomable";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { GuideDiagram } from "@/networks/guide/diagrams";
 import { GUIDE_TOPICS, type GuideTopic } from "@/networks/guide/topics";
@@ -25,7 +26,14 @@ function TopicBody({ topic }: { topic: GuideTopic }) {
     <div className="flex flex-col gap-3">
       <h3 className="text-base font-semibold">{t(`${key}.name`)}</h3>
       <div className="rounded-lg border bg-card p-3">
-        <GuideDiagram topic={topic} />
+        <Zoomable
+          title={t(`${key}.name`)}
+          description={t(`${key}.alt`)}
+          className="max-w-[560px]"
+          large={<GuideDiagram topic={topic} />}
+        >
+          <GuideDiagram topic={topic} />
+        </Zoomable>
       </div>
       {body.map((p) => (
         <p key={p} className="leading-relaxed">

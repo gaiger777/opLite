@@ -33,7 +33,7 @@ import { formatBytes } from "@/lib/format";
 import { PermissionsPanel } from "@/permissions/lazyPanel";
 import { BackupsShared } from "@/physical/BackupsShared";
 import { pairText } from "@/physical/disks";
-import { KindDiagram } from "@/storage/kinds/KindDiagram";
+import { KindPicture } from "@/storage/kinds/KindDiagram";
 import { usePoolKindStrings } from "@/storage/kinds/strings";
 import { hasImportFolder, importFiles, POOL_IMPORT_FILES } from "@/storage/importFolder";
 import {
@@ -128,10 +128,10 @@ export function PoolSheet({
           </div>
           {/* 이 종류가 디스크를 어디에 두는지(계획 116 — 설계 §3) */}
           {kindStrings && (
-            <KindDiagram
+            <KindPicture
               kind={pool.spec.backend.kind}
               shared={isShared(pool)}
-              className="hidden h-auto w-64 shrink-0 sm:block"
+              className="hidden w-64 shrink-0 sm:block"
             />
           )}
         </div>

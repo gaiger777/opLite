@@ -1,10 +1,20 @@
 // 스토리지 종류 그림(계획 116 — 설계 §3): 노드 둘과 디스크가 놓이는 곳. 공유 종류(NFS·Ceph RBD·CephFS·공유 LVM)는 아래 한 상자에 두 노드가
 // 이어지고, 노드 로컬 종류(LVM-thin·ZFS·디렉터리)는 노드마다 제 상자가 있다. 네트워크 쉽게 보기와 같은 조각(`components/diagram`).
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import { Box, Line, Text } from "@/components/diagram";
+import { Zoomable } from "@/components/Zoomable";
 import type { PoolKind } from "@/storage/create/pool";
 import { SHARED_KINDS } from "@/storage/pools";
+
+/** 디스크가 놓이는 곳: 모두 함께 쓰는지, 그 이름, 그림의 설명 */
+function placement(t: TFunction, kind: PoolKind, shared: boolean | undefined) {
+  const together = SHARED_KINDS.includes(kind) || (kind === "dir" && shared === true);
+  const store = t(`poolKinds.store.${kind}`);
+  const alt = t(together ? "poolKinds.alt.shared" : "poolKinds.alt.local", { store });
+  return { together, store, alt };
+}
 
 export function KindDiagram({
   kind,
@@ -17,9 +27,7 @@ export function KindDiagram({
   className?: string;
 }) {
   const { t } = useTranslation();
-  const together = SHARED_KINDS.includes(kind) || (kind === "dir" && shared === true);
-  const store = t(`poolKinds.store.${kind}`);
-  const alt = t(together ? "poolKinds.alt.shared" : "poolKinds.alt.local", { store });
+  const { together, store, alt } = placement(t, kind, shared);
   return (
     <svg
       data-kind-diagram={kind}
@@ -53,5 +61,28 @@ export function KindDiagram({
         </>
       )}
     </svg>
+  );
+}
+
+/** 종류 그림과 확대 보기 */
+export function KindPicture({
+  kind,
+  shared,
+  className,
+}: {
+  kind: PoolKind;
+  shared?: boolean;
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Zoomable
+      title={t(`pools.kinds.${kind}`)}
+      description={placement(t, kind, shared).alt}
+      className={className}
+      large={<KindDiagram kind={kind} shared={shared} className="h-auto w-full max-w-[420px]" />}
+    >
+      <KindDiagram kind={kind} shared={shared} className="h-auto w-full" />
+    </Zoomable>
   );
 }
