@@ -9,6 +9,7 @@ use common::anthropic::{FakeAnthropic, Message};
 use common::{ADMIN_PASSWORD, Client, Env, FakeStorage, WAIT, vm_request};
 use orbivisor_api::{RemediationRunner, RemediationRunnerConfig};
 use orbivisor_types::alert::{ActiveAlert, AlertRule, AlertRuleSpec, AlertRuleStatus};
+use orbivisor_types::authz::Privilege;
 use orbivisor_types::node::AI_REMEDIATION;
 use orbivisor_types::remediation::{
     CLEAR_SECS, Remediation, RemediationSpec, RemediationState, RemediationStatus,
@@ -73,14 +74,22 @@ impl Rig {
 
     /// VM `web`의 경보를 켜거나 푼다. 켜면 10분 전부터 울린 것이다.
     async fn fire(&self, on: bool) {
+        let web = on.then_some((self.vm, "web", "firing"));
+        self.alerts(web.as_slice()).await;
+    }
+
+    /// 지금 있는 경보를 `vms`(id, 이름, 상태)의 것으로 바꾼다.
+    async fn alerts(&self, vms: &[(Uuid, &str, &str)]) {
         let since = (now() - 600) * 1000;
-        let alert: ActiveAlert = serde_json::from_value(json!({
-            "rule": self.rule, "state": "firing", "since": since,
-            "subject": { "kind": "vm", "id": self.vm, "name": "web" },
-        }))
-        .unwrap();
+        let alert = |(id, name, state): &(Uuid, &str, &str)| -> ActiveAlert {
+            serde_json::from_value(json!({
+                "rule": self.rule, "state": state, "since": since,
+                "subject": { "kind": "vm", "id": id, "name": name },
+            }))
+            .unwrap()
+        };
         let mut status = AlertRuleStatus::default();
-        status.active.extend(on.then_some(alert));
+        status.active.extend(vms.iter().map(alert));
         (self.env.cluster)
             .update_status::<AlertRuleSpec>(self.rule, &status)
             .await
@@ -92,6 +101,10 @@ impl Rig {
         self.fake
             .push(Message::default().tool_use("toolu_1", "propose_change", input));
         self.fake.push(Message::text(text));
+        self.make_policy(extra).await
+    }
+
+    async fn make_policy(&self, extra: Value) -> Value {
         let (_, users) = self.admin.get("/users").await;
         let bot = (users["items"].as_array().unwrap().iter())
             .find(|u| u["name"] == "bot")
@@ -161,6 +174,12 @@ async fn session(env: &Env, user: &str, password: &str) -> Client {
         http: http.build().unwrap(),
         ..env.anonymous()
     }
+}
+
+fn user_id(users: &Value, name: &str) -> String {
+    let all = users["items"].as_array().unwrap();
+    let user = all.iter().find(|u| u["name"] == name).unwrap();
+    user["id"].as_str().unwrap().to_string()
 }
 
 async fn person(env: &Env, user: &str) -> Client {
@@ -256,6 +275,10 @@ async fn an_alert_becomes_a_proposal_that_a_person_applies_and_the_cluster_check
     let got = approve_seen(&rig.boss, &r.name, "x").await;
     assert_error(&got, StatusCode::CONFLICT, "remediation_not_waiting");
 
+    // `for_secs`를 다시 세는 것은 풀린 것이 아니다.
+    rig.alerts(&[(rig.vm, "web", "pending")]).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(rig.all()[0].status.clear_since, None);
     // 경보가 풀리고 다시 울리지 않으면 해결이다.
     rig.fire(false).await;
     let start = Instant::now();
@@ -266,6 +289,19 @@ async fn an_alert_becomes_a_proposal_that_a_person_applies_and_the_cluster_check
     let past = now() - CLEAR_SECS;
     rig.edit(r.id, |s| s.clear_since = Some(past)).await;
     rig.reach(RemediationState::Resolved).await;
+    // 끝난 것의 요청 본문과 근거는 목록에 싣지 않는다.
+    let (_, list) = admin.get("/remediations").await;
+    assert_eq!(list["items"][0]["status"]["summary"], "The VM is off.");
+    // 조사가 남긴 감사 줄은 `bot`이 한 일이 아님을 알 수 있다.
+    let (_, log) = admin.get("/audit?user=bot&limit=200").await;
+    let lines = log["entries"].as_array().unwrap();
+    let by_alert = |l: &Value| {
+        let detail = l["detail"].as_str().unwrap_or_default();
+        detail.contains(&format!("remediation={}", r.name))
+    };
+    let ai = (lines.iter()).filter(|l| l["action"].as_str().unwrap().starts_with("ai."));
+    let ai: Vec<_> = ai.collect();
+    assert!(!ai.is_empty() && ai.iter().all(|l| by_alert(l)), "{log}");
 
     // 정책은 관리자만 바꾸고, 모든 노드가 알 때만 만든다.
     let policy = format!("/remediation-policies/{}", made["name"].as_str().unwrap());
@@ -376,6 +412,114 @@ async fn an_account_that_cannot_see_the_alert_investigates_nothing() {
         .await;
     assert_eq!(status, StatusCode::OK, "{got}");
     rig.reach(RemediationState::Proposed).await;
+}
+
+/// 앞 승인자가 권한을 잃으면, 경로가 아니라 대상이 권한을 정하는 조치에서도 그 승인을 치지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lost_permission_does_not_count_for_a_history_restore_either() {
+    let rig = Rig::start().await;
+    let (_, vm) = rig.admin.get("/vms/web").await;
+    let mut spec = vm["spec"].clone();
+    spec["memory_mib"] = json!(512);
+    let (status, got) = rig
+        .admin
+        .put("/vms/web", json!({ "spec": spec }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let back = json!({ "kind": "history_restore", "object_kind": "vm", "name": "web",
+        "revision": vm["revision"] });
+    (rig.policy(back, "Memory was cut.", json!({ "approvals": 2 }))).await;
+    let r = rig.reach(RemediationState::Proposed).await;
+    rig.env.user("olga", "operator").await;
+    let olga = person(&rig.env, "olga").await;
+    let (status, got) = approve(&olga, &r.name).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let (_, users) = rig.admin.get("/users").await;
+    let id = user_id(&users, "olga");
+    let (status, got) = (rig.admin)
+        .put(&format!("/users/{id}"), json!({ "role": "viewer" }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let (status, got) = approve(&rig.boss, &r.name).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["status"]["state"], "proposed", "{got}");
+    assert_eq!(got["status"]["approvals"].as_array().unwrap().len(), 1);
+}
+
+/// 사용자마다 한 번에 둘까지만 묻는다. 셋째는 실패가 아니라 차례를 기다린다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn investigations_over_the_limit_wait_for_their_turn() {
+    let rig = Rig::start().await;
+    let mut ids = vec![(rig.vm, "web", "firing")];
+    for name in ["db", "app", "log"] {
+        let (status, vm) = rig.admin.post("/vms", vm_request(name)).await;
+        assert_eq!(status, StatusCode::CREATED, "{vm}");
+        ids.push((vm["id"].as_str().unwrap().parse().unwrap(), name, "firing"));
+    }
+    rig.alerts(&ids).await;
+    for _ in &ids {
+        rig.fake.push(Message::text("Nothing to do."));
+    }
+    rig.make_policy(json!({})).await;
+    let start = Instant::now();
+    loop {
+        let all = rig.all();
+        assert!(
+            all.iter()
+                .all(|r| r.status.state != RemediationState::Failed),
+            "{all:#?}"
+        );
+        let done = |r: &&Remediation| r.status.state == RemediationState::NoAction;
+        if all.iter().filter(done).count() == ids.len() {
+            break;
+        }
+        assert!(start.elapsed() < WAIT, "{all:#?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// 조사 계정이 로그를 읽고 쓴 요약은 그 권한이 없는 사람에게 보이지 않는다. 경보와 상관없는 대상은 승인할 때 알린다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_summary_from_logs_is_only_for_those_who_may_read_them() {
+    let rig = Rig::start().await;
+    let (_, view) = rig.admin.get("/ai/settings").await;
+    let mut groups = view["tools"].as_array().unwrap().clone();
+    groups.push(json!("logs"));
+    let settings = json!({ "enabled": true, "tools": groups, "base_url": rig.fake.base_url,
+        "ca_pem": rig.fake.ca_pem, "redaction": view["redaction"] });
+    let (status, view) = rig.admin.put("/ai/settings", settings, None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let (status, vm) = rig.admin.post("/vms", vm_request("db")).await;
+    assert_eq!(status, StatusCode::CREATED, "{vm}");
+    let look = json!({ "kind": "vm", "id": "web" });
+    let first = Message::default().tool_use("toolu_0", "diagnose", look);
+    rig.fake.push(first);
+    let other = json!({ "kind": "vm_action", "vm": "db", "action": "start" });
+    rig.policy(other, "QEMU said: secret line [e1].", json!({}))
+        .await;
+    let r = rig.reach(RemediationState::Proposed).await;
+    assert_eq!(r.status.needs, [Privilege::VmConsole]);
+    assert_eq!(r.status.evidence.len(), 1);
+    let asked = rig.fake.requests()[0].body["messages"].to_string();
+    assert!(asked.contains("Call diagnose"), "{asked}");
+
+    let viewer = rig.env.user("vera", "viewer").await;
+    let one = format!("/remediations/{}", r.name);
+    for (who, sees) in [(&viewer, false), (&rig.admin, true)] {
+        let (_, got) = who.get(&one).await;
+        let summary = got["status"]["summary"].as_str().unwrap_or_default();
+        assert_eq!(summary.contains("secret"), sees, "{got}");
+        assert_eq!(got["status"]["evidence"].is_array(), sees, "{got}");
+        assert_eq!(got["status"]["needs"], json!(["vm.console"]));
+        let (_, list) = who.get("/remediations").await;
+        assert_eq!(list.to_string().contains("secret"), sees, "{list}");
+        assert!(list["items"][0]["status"]["evidence"].is_null(), "{list}");
+    }
+    let (_, seen) = preview(&rig.boss, &r.name).await;
+    assert_eq!(
+        seen["warnings"][0]["code"], "target_without_alert",
+        "{seen}"
+    );
 }
 
 /// 모델이 답하지 않아도 까닭과 함께 남고, 끈 정책은 새로 조사하지 않는다.

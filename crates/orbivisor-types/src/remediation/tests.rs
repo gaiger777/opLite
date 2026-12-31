@@ -131,7 +131,7 @@ fn only_settled_alerts_that_a_policy_wants_are_investigated() {
     assert_eq!(but(|a| a.state = AlertState::Pending), 0);
     assert_eq!(but(|a| a.clear_since = Some(1)), 0);
     assert_eq!(but(|a| a.silenced_by = Some("night".into())), 0);
-    assert_eq!(but(|a| a.condition = WAITING_CONDITION.into()), 0);
+    assert_eq!(but(|a| a.subject.kind = SubjectKind::Remediation), 0);
 }
 
 #[test]
@@ -159,6 +159,10 @@ fn the_same_target_rests_for_six_hours() {
     r.status.enter(RemediationState::NoAction, NOW + 60, "");
     assert_eq!(again(&r, NOW + 60 + REST_SECS - 1), 0);
     assert_eq!(again(&r, NOW + 60 + REST_SECS), 1);
+    // 조사하지 못했으면 30분 뒤에 다시 한다.
+    r.status.state = RemediationState::Failed;
+    assert_eq!(again(&r, NOW + 60 + RETRY_SECS - 1), 0);
+    assert_eq!(again(&r, NOW + 60 + RETRY_SECS), 1);
 }
 
 #[test]
@@ -182,6 +186,26 @@ fn alerts_of_one_cause_are_one_investigation() {
     );
     assert_eq!(names(&open), ["n1", "c"]);
     assert_eq!(open[0].related.len(), 2);
+    // 노드보다 조금 늦게 울린 VM도 같은 일이다. 승인을 기다리는 동안 한참 뒤에 울린 것은 따로다.
+    let mut n1 = stored(open[0].clone());
+    n1.status.state = RemediationState::Proposed;
+    let mut late = on("d", "n1");
+    late.since = i64::try_from(NOW + FOLLOW_SECS).unwrap() * 1000;
+    let open = |a: &AlertView| {
+        to_open(
+            &p,
+            std::slice::from_ref(a),
+            std::slice::from_ref(&n1),
+            NOW + 3600,
+        )
+        .len()
+    };
+    assert_eq!(open(&late), 0);
+    late.since += 1000;
+    assert_eq!(open(&late), 1);
+    late.subject.node = Some("n2".into());
+    late.since -= 1000;
+    assert_eq!(open(&late), 1);
 }
 
 #[test]
@@ -192,14 +216,23 @@ fn a_storm_is_one_investigation() {
     found.push(alert("full", SubjectKind::Pool, "ssd", None));
     let mut open = to_open(&p, &found, &[], NOW);
     assert_eq!(names(&open), ["ssd"]);
-    let storm = stored(open.remove(0));
+    let mut storm = stored(open.remove(0));
     assert!(storm.spec.storm);
     assert_eq!(
         (storm.spec.related.len(), storm.spec.related_total),
         (MAX_RELATED, 40)
     );
     // 조사하는 동안 뒤따라 울린 것은 기다린다.
-    assert!(to_open(&p, &found, &[storm], NOW + 30).is_empty());
+    let again = |storm: &Remediation, found: &[AlertView]| {
+        names(&to_open(&p, found, std::slice::from_ref(storm), NOW + 3600)).join(",")
+    };
+    let mut new = alert("offline", SubjectKind::Node, "n9", None);
+    new.since = i64::try_from(NOW + FOLLOW_SECS + 1).unwrap() * 1000;
+    assert_eq!(again(&storm, std::slice::from_ref(&new)), "");
+    // 승인을 기다리는 동안에는 그때 울린 것만 묶음이다(다 적지 못한 것도). 새로 생긴 일은 조사한다.
+    storm.status.state = RemediationState::Proposed;
+    found.push(new);
+    assert_eq!(again(&storm, &found), "n9");
 }
 
 #[test]
@@ -269,12 +302,12 @@ fn at(state: RemediationState, applied: Option<u64>) -> Remediation {
 #[test]
 fn a_proposal_waits_a_day_or_until_the_alert_clears() {
     let mut r = at(RemediationState::Proposed, None);
-    assert_eq!(verify(&r, AlertNow::Firing, NOW + 60), None);
-    let s = verify(&r, AlertNow::Firing, NOW + PROPOSAL_SECS).unwrap();
+    assert_eq!(verify(&r, AlertNow::Firing, NOW, NOW + 60), None);
+    let s = verify(&r, AlertNow::Firing, NOW, NOW + PROPOSAL_SECS).unwrap();
     assert_eq!(s.state, RemediationState::Expired);
-    r.status = verify(&r, AlertNow::Clear, NOW + 60).unwrap();
+    r.status = verify(&r, AlertNow::Clear, NOW, NOW + 60).unwrap();
     assert_eq!(r.status.state, RemediationState::Proposed);
-    let s = verify(&r, AlertNow::Clear, NOW + 60 + CLEAR_SECS).unwrap();
+    let s = verify(&r, AlertNow::Clear, NOW, NOW + 60 + CLEAR_SECS).unwrap();
     assert_eq!(
         (s.state, s.closed_at),
         (RemediationState::Cleared, Some(NOW + 60 + CLEAR_SECS))
@@ -284,28 +317,28 @@ fn a_proposal_waits_a_day_or_until_the_alert_clears() {
 #[test]
 fn an_action_counts_only_if_the_alert_stays_clear() {
     let mut r = at(RemediationState::Verifying, Some(NOW));
-    r.status = verify(&r, AlertNow::Clear, NOW + 60).unwrap();
+    r.status = verify(&r, AlertNow::Clear, NOW, NOW + 60).unwrap();
     // 다시 울리면 처음부터 센다.
-    r.status = verify(&r, AlertNow::Firing, NOW + 120).unwrap();
-    r.status = verify(&r, AlertNow::Clear, NOW + 580).unwrap();
+    r.status = verify(&r, AlertNow::Firing, NOW, NOW + 120).unwrap();
+    r.status = verify(&r, AlertNow::Clear, NOW, NOW + 580).unwrap();
     // 기한이 지났어도 막 풀린 것은 마저 본다.
-    assert_eq!(verify(&r, AlertNow::Clear, NOW + 600), None);
-    let s = verify(&r, AlertNow::Clear, NOW + 580 + CLEAR_SECS).unwrap();
+    assert_eq!(verify(&r, AlertNow::Clear, NOW, NOW + 600), None);
+    let s = verify(&r, AlertNow::Clear, NOW, NOW + 580 + CLEAR_SECS).unwrap();
     assert_eq!(s.state, RemediationState::Resolved);
 }
 
 #[test]
 fn an_action_that_did_not_help_is_unresolved() {
     let r = at(RemediationState::Verifying, Some(NOW));
-    assert_eq!(verify(&r, AlertNow::Firing, NOW + 599), None);
-    let s = verify(&r, AlertNow::Firing, NOW + 600).unwrap();
+    assert_eq!(verify(&r, AlertNow::Firing, NOW, NOW + 599), None);
+    let s = verify(&r, AlertNow::Firing, NOW, NOW + 600).unwrap();
     assert_eq!(s.state, RemediationState::Unresolved);
     assert!(s.detail.contains("still firing"));
-    let s = verify(&r, AlertNow::Unknown, NOW + 600).unwrap();
+    let s = verify(&r, AlertNow::Unknown, NOW, NOW + 600).unwrap();
     assert!(s.detail.contains("did not answer"));
     // 조사하거나 실행하는 중인 것은 여기서 넘기지 않는다.
     let r = at(RemediationState::Investigating, None);
-    assert_eq!(verify(&r, AlertNow::Firing, NOW + PROPOSAL_SECS), None);
+    assert_eq!(verify(&r, AlertNow::Firing, NOW, NOW + PROPOSAL_SECS), None);
 }
 
 #[test]

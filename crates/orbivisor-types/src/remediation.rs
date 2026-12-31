@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::ai::{AiEvidence, AiProposalKind, AiProposalRequest};
 use crate::alert::{AlertState, AlertSubject, AlertView, Severity, SubjectKind};
+use crate::authz::Privilege;
 use crate::guest_tools::clip;
 use crate::resource::{Kind, Resource, ResourceSpec};
 
@@ -21,6 +22,10 @@ pub type Remediation = Resource<RemediationSpec, RemediationStatus>;
 pub const SETTLE_SECS: u64 = 120;
 /// 같은 대상을 다시 조사하기까지 쉬는 시간(초)
 pub const REST_SECS: u64 = 6 * 3600;
+/// 조사하지 못한(연결 오류, 한도) 대상을 쉬는 시간(초)
+pub const RETRY_SECS: u64 = 1800;
+/// 묶음을 연 뒤 이만큼 안에 울린 것까지 같은 일로 본다(초).
+pub const FOLLOW_SECS: u64 = 600;
 /// 이보다 많은 대상이 한꺼번에 울리면 하나로 묶는다.
 pub const STORM: usize = 6;
 /// 함께 울린 경보를 적는 수
@@ -35,8 +40,6 @@ pub const KEEP_CLOSED: usize = 500;
 pub const MAX_SUMMARY: usize = 4 << 10;
 /// 저장하는 요청의 크기. 넘으면 제안하지 않는다.
 pub const MAX_REQUEST: usize = 24 << 10;
-/// 이 기능 자신의 경보. 이것으로는 조사하지 않는다.
-pub const WAITING_CONDITION: &str = "remediation_waiting";
 
 const HOUR: u64 = 3600;
 const DAY: u64 = 86_400;
@@ -357,6 +360,10 @@ pub struct RemediationStatus {
     /// AI가 쓴 요약
     #[serde(default)]
     pub summary: String,
+    /// 요약과 근거를 보는 데 루트에 있어야 하는 권한: 조사 계정이 로그나 감사 기록을 읽는 데 쓴 것. 없는 사람에게는 비워서 준다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Vec<String>))]
+    pub needs: Vec<Privilege>,
     /// 요약의 `[e1]`이 가리키는 근거(표는 뺀다)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<AiEvidence>,
@@ -444,15 +451,14 @@ impl RemediationStatus {
 pub fn to_open(
     policies: &[RemediationPolicy],
     alerts: &[AlertView],
-    existing: &[Remediation],
+    all: &[Remediation],
     sees: impl Fn(&RemediationPolicy, &AlertView) -> bool,
     node: Uuid,
     now: u64,
 ) -> Vec<RemediationSpec> {
     // 조사하고 있거나 쉬고 있는 대상(함께 묶인 것도)
-    let resting: BTreeSet<(SubjectKind, Uuid)> = existing
-        .iter()
-        .filter(|r| r.status.closed_at.is_none_or(|at| at + REST_SECS > now))
+    let resting: BTreeSet<(SubjectKind, Uuid)> = (all.iter())
+        .filter(|r| rests(r, now))
         .flat_map(|r| std::iter::once(&r.spec.alert).chain(&r.spec.related))
         .map(|a| (a.subject.kind, a.subject.id))
         .collect();
@@ -461,7 +467,8 @@ pub fn to_open(
         let ready = a.state == AlertState::Firing
             && a.clear_since.is_none()
             && a.silenced_by.is_none()
-            && a.condition != WAITING_CONDITION
+            // 이 기능 자신의 경보로는 조사하지 않는다.
+            && a.subject.kind != SubjectKind::Remediation
             && secs(a.since) + SETTLE_SECS <= now
             && !resting.contains(&(a.subject.kind, a.subject.id));
         if !ready {
@@ -478,11 +485,8 @@ pub fn to_open(
     }
     let mut out = Vec::new();
     for (policy, mut found) in by_policy.into_values() {
-        let mine = || existing.iter().filter(|r| r.spec.policy == policy.id);
-        // 몰려온 경보를 조사하는 동안에는 뒤따라 울리는 것을 따로 조사하지 않는다.
-        if mine().any(|r| r.spec.storm && r.status.state.is_open()) {
-            continue;
-        }
+        let mine = || all.iter().filter(|r| r.spec.policy == policy.id);
+        found.retain(|a| !mine().any(|r| rests(r, now) && covers(r, a)));
         let used = mine().filter(|r| r.spec.opened + HOUR > now).count();
         let room = (policy.spec.max_per_hour as usize).saturating_sub(used);
         found.sort_by_key(|a| (rank(a.subject.kind), std::cmp::Reverse(a.severity), a.since));
@@ -494,6 +498,30 @@ pub fn to_open(
         );
     }
     out
+}
+
+/// 열려 있거나 끝나고 쉬는 중이다.
+fn rests(r: &Remediation, now: u64) -> bool {
+    let rest = match r.status.state {
+        RemediationState::Failed => RETRY_SECS,
+        _ => REST_SECS,
+    };
+    r.status.closed_at.is_none_or(|at| at + rest > now)
+}
+
+/// 이미 연 묶음과 같은 일인가: 몰려온 경보를 묶은 것이거나 그 노드의 VM이다. 조사하는 동안과 연 지 얼마 안 돼 울린 것만이다 —
+/// 승인을 기다리는 동안 새로 생긴 일은 따로 조사한다.
+fn covers(r: &Remediation, a: &AlertView) -> bool {
+    let together = r.status.state == RemediationState::Investigating
+        || secs(a.since) <= r.spec.opened + FOLLOW_SECS;
+    together && (r.spec.storm || runs_on(&a.subject, &r.spec.alert.subject))
+}
+
+/// `vm`이 노드 `node`의 VM인가
+fn runs_on(vm: &AlertSubject, node: &AlertSubject) -> bool {
+    node.kind == SubjectKind::Node
+        && vm.kind == SubjectKind::Vm
+        && vm.node.as_deref() == Some(node.name.as_str())
 }
 
 /// 원인에 가까운 대상부터
@@ -513,10 +541,7 @@ fn groups<'a>(found: &[&'a AlertView]) -> Vec<(bool, Vec<&'a AlertView>)> {
         let home = out.iter_mut().find(|g| {
             let head = &g[0].subject;
             let same = (head.kind, head.id) == (a.subject.kind, a.subject.id);
-            let on_it = head.kind == SubjectKind::Node
-                && a.subject.kind == SubjectKind::Vm
-                && a.subject.node.as_deref() == Some(head.name.as_str());
-            same || on_it
+            same || runs_on(&a.subject, head)
         });
         match home {
             Some(g) => g.push(a),
@@ -588,8 +613,8 @@ pub enum AlertNow {
     Unknown,
 }
 
-/// 승인을 기다리는 것과 확인하는 것을 앞으로 넘긴다. 바뀐 것이 있으면 새 상태다.
-pub fn verify(r: &Remediation, alert: AlertNow, now: u64) -> Option<RemediationStatus> {
+/// 승인을 기다리는 것과 확인하는 것을 앞으로 넘긴다. 바뀐 것이 있으면 새 상태다. `acted`는 조치가 끝난 때다.
+pub fn verify(r: &Remediation, alert: AlertNow, acted: u64, now: u64) -> Option<RemediationStatus> {
     use RemediationState as S;
     let mut next = r.status.clone();
     match alert {
@@ -609,8 +634,7 @@ pub fn verify(r: &Remediation, alert: AlertNow, now: u64) -> Option<RemediationS
         }
         S::Verifying if settled => next.enter(S::Resolved, now, ""),
         S::Verifying => {
-            let until = r.status.applied_at.unwrap_or(r.spec.opened)
-                + u64::from(r.spec.verify_minutes) * 60;
+            let until = acted + u64::from(r.spec.verify_minutes) * 60;
             // 막 풀린 경보는 다시 울리지 않는지 마저 본다.
             let waiting = next.clear_since.is_some() && now < until + CLEAR_SECS;
             if now >= until && !waiting {

@@ -1775,6 +1775,7 @@ impl AiService {
         };
         let state = state.clone();
         let chars = input.question.chars().count();
+        let by_alert = turn::by_alert(input.draft.as_ref());
         // 시작 줄: 차례 도중에 데몬이 내려가도 감사에 질문이 있었다는 줄이 남는다(끝 줄은 따로).
         self.audit(
             &state,
@@ -1783,7 +1784,7 @@ impl AiService {
             input.caller.by_token(),
             "ai.message",
             found.id,
-            format!("turn={turn} chars={chars} start"),
+            format!("turn={turn} chars={chars} start{by_alert}"),
         );
         let conversation = found.clone();
         let task = tokio::spawn(async move {
@@ -1844,7 +1845,7 @@ impl AiService {
                 "ai.message",
                 found.id,
                 format!(
-                    "turn={turn} chars={chars} calls={} tools={} tokens={} stop={} ms={}",
+                    "turn={turn} chars={chars} calls={} tools={} tokens={} stop={} ms={}{by_alert}",
                     report.calls,
                     report.tools,
                     report.tokens,

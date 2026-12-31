@@ -9,6 +9,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use orbivisor_cluster::Cluster;
+use orbivisor_types::remediation::RemediationSpec;
 use orbivisor_types::resource::{Kind, ResourceSpec};
 use orbivisor_types::state_check::{
     CHECK_FORMAT, CheckItem, MAX_PROBLEMS, StateProblem, StateProblemLevel, StateReport,
@@ -79,26 +80,29 @@ impl BundleInstaller {
         };
         let mut report = self.tools.check_state(bundle, read).await?;
         for p in &mut report.problems {
-            if finished_task(&self.files.cluster, p) {
+            if finished(&self.files.cluster, p) {
                 p.level = StateProblemLevel::Lossy;
             }
         }
         Ok(report)
     }
 
-    /// 앞 판이 모르는 종류의 끝난 Task를 지운다. 잃어도 된다고 한 뒤에만 부른다.
+    /// 앞 판이 모르는 종류의 끝난 Task와 끝난 조치 제안(계획 204)을 지운다. 잃어도 된다고 한 뒤에만 부른다.
     pub(crate) async fn drop_unreadable_tasks(&self, report: &StateReport) -> Result<(), String> {
         let cluster = &self.files.cluster;
         let mut dropped = 0;
         for p in &report.problems {
-            if let (true, true, Some(id)) = (p.paths.is_empty(), finished_task(cluster, p), p.id) {
-                let gone = cluster.delete::<TaskSpec>(id, None).await;
-                gone.map_err(|e| format!("cannot delete task {:?}: {e}", p.name))?;
+            if let (true, true, Some(id)) = (p.paths.is_empty(), finished(cluster, p), p.id) {
+                let gone = match p.what == Kind::Task.as_str() {
+                    true => cluster.delete::<TaskSpec>(id, None).await,
+                    false => cluster.delete::<RemediationSpec>(id, None).await,
+                };
+                gone.map_err(|e| format!("cannot delete {} {:?}: {e}", p.what, p.name))?;
                 dropped += 1;
             }
         }
         if dropped > 0 {
-            tracing::info!(count = dropped, version = %report.version, "deleted finished tasks that the older version cannot read");
+            tracing::info!(count = dropped, version = %report.version, "deleted finished tasks and remediations that the older version cannot read");
             let compacted = cluster.compact_log(CATCH_UP).await;
             compacted.map_err(|e| format!("cannot compact the log: {e}"))?;
         }
@@ -106,11 +110,18 @@ impl BundleInstaller {
     }
 }
 
-fn finished_task(cluster: &Cluster, p: &StateProblem) -> bool {
-    p.what == Kind::Task.as_str()
-        && p.id
-            .and_then(|id| cluster.get::<TaskSpec>(id).ok().flatten())
-            .is_some_and(|t| t.status.state.is_finished())
+/// 끝난 일의 기록인가(다시 쓰이지 않는다)
+fn finished(cluster: &Cluster, p: &StateProblem) -> bool {
+    let Some(id) = p.id else {
+        return false;
+    };
+    let task = p.what == Kind::Task.as_str()
+        && (cluster.get::<TaskSpec>(id).ok().flatten())
+            .is_some_and(|t| t.status.state.is_finished());
+    let remediation = p.what == Kind::Remediation.as_str()
+        && (cluster.get::<RemediationSpec>(id).ok().flatten())
+            .is_some_and(|r| !r.status.state.is_open());
+    task || remediation
 }
 
 impl BundleTools {

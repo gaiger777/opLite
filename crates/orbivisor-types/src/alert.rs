@@ -4247,7 +4247,7 @@ mod tests {
     #[test]
     fn remediation_condition() {
         let c = AlertCondition::RemediationWaiting;
-        assert_eq!(c.kind(), crate::remediation::WAITING_CONDITION);
+        assert_eq!(c.kind(), "remediation_waiting");
         assert_eq!(
             serde_json::to_value(&c).unwrap(),
             json!({ "kind": c.kind() })

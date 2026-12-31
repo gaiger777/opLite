@@ -7,15 +7,17 @@
 
 mod run;
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
-use orbivisor_types::ai::{AiApprove, AiWarning};
+use orbivisor_types::ai::{AiApprove, AiProposalKind, AiWarning};
 use orbivisor_types::auth::UserSpec;
+use orbivisor_types::authz_eval::AuthzTarget;
 use orbivisor_types::node::AI_REMEDIATION;
 use orbivisor_types::remediation::{
     self as types, Approval, Approved, ProposedAction, Remediation, RemediationPolicy,
@@ -42,6 +44,8 @@ use crate::state::AppState;
 pub use run::{RemediationRunner, RemediationRunnerConfig};
 
 const MAX_NOTE_CHARS: usize = 500;
+/// 실행한 결과를 적다 실패하면 1초마다 이만큼 다시 한다.
+const RECORD_TRIES: usize = 30;
 
 type Policy = Resource<RemediationPolicySpec, RemediationPolicyStatus>;
 type Item = Resource<RemediationSpec, RemediationStatus>;
@@ -147,13 +151,34 @@ pub async fn delete_remediation_policy(
 
 // ---- 조치 제안 ----
 
-/// 최근에 연 것부터. 끝난 것은 90일 뒤에 지운다.
+/// `principal`에게 보일 것. 조사 계정이 로그나 감사 기록을 읽고 쓴 요약은 그 권한이 없는 사람에게 비워서 준다
+/// (`status.needs`는 남는다).
+fn shown(state: &AppState, principal: &Principal, mut r: Remediation) -> Remediation {
+    let may = |p: &_| state.authz.allows(principal, *p, AuthzTarget::Root);
+    if !r.status.needs.iter().all(may) {
+        r.status.summary.clear();
+        r.status.evidence.clear();
+    }
+    r
+}
+
+/// 최근에 연 것부터. 끝난 것은 90일 뒤에 지운다. 근거와, 끝난 것의 요청 본문은 뺀다(하나를 읽으면 있다).
 #[utoipa::path(get, path = "/remediations", tag = "alerts",
     responses((status = 200, body = List<Resource<RemediationSpec, RemediationStatus>>), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn list_remediations(
     State(state): State<Arc<AppState>>,
+    principal: Principal,
 ) -> Result<Json<List<Item>>, ApiError> {
-    let (revision, mut items) = state.cluster.list::<RemediationSpec>()?;
+    let (revision, items) = state.cluster.list::<RemediationSpec>()?;
+    let mut items: Vec<_> = (items.into_iter())
+        .map(|r| shown(&state, &principal, r))
+        .collect();
+    for r in &mut items {
+        r.status.evidence.clear();
+        if let (Some(_), Some(p)) = (r.status.closed_at, &mut r.status.proposal) {
+            p.request.body = None;
+        }
+    }
     items.sort_by(|a, b| (b.spec.opened, &b.name).cmp(&(a.spec.opened, &a.name)));
     Ok(Json(List { revision, items }))
 }
@@ -163,9 +188,11 @@ pub async fn list_remediations(
     responses((status = 200, body = Resource<RemediationSpec, RemediationStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn get_remediation(
     State(state): State<Arc<AppState>>,
+    principal: Principal,
     Path(key): Path<String>,
 ) -> Result<Json<Item>, ApiError> {
-    Ok(Json(lookup::<RemediationSpec>(&state.cluster, &key)?))
+    let r = lookup::<RemediationSpec>(&state.cluster, &key)?;
+    Ok(Json(shown(&state, &principal, r)))
 }
 
 /// 제안한 조치를 지금 실행하면 달라질 것. 부른 사람의 권한으로 서버가 계산한다.
@@ -203,9 +230,20 @@ async fn preview(
 ) -> Result<RemediationPreview, ApiError> {
     let tag = AiCallTag::new(r.id, 0, "remediation");
     let done = proposal::recheck(state, principal, ip, p.kind, &p.request, tag).await?;
+    let mut warnings = proposal::warnings(p.kind, &p.request, p.action.vm_action(), &done.preview);
+    // 이름에 숨긴 글이 모델을 속여 엉뚱한 대상을 고르게 했을 수 있다.
+    let one = matches!(p.kind, AiProposalKind::VmAction | AiProposalKind::NodeDrain);
+    let mut alerts = std::iter::once(&r.spec.alert).chain(&r.spec.related);
+    if one && !alerts.any(|a| a.subject.name == p.target) {
+        let message = format!(
+            "{} is not the target of any alert in this investigation; check why it was chosen.",
+            p.target
+        );
+        warnings.push(AiWarning::new("target_without_alert", message).with("object", &*p.target));
+    }
     Ok(RemediationPreview {
         preview_hash: proposal::preview_hash(p.kind, &done.preview),
-        warnings: proposal::warnings(p.kind, &p.request, p.action.vm_action(), &done.preview),
+        warnings,
         blocked: done.blocked,
         preview: done.preview,
     })
@@ -292,11 +330,17 @@ pub async fn approve_remediation(
         .with_code("proposal_blocked"));
     }
     let mut status = r.status.clone();
-    // 앞서 승인한 사람이 그사이 권한을 잃었으면 그 승인은 치지 않는다.
-    status.approvals.retain(|a| {
-        (state.principal_for(a.user).ok().flatten())
-            .is_some_and(|who| proposal::may(&state, &who, &p.request).is_ok())
-    });
+    // 앞서 승인한 사람이 지금도 같은 미리 보기를 승인할 수 있어야 센다(그사이 권한을 잃었을 수 있다).
+    status.approvals.clear();
+    for a in &r.status.approvals {
+        let Some(who) = state.principal_for(a.user)? else {
+            continue;
+        };
+        let again = preview(&state, &who, Ipv4Addr::LOCALHOST.into(), &r, p).await;
+        if again.is_ok_and(|s| !s.blocked && s.preview_hash == a.preview_hash) {
+            status.approvals.push(a.clone());
+        }
+    }
     let mine = Approval {
         user: principal.user,
         name: principal.name.clone(),
@@ -319,6 +363,8 @@ pub async fn approve_remediation(
         Approved::Waiting => false,
         Approved::Ready => {
             status.applied_at = Some(now());
+            // 승인하기 전에 잠깐 풀린 것은 이 조치가 고친 것이 아니다.
+            status.clear_since = None;
             status.enter(RemediationState::Applying, now(), "");
             true
         }
@@ -338,7 +384,8 @@ pub async fn approve_remediation(
     let id = r.id.to_string();
     if !ready {
         audit.detail(format!("{what} (waiting for another approval)"));
-        return Ok(Json(lookup::<RemediationSpec>(&state.cluster, &id)?));
+        let r = lookup::<RemediationSpec>(&state.cluster, &id)?;
+        return Ok(Json(shown(&state, &principal, r)));
     }
     audit.detail(what);
     let reason = format!("AI remediation {} approved", r.name);
@@ -348,10 +395,12 @@ pub async fn approve_remediation(
         let state = state.clone();
         async move {
             let (applied, result) = proposal::send(&state, request).await;
-            mark(&state.cluster, &id, |r| {
+            let edit = |r: &Remediation| {
                 let mut status = r.status.clone();
                 status.task = (result["task"].as_str()).and_then(|t| Uuid::parse_str(t).ok());
-                if applied {
+                if status.state != RemediationState::Applying {
+                    // 결과를 기다리던 리더가 이미 닫았다.
+                } else if applied {
                     status.enter(RemediationState::Verifying, now(), "");
                 } else {
                     let why = format!(
@@ -362,11 +411,21 @@ pub async fn approve_remediation(
                     status.enter(RemediationState::Unresolved, now(), &why);
                 }
                 Ok(status)
-            })
-            .await
+            };
+            // 조치는 이미 실행했다. 잠깐의 오류(선거)로 결과를 잃지 않게 다시 쓴다.
+            for _ in 0..RECORD_TRIES {
+                match mark(&state.cluster, &id, edit).await {
+                    Err(e) if e.status.is_server_error() => {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                    done => return done,
+                }
+            }
+            mark(&state.cluster, &id, edit).await
         }
     });
-    Ok(Json(done.await.map_err(ApiError::internal)??))
+    let r = done.await.map_err(ApiError::internal)??;
+    Ok(Json(shown(&state, &principal, r)))
 }
 
 /// `POST /remediations/{key}/reject` 본문
@@ -405,5 +464,5 @@ pub async fn reject_remediation(
     })
     .await?;
     audit.detail(format!("remediation reject {}", r.name));
-    Ok(Json(r))
+    Ok(Json(shown(&state, &principal, r)))
 }

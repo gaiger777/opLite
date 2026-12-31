@@ -129,6 +129,10 @@ function serve({
     http.get(apiUrl("/remediations"), () =>
       HttpResponse.json({ revision: 9, items: remediations }),
     ),
+    // 목록에는 근거가 없고, 하나를 읽으면 있다.
+    http.get(apiUrl("/remediations/:key"), ({ params }) =>
+      HttpResponse.json(remediations.find((r) => r.id === params.key)),
+    ),
     http.get(apiUrl("/remediations/:key/preview"), () => seen()),
     http.post(apiUrl("/remediations/:key/approve"), record(approve)),
     http.post(
@@ -257,6 +261,14 @@ test("a finished proposal has nothing to approve and points at the way back", as
     "href",
     "/history",
   );
+});
+
+test("an analysis written from logs says why it is not shown", async () => {
+  serve({ remediations: [remediation({ summary: "", needs: ["cluster.admin"] })] });
+  show();
+  const sheet = await openSheet();
+  expect(within(sheet).getByText(/wrote this analysis from logs or audit records/)).toBeVisible();
+  expect(within(sheet).queryByRole("heading", { name: "Analysis written by the AI" })).toBeNull();
 });
 
 test("a policy is turned on only after saying where the data goes", async () => {

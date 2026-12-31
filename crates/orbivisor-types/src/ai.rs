@@ -1012,7 +1012,7 @@ pub struct AiProposalRequest {
 pub struct AiWarning {
     /// 제안: `vm_force_stop`·`vm_shutdown`·`vm_reboot`·`node_drain`·`folder_changes`·`folder_inherit`·
     /// `hardware_running`·`vm_state_stopped`·`vm_power_changes`·`folder_quota`·`backup_keep`·`backup_keep_fewer`·
-    /// `backup_disabled`·`backup_target`·`ha_check_acts`·`ha_check_observe_off`. 미리 보기: `already_in_state`·
+    /// `backup_disabled`·`backup_target`·`ha_check_acts`·`ha_check_observe_off`·`target_without_alert`. 미리 보기: `already_in_state`·
     /// `ha_not_restarted`·`force_stop_data_loss`·`placement_rules_overridden`·`cpu_differs`.
     pub code: String,
     /// 글에 넣을 값(`object` — "Vm web", `folder`, `field`, `effect`, `power`, `rules` …)

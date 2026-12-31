@@ -861,9 +861,10 @@ async fn a_plain_upgrade_never_downgrades() {
     assert!(apt.lines("systemd-run.args").is_empty());
 }
 
-/// 앞 판이 모르는 종류의 Task: 끝났으면 잃는 것이고, 받아들이면 깔기 직전에 지운다. 끝나지 않았으면 막는다.
+/// 앞 판이 모르는 종류의 Task와 조치 제안(계획 204): 끝났으면 잃는 것이고, 받아들이면 깔기 직전에 지운다. 끝나지 않았으면 막는다.
 #[tokio::test]
 async fn finished_tasks_that_the_older_version_cannot_read_are_dropped() {
+    use orbivisor_types::remediation::{Remediation, RemediationSpec};
     use orbivisor_types::resource::Resource;
     use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState};
     let apt = FakeApt::new();
@@ -879,16 +880,35 @@ async fn finished_tasks_that_the_older_version_cannot_read_are_dropped() {
     );
     task.status.state = TaskState::Succeeded;
     env.cluster.create(&task).await.unwrap();
-    let found = json!([{"level": "unreadable", "what": "task", "name": "past", "id": task.id,
-        "reason": "unknown variant `future-op`"}]);
+    let mut fix: Remediation = serde_json::from_value(json!({
+        "id": uuid::Uuid::now_v7(), "name": "fix-1", "revision": 0, "labels": {},
+        "spec": { "policy": env.node, "policy_name": "ops", "account": env.node, "node": env.node,
+            "alert": { "rule": env.node, "rule_name": "down", "severity": "warning", "condition": "vm_failed",
+                "subject": { "kind": "vm", "id": env.node, "name": "web" }, "since": 1 },
+            "opened": 1, "approvals": 1, "verify_minutes": 10, "language": "ko" },
+        "status": { "state": "no-action", "closed_at": 2 },
+    }))
+    .unwrap();
+    fix.revision = env.cluster.create(&fix).await.unwrap();
+    let found = json!([
+        {"level": "unreadable", "what": "task", "name": "past", "id": task.id,
+            "reason": "unknown variant `future-op`"},
+        {"level": "unreadable", "what": "remediation", "name": "fix-1", "id": fix.id,
+            "reason": "unknown variant `remediation`"},
+    ]);
     let old = bundle::daemon(&bundle::report(VERSION, found));
     let node = prepared(&admin, VERSION, &old).await;
-    let problem = &node["rollback"]["report"]["problems"][0];
-    assert_eq!(problem["level"], "lossy", "{node}");
+    for problem in node["rollback"]["report"]["problems"].as_array().unwrap() {
+        assert_eq!(problem["level"], "lossy", "{node}");
+    }
     let b = admin.get("/update-bundles").await.1["items"][0].clone();
     let done = admin.wait_task(&install_task(&env, &b, false).await).await;
     let error = done["status"]["error"].as_str().unwrap();
-    assert!(error.contains("would lose settings: 1 task"), "{error}");
+    assert!(error.contains("would lose settings: "), "{error}");
+    assert!(
+        error.contains("1 task") && error.contains("1 remediation"),
+        "{error}"
+    );
     let left = || env.cluster.get::<TaskSpec>(task.id).unwrap();
     assert!(left().is_some());
 
@@ -910,6 +930,7 @@ async fn finished_tasks_that_the_older_version_cannot_read_are_dropped() {
     install_task(&env, &b, true).await;
     unit_started(&apt).await;
     assert!(left().is_none());
+    assert!((env.cluster.get::<RemediationSpec>(fix.id).unwrap()).is_none());
 }
 
 fn blocking(plan: &Value) -> Vec<(String, Vec<String>)> {

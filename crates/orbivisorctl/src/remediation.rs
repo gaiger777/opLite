@@ -9,6 +9,7 @@ use reqwest::Method;
 use reqwest::header::IF_MATCH;
 use serde_json::{Value, json};
 
+use crate::ask::{clean, clean_value};
 use crate::cli::{print_list, unix_time};
 use crate::client::{Client, seg};
 use crate::output::{cell, json as print_json};
@@ -277,6 +278,7 @@ fn policy_row(p: &Value) -> Vec<String> {
 const HEADERS: &[&str] = &["NAME", "STATE", "ALERT", "SUBJECT", "ACTION", "OPENED"];
 
 fn row(r: &Value) -> Vec<String> {
+    let r = &clean_value(r);
     let alert = &r["spec"]["alert"];
     vec![
         cell(&r["name"]),
@@ -305,6 +307,9 @@ fn time(secs: &Value) -> String {
 }
 
 fn print_remediation(out: &mut (dyn Write + Send), r: &Value) -> anyhow::Result<()> {
+    // 모델과 게스트가 쓴 글이 섞여 있다.
+    let summary = clean(r["status"]["summary"].as_str().unwrap_or_default());
+    let r = &clean_value(r);
     let (spec, status) = (&r["spec"], &r["status"]);
     let alert = &spec["alert"];
     writeln!(out, "remediation: {}", cell(&r["name"]))?;
@@ -333,8 +338,15 @@ fn print_remediation(out: &mut (dyn Write + Send), r: &Value) -> anyhow::Result<
     if let Some(by) = status["rejected_by"].as_str() {
         writeln!(out, "rejected by: {by}")?;
     }
-    if let Some(summary) = status["summary"].as_str().filter(|s| !s.is_empty()) {
+    if !summary.is_empty() {
         writeln!(out, "\nWritten by AI:\n{summary}")?;
+    } else if let needs @ [_, ..] = status["needs"].as_array().map_or(&[][..], Vec::as_slice) {
+        let needs: Vec<_> = needs.iter().map(cell).collect();
+        writeln!(
+            out,
+            "\nThe AI summary was written from logs or audit records; it needs the privileges {}",
+            needs.join(", ")
+        )?;
     }
     if status["state"] == "proposed" {
         writeln!(
@@ -395,5 +407,20 @@ mod tests {
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("Written by AI:\nThe VM is off."), "{text}");
         assert!(text.contains("approve it in the web console"), "{text}");
+    }
+
+    #[test]
+    fn text_from_the_model_cannot_drive_the_terminal() {
+        let r = json!({ "name": "fix-1", "status": { "state": "unresolved", "detail": "x\u{1b}[2Jy\nstate: resolved",
+            "summary": "a\u{1b}]0;title\u{7}b\nc" } });
+        let mut out = Vec::new();
+        print_remediation(&mut out, &r).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(!text.contains('\u{1b}'), "{text:?}");
+        assert!(
+            text.contains("detail:      xy state: resolved\n"),
+            "{text:?}"
+        );
+        assert!(text.contains("Written by AI:\nab\nc"), "{text:?}");
     }
 }
