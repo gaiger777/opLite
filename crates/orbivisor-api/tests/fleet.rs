@@ -624,17 +624,26 @@ async fn search_finds_rows_across_the_fleet() {
     poller.shutdown().await;
 }
 
-/// 권한: viewer는 읽고 루트 `cluster.read`가 없는 범위 토큰은 403. 원격이 없으면 허브 자신만. 노드 하나라도 `fleet-view`를
+/// 권한: 전체 클러스터 화면의 끝점은 관리자만(다른 역할과 범위 토큰은 403). 원격이 없으면 허브 자신만. 노드 하나라도 `fleet-view`를
 /// 모르면 허브 쪽 끝점은 409 `cluster_upgrading`(회원 쪽은 그대로). 원격은 64개까지(409 `remote_limit`).
 #[tokio::test]
-async fn hub_endpoints_need_cluster_read_every_node_and_a_remote_limit() {
+async fn hub_endpoints_need_an_admin_every_node_and_a_remote_limit() {
     let (env, admin) = start().await;
-    let viewer = env.user("v", "viewer").await;
-    let (status, o) = viewer.get("/fleet").await;
+    let (status, o) = admin.get("/fleet").await;
     assert_eq!(status, StatusCode::OK, "{o}");
     assert_eq!(o["clusters"].as_array().unwrap().len(), 1);
-    assert_eq!(viewer.get("/fleet/search?q=x").await.0, StatusCode::OK);
-    assert_eq!(viewer.get("/fleet/clusters/test").await.0, StatusCode::OK);
+    assert_eq!(admin.get("/fleet/search?q=x").await.0, StatusCode::OK);
+    assert_eq!(admin.get("/fleet/clusters/test").await.0, StatusCode::OK);
+    for role in ["operator", "viewer"] {
+        let user = env.user(role, role).await;
+        for path in ["/fleet", "/fleet/search?q=x", "/fleet/clusters/test"] {
+            assert_eq!(
+                user.get(path).await.0,
+                StatusCode::FORBIDDEN,
+                "{role} {path}"
+            );
+        }
+    }
     let (_, team) = admin
         .post("/folders", json!({ "name": "team", "kind": "vm" }))
         .await;

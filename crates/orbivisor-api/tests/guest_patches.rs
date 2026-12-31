@@ -222,10 +222,14 @@ async fn a_check_records_the_counts_and_keeps_the_list_on_the_node() {
     let viewer = env.user("v", "viewer").await;
     let (status, _) = viewer.get("/vms/web/os-patches").await;
     assert_eq!(status, StatusCode::OK);
-    let (status, _) = viewer.post("/vms/web/os-patches/check", json!({})).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, _) = viewer.post(PATCH, json!({ "vms": ["web"] })).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    // 보안 패치는 관리자만 한다: VM을 만들고 켜는 운영자도 확인과 설치를 시키지 못한다.
+    let operator = env.user("o", "operator").await;
+    for user in [&viewer, &operator] {
+        let (status, _) = user.post("/vms/web/os-patches/check", json!({})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _) = user.post(PATCH, json!({ "vms": ["web"] })).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
 }
 
 /// 폐쇄망: 패치 파일을 읽기 전용 디스크로 붙이고, 끝나면 뗀다. VM 스펙에는 남지 않는다.

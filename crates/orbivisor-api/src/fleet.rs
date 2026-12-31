@@ -478,7 +478,7 @@ fn local_cluster(summary: FleetSummary, rows: usize) -> FleetCluster {
 }
 
 /// 허브 자신과 원격 클러스터들(허브 자신이 먼저, 그다음 원격 이름 순)의 요약과 신선함(`fresh`·`stale`·`unreachable`·
-/// `limited`·`unauthorized`). 원격 값은 리더가 15초마다 모은 캐시다. 루트 `cluster.read`, 모든 노드가 `fleet-view`를 알릴 때만.
+/// `limited`·`unauthorized`). 원격 값은 리더가 15초마다 모은 캐시다. 루트 `cluster.admin`, 모든 노드가 `fleet-view`를 알릴 때만.
 #[utoipa::path(get, path = "/fleet", tag = "fleet",
     responses((status = 200, body = FleetOverview), (status = "4XX", body = crate::error::ErrorBody),
               (status = 503, body = crate::error::ErrorBody)))]
@@ -515,7 +515,7 @@ pub struct FleetPageQuery {
 }
 
 /// 클러스터 하나(원격 이름, 허브 자신은 그 클러스터 이름)의 요약·신선함과 인벤토리 쪽(종류로 거른 뒤 `offset`부터 `limit`줄).
-/// 없는 이름은 404, 모르는 종류는 400. 루트 `cluster.read`.
+/// 없는 이름은 404, 모르는 종류는 400. 루트 `cluster.admin`.
 #[utoipa::path(get, path = "/fleet/clusters/{cluster}", tag = "fleet",
     params(("cluster" = String, Path, description = "remote name, or this cluster's name"), FleetPageQuery),
     responses((status = 200, body = FleetClusterPage), (status = "4XX", body = crate::error::ErrorBody),
@@ -572,7 +572,7 @@ pub async fn fleet_cluster(
 
 /// 모든 클러스터(허브 자신 + 원격 캐시)의 VM·노드·네트워크·풀 찾기. `q`: 낱말(이름 부분·대소문자 무시), `ip:`·`mac:`·`id:`
 /// (앞부분), `label:<열쇠>[=<값>]` — 여럿은 AND. 순서는 (맞음 정도, 클러스터, 이름), 같은 VM id가 두 클러스터에 보이면(옮기는
-/// 중) 한 줄. 신선하지 않거나 잘린 원격은 `incomplete`. 루트 `cluster.read`(허브 자신의 줄은 볼 수 있는 것만).
+/// 중) 한 줄. 신선하지 않거나 잘린 원격은 `incomplete`. 루트 `cluster.admin`.
 #[utoipa::path(get, path = "/fleet/search", tag = "fleet",
     params(
         ("q" = Option<String>, Query, description = "words (name part), ip:, mac:, id: prefixes, label:key[=value]; all must match"),

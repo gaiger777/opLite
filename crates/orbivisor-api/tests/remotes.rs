@@ -740,9 +740,9 @@ async fn the_proxy_reads_and_changes_the_remote() {
     );
 }
 
-/// GET은 누구나, 그 밖은 admin만. 원격 쪽 권한은 토큰 주인의 역할이 다시 정한다.
+/// 중계는 읽기도 admin만(전체 클러스터 화면은 관리자만 쓴다). 원격 쪽 권한은 토큰 주인의 역할이 다시 정한다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn proxied_changes_need_an_admin_here_and_the_token_role_there() {
+async fn the_proxy_needs_an_admin_here_and_the_token_role_there() {
     let (local, admin, r) = registered().await;
     let remote_admin = r.env.admin().await;
     assert_eq!(
@@ -751,8 +751,16 @@ async fn proxied_changes_need_an_admin_here_and_the_token_role_there() {
     );
     for role in ["operator", "viewer"] {
         let client = local.user(role, role).await;
-        let (status, vms) = client.get("/remotes/dr/api/vms").await;
-        assert_eq!(status, StatusCode::OK, "{vms}");
+        for path in [
+            "vms",
+            "auth/whoami",
+            "users",
+            "%75sers",
+            "remotes/dr/api/vms",
+        ] {
+            let got = client.get(&format!("/remotes/dr/api/{path}")).await;
+            assert_error(&got, StatusCode::FORBIDDEN, "forbidden");
+        }
         for got in [
             client
                 .post("/remotes/dr/api/vms/web/actions/start", Value::Null)
@@ -917,56 +925,6 @@ async fn proxied_changes_are_audited_here() {
     assert_eq!(there.detail.as_deref(), Some("on-behalf-of=test/admin"));
 }
 
-/// 이 클러스터의 admin이 아니면 중계로 읽을 수 있는 것은 허용 목록의 자원과 `auth/whoami`뿐이다(원격
-/// 토큰이 읽을 수 있더라도 사용자·토큰·감사 따위와 원격의 원격은 읽지 못한다).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn non_admins_read_only_listed_remote_resources() {
-    let (local, admin, _r) = registered().await;
-    let viewer = local.user("viewer", "viewer").await;
-    for path in ["vms", "nodes", "cluster", "version", "auth/whoami"] {
-        let (status, got) = viewer.get(&format!("/remotes/dr/api/{path}")).await;
-        assert_eq!(status, StatusCode::OK, "{path}: {got}");
-    }
-    for path in [
-        "users",
-        "tokens",
-        "realms",
-        "audit",
-        "telemetry",
-        "remotes",
-        "remotes/dr/api/vms",
-        "auth/sessions",
-        "unknown",
-    ] {
-        let got = viewer.get(&format!("/remotes/dr/api/{path}")).await;
-        assert_error(&got, StatusCode::FORBIDDEN, "forbidden");
-    }
-    // 첫 조각은 디코딩해서 본다.
-    let (status, got) = raw_get(
-        &local,
-        viewer.token.as_ref().unwrap(),
-        "/remotes/dr/api/%75sers",
-    )
-    .await;
-    assert_eq!(status, 403, "{got}");
-    // HEAD도 GET과 같다.
-    for (path, status) in [("users", StatusCode::FORBIDDEN), ("vms", StatusCode::OK)] {
-        let resp = viewer
-            .http
-            .head(format!("{}/api/v1/remotes/dr/api/{path}", local.base))
-            .bearer_auth(viewer.token.as_ref().unwrap())
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), status, "HEAD {path}");
-    }
-    // admin은 원격 토큰이 허락하는 것을 모두 읽는다.
-    for path in ["users", "remotes"] {
-        let (status, got) = admin.get(&format!("/remotes/dr/api/{path}")).await;
-        assert_eq!(status, StatusCode::OK, "{path}: {got}");
-    }
-}
-
 /// 원격이 저장한 토큰을 거절하면(401) 이 클러스터의 로그인 문제로 보이지 않게 502 `remote_unauthorized`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_remote_token_is_a_502() {
@@ -1124,16 +1082,15 @@ async fn next_json(ws: &mut Socket) -> Value {
     }
 }
 
-/// watch 중계: 원격의 사건이 중계로 오고, 허용 목록 밖 종류는 admin만(403), 원격이 거절하면 닫는 까닭으로 알린다.
+/// watch 중계: 원격의 사건이 중계로 오고, admin이 아니면 403, 원격이 거절하면 닫는 까닭으로 알린다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_proxy_relays_watch_events() {
     let (local, admin, r) = registered().await;
     let remote_admin = r.env.admin().await;
-    let viewer = local.user("viewer", "viewer").await;
-    let (_, list) = viewer.get("/remotes/dr/api/vms").await;
+    let (_, list) = admin.get("/remotes/dr/api/vms").await;
     let since = list["revision"].as_u64().unwrap();
     let mut socket = ws(
-        &viewer,
+        &admin,
         &format!("/remotes/dr/api/watch?kinds=vm,task&since={since}"),
     )
     .await
@@ -1147,17 +1104,9 @@ async fn the_proxy_relays_watch_events() {
     assert_eq!(ev["kind"], "vm", "{ev}");
     assert_eq!(ev["resource"]["name"], "web", "{ev}");
 
-    // 허용 목록 밖 종류(grant·그룹)는 이 클러스터의 admin만.
-    for kinds in ["vm,grant", "group"] {
-        refused(
-            ws(
-                &viewer,
-                &format!("/remotes/dr/api/watch?kinds={kinds}&since={since}"),
-            )
-            .await,
-            403,
-        );
-    }
+    let operator = local.user("op", "operator").await;
+    let path = format!("/remotes/dr/api/watch?kinds=vm&since={since}");
+    refused(ws(&operator, &path).await, 403);
     // 원격이 거절하면(모르는 종류 400) 연결을 받은 뒤 `4000 + 상태`와 원격 오류 코드로 닫는다.
     let mut socket = ws(&admin, "/remotes/dr/api/watch?kinds=user&since=0")
         .await
@@ -1188,7 +1137,7 @@ fn fake_vnc(path: std::path::PathBuf) {
     });
 }
 
-/// 콘솔 중계: 가짜 VNC 바이트가 오가고, 루트 `vm.console`이 없으면 403, 열린 뒤 잃으면 닫히며, 원격 토큰이 콘솔을 못 열면
+/// 콘솔 중계: 가짜 VNC 바이트가 오가고, admin이 아니면 403, 열린 뒤 admin이 아니게 되면 닫히며, 원격 토큰이 콘솔을 못 열면
 /// 원격 거절로 닫힌다. 허브에 `remote.console`, 원격에 토큰 주인과 On-Behalf-Of가 남는다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_proxy_relays_the_console() {
@@ -1238,13 +1187,13 @@ async fn the_proxy_relays_the_console() {
     assert_eq!(there.user.as_deref(), Some("admin"));
     assert_eq!(there.detail.as_deref(), Some("on-behalf-of=test/admin"));
 
-    // 루트 `vm.console`이 없으면(viewer) 403.
-    let viewer = local.user("viewer", "viewer").await;
-    refused(ws(&viewer, "/remotes/dr/api/vms/web/console").await, 403);
-
-    // operator는 열고, 역할을 viewer로 내리면 2초 다시 보기로 닫힌다.
+    // 이 클러스터에서 콘솔을 여는 운영자도 원격의 것은 열지 못한다.
     let operator = local.user("op", "operator").await;
-    let mut socket = ws(&operator, "/remotes/dr/api/vms/web/console")
+    refused(ws(&operator, "/remotes/dr/api/vms/web/console").await, 403);
+
+    // 연 뒤에 역할을 내리면 2초마다 다시 보기로 닫힌다.
+    let second = local.user("second", "admin").await;
+    let mut socket = ws(&second, "/remotes/dr/api/vms/web/console")
         .await
         .unwrap();
     assert_eq!(
@@ -1252,7 +1201,7 @@ async fn the_proxy_relays_the_console() {
         Message::binary(b"RFB 003.008\n".to_vec())
     );
     let (status, got) = admin
-        .put("/users/op", json!({ "role": "viewer" }), None)
+        .put("/users/second", json!({ "role": "operator" }), None)
         .await;
     assert_eq!(status, StatusCode::OK, "{got}");
     assert_eq!(closed(&mut socket).await, (4403, "forbidden".into()));

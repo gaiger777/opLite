@@ -1,12 +1,10 @@
 //! 원격 클러스터 API 중계 `/api/v1/remotes/{key}/api/{*path}`. 그 원격의 `/api/v1/{path}`로 메서드·
-//! 쿼리·본문과 몇 헤더만 저장한 토큰으로 보내고, 상태·본문과 몇 헤더를 흘려 돌려준다. 허용 목록의 자원을
-//! GET·HEAD로 읽는 것은 원격을 읽을 수 있는 누구나, 그 밖은 admin만(원격 쪽 권한은 토큰 주인의 역할이
-//! 다시 정한다). 모든 중계 요청에 `X-Orbivisor-On-Behalf-Of: <이 클러스터>/<사용자>`를 붙인다(원격은 감사 줄에만).
+//! 쿼리·본문과 몇 헤더만 저장한 토큰으로 보내고, 상태·본문과 몇 헤더를 흘려 돌려준다. 중계는 전체 클러스터 화면의
+//! 것이라 읽기도 이 클러스터의 admin만 한다(원격 쪽 권한은 토큰 주인의 역할이 다시 정한다). 모든 중계 요청에 `X-Orbivisor-On-Behalf-Of: <이 클러스터>/<사용자>`를 붙인다(원격은 감사 줄에만).
 //!
 //! 계획 90-3: `watch`와 `vms/{id}/console`은 WebSocket으로 잇는다 — 브라우저 WebSocket(axum)과 원격 WebSocket
-//! (저장한 CA·토큰)의 프레임을 그대로 옮긴다. watch는 구독 종류가 모두 [`WATCH_READABLE`]이면 원격을 읽을 수 있는
-//! 누구나(아니면 admin), 콘솔은 이 클러스터 루트의 `vm.console`(2초마다 다시 보고 잃으면 닫는다)이 있어야 하고
-//! 감사 `remote.console`을 남긴다. 원격이 거절하면(401·403·404 등) 브라우저 연결을 받은 뒤 닫는 까닭
+//! (저장한 CA·토큰)의 프레임을 그대로 옮긴다. admin인지 2초마다 다시 보고 잃으면 닫으며, 콘솔은 감사
+//! `remote.console`을 남긴다. 원격이 거절하면(401·403·404 등) 브라우저 연결을 받은 뒤 닫는 까닭
 //! (코드 `4000 + 상태`, 까닭은 원격 오류 `code`)으로 알린다. 이 노드에서 원격 하나에 여는 WebSocket은 32개까지(429).
 
 use std::collections::HashMap;
@@ -47,62 +45,6 @@ use crate::vm_imports::esxi::percent_decode;
 const REQUEST_HEADERS: [HeaderName; 4] = [CONTENT_TYPE, CONTENT_LENGTH, IF_MATCH, ACCEPT];
 /// 돌려주는 응답 헤더(`Content-Type`은 JSON일 때만 그대로)
 const RESPONSE_HEADERS: [HeaderName; 4] = [CONTENT_LENGTH, ETAG, RETRY_AFTER, CONTENT_DISPOSITION];
-/// admin이 아니어도 GET·HEAD로 읽을 수 있는 첫 경로 조각(그 밖에는 `auth/whoami`만). 사용자·토큰·영역·
-/// 감사·텔레메트리와 원격의 원격(중계 사슬)은 원격 토큰이 읽을 수 있어도 이 클러스터의 admin만 읽는다.
-/// `folders`는 권한을 다루는 조각([`FOLDER_ADMIN`])이 든 경로를 뺀다. 계획 90-3이 들어가기 화면(90-4)이 읽는
-/// 경로를 더했다(경보·지표·폴더·용량·물리 구성·fleet). 지표 이력은 `vms`·`nodes`·`storage-pools`·`metrics` 아래다.
-const READABLE: [&str; 26] = [
-    "vms",
-    "volumes",
-    "storage-pools",
-    // 백업 저장소(계획 68): 저장소 백업의 원격 복제 대상을 고른다(보기에 비밀이 없다 — 리뷰 1 웹 I1)
-    "backup-stores",
-    "networks",
-    "security-groups",
-    "snapshots",
-    "backups",
-    "backup-jobs",
-    "vm-imports",
-    "ha-groups",
-    "ha-checks",
-    "placement-rules",
-    "placement",
-    "nodes",
-    "tasks",
-    "cluster",
-    "version",
-    "settings",
-    "subscription",
-    // 계획 90-3: 들어가기 화면(홈·경보·폴더 나무)과 fleet 요약
-    "alerts",
-    "metrics",
-    "folders",
-    "capacity",
-    "topology",
-    "fleet",
-];
-/// `folders` 아래에서 admin만 읽는 조각(권한 grant·구성원 — 들어가기 화면은 폴더 나무·개수·사용량만 읽는다)
-const FOLDER_ADMIN: [&str; 4] = ["grants", "members", "permissions", "access"];
-/// admin이 아니어도 원격에서 구독할 수 있는 watch 종류([`READABLE`]의 자원과 같은 것 — grant·역할·그룹은 뺀다)
-const WATCH_READABLE: [&str; 17] = [
-    "vm",
-    "volume",
-    "storage-pool",
-    "backup-store",
-    "node",
-    "task",
-    "network",
-    "snapshot",
-    "security-group",
-    "backup",
-    "backup-job",
-    "vm-import",
-    "settings",
-    "ha-group",
-    "placement-rule",
-    "folder",
-    "volume-snapshot",
-];
 /// 이 노드에서 원격 하나에 동시에 여는 WebSocket 중계의 최대 수
 const MAX_SOCKETS: usize = 32;
 /// 원격 id마다 지금 연 WebSocket 중계 수(이 노드 안 — 노드마다 따로 센다)
@@ -130,14 +72,14 @@ pub async fn proxy(
         .flatten()
     {
         Some(WsRoute::Watch) => {
-            return relay(&state, &principal, &key, &uri, &segments, false, ws)
+            return relay(&state, &principal, &key, &uri, &segments, ws)
                 .await
                 .map(|(response, _)| response);
         }
         Some(WsRoute::Console(vm)) => {
             // 콘솔 열기는 성공·실패 모두 남긴다(이 클러스터의 콘솔 열기와 같다). 상태는 원격이 답한 것이다.
             let started = Instant::now();
-            let result = relay(&state, &principal, &key, &uri, &segments, true, ws).await;
+            let result = relay(&state, &principal, &key, &uri, &segments, ws).await;
             let status = match &result {
                 Ok((_, status)) => *status,
                 Err(e) => e.status.as_u16(),
@@ -160,11 +102,7 @@ pub async fn proxy(
         }
         None => {}
     }
-    let action = match method {
-        Method::GET | Method::HEAD if readable(&segments) => Action::Read,
-        _ => Action::Write,
-    };
-    state.authorize(&principal, action, RemoteSpec::KIND)?;
+    state.authorize(&principal, Action::Write, RemoteSpec::KIND)?;
     check_path(&segments)?;
     let remote = lookup::<RemoteSpec>(&state.cluster, &key)?;
     note.detail(format!("remote={} {method} /{path}", remote.name));
@@ -223,20 +161,6 @@ pub(crate) fn is_console(path: &str) -> bool {
     )
 }
 
-/// watch 쿼리의 `kinds`가 비지 않았고 모두 [`WATCH_READABLE`]인지
-fn watch_readable(query: Option<&str>) -> bool {
-    let Some(kinds) = query.unwrap_or_default().split('&').find_map(|pair| {
-        let (name, value) = pair.split_once('=')?;
-        (percent_decode(name) == "kinds").then(|| percent_decode(value))
-    }) else {
-        return false;
-    };
-    !kinds.is_empty()
-        && kinds
-            .split(',')
-            .all(|kind| WATCH_READABLE.contains(&kind.trim()))
-}
-
 /// 이 노드에서 원격 하나에 연 WebSocket 중계 하나의 자리. 버리면 돌려준다.
 struct SocketSlot(Uuid);
 
@@ -273,7 +197,7 @@ impl Drop for SocketSlot {
     }
 }
 
-/// WebSocket 중계: 이 클러스터 권한(watch는 종류에 따라 읽기·admin, 콘솔은 원격 읽기 + 루트 `vm.console`)과 경로를 보고,
+/// WebSocket 중계: 이 클러스터의 admin인지와 경로를 보고,
 /// 자리를 잡고 원격 WebSocket을 연 뒤 브라우저 연결을 받는다. 원격이 거절하면 받은 연결을 그 까닭으로 닫는다. 돌려주는
 /// 상태는 감사용으로 원격이 답한 것(101, 원격 오류 상태, 닿지 못하면 502)이다.
 async fn relay(
@@ -282,21 +206,9 @@ async fn relay(
     key: &str,
     uri: &Uri,
     segments: &[String],
-    console: bool,
     ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Result<(Response, u16), ApiError> {
-    if console {
-        state.authorize(principal, Action::Read, RemoteSpec::KIND)?;
-        // 원격 VM은 이 클러스터에 객체가 없어 폴더 grant를 걸 자리가 없다 — 루트 grant만 센다.
-        state.authz.require_root(principal, Privilege::VmConsole)?;
-    } else {
-        let action = if watch_readable(uri.query()) {
-            Action::Read
-        } else {
-            Action::Write
-        };
-        state.authorize(principal, action, RemoteSpec::KIND)?;
-    }
+    state.authorize(principal, Action::Write, RemoteSpec::KIND)?;
     check_path(segments)?;
     let ws = ws?;
     let remote = lookup::<RemoteSpec>(&state.cluster, key)?;
@@ -317,7 +229,7 @@ async fn relay(
             (Err(close), status)
         }
     };
-    let lost = console.then(|| revoked(state.clone(), principal.clone()));
+    let lost = revoked(state.clone(), principal.clone());
     let response = ws.on_upgrade(move |mut socket| async move {
         let _slot = slot;
         match remote_socket {
@@ -352,13 +264,13 @@ fn refusal(e: &RemoteError) -> (CloseFrame, u16) {
     )
 }
 
-/// 콘솔을 연 사용자가 이 클러스터 루트의 `vm.console`을 잃으면 끝나는 future. [`crate::console::RECHECK`]마다 다시 본다
+/// 중계를 연 사용자가 이 클러스터의 admin이 아니게 되면 끝나는 future. [`crate::console::RECHECK`]마다 다시 본다
 /// (색인은 캐시라 싸다). 저장소를 읽지 못하면 다음 번에 다시 본다.
 async fn revoked(state: Arc<AppState>, principal: Principal) {
     loop {
         tokio::time::sleep(crate::console::RECHECK).await;
         match state.authz.effective(&principal, &AuthzTarget::Root) {
-            Ok(set) if !set.contains(Privilege::VmConsole) => return,
+            Ok(set) if !set.contains(Privilege::ClusterAdmin) => return,
             _ => {}
         }
     }
@@ -366,7 +278,7 @@ async fn revoked(state: Arc<AppState>, principal: Principal) {
 
 /// 브라우저와 원격의 WebSocket을 잇는다. 글·바이너리 프레임만 옮기고(핑·퐁은 양쪽이 스스로 답한다) 어느 한쪽이 닫히거나
 /// `lost`가 끝나면 둘 다 닫는다. 원격이 닫으면 그 닫기 프레임을 브라우저에 그대로 옮긴다.
-async fn pipe(socket: WebSocket, remote: RemoteSocket, lost: Option<impl Future<Output = ()>>) {
+async fn pipe(socket: WebSocket, remote: RemoteSocket, lost: impl Future<Output = ()>) {
     let (mut to_browser, mut from_browser) = socket.split();
     let (mut to_remote, mut from_remote) = remote.split();
     let up = async {
@@ -405,10 +317,7 @@ async fn pipe(socket: WebSocket, remote: RemoteSocket, lost: Option<impl Future<
         None
     };
     let lost = async {
-        match lost {
-            Some(lost) => lost.await,
-            None => std::future::pending().await,
-        }
+        lost.await;
         Some(CloseFrame {
             code: 4403,
             reason: "forbidden".into(),
@@ -475,20 +384,6 @@ fn remote_path(path: &str) -> &str {
 /// 디코딩한 경로 조각
 fn segments(path: &str) -> Vec<String> {
     path.split('/').map(percent_decode).collect()
-}
-
-/// admin이 아니어도 읽을 수 있는 경로인지([`READABLE`]와 `auth/whoami`, `folders`는 [`FOLDER_ADMIN`] 조각이 없을 때)
-fn readable(segments: &[String]) -> bool {
-    match segments {
-        [auth, whoami] if auth == "auth" && whoami == "whoami" => true,
-        // 계획 119: 라이선스 요약만(보고서·합류 확인은 admin이나 클러스터 안에서)
-        [license] if license == "license" => true,
-        [first, rest @ ..] if first == "folders" => {
-            !rest.iter().any(|s| FOLDER_ADMIN.contains(&s.as_str()))
-        }
-        [first, ..] => READABLE.contains(&first.as_str()),
-        [] => false,
-    }
 }
 
 fn check_path(segments: &[String]) -> Result<(), ApiError> {
@@ -585,70 +480,6 @@ mod tests {
     }
 
     #[test]
-    fn non_admins_read_only_listed_paths() {
-        for ok in [
-            "vms",
-            "vms/web",
-            "storage-pools/p/volumes",
-            "backup-stores",
-            "tasks",
-            "auth/whoami",
-            "%76ms",
-            "subscription",
-            "ha-groups/g",
-            "ha-checks/stor",
-            "placement-rules",
-            "placement",
-            "placement/recommendations",
-            // 계획 90-3
-            "alerts",
-            "alerts/history",
-            "metrics/cluster",
-            "folders",
-            "folders/counts",
-            "folders/f1",
-            "folders/f1/contents",
-            "folders/f1/usage",
-            "capacity",
-            "topology/physical",
-            "fleet/summary",
-            "fleet/inventory",
-            "vms/web/metrics/history",
-            "license",
-        ] {
-            assert!(readable(&segments(ok)), "{ok}");
-        }
-        for admin in [
-            "license/report",
-            "license/join-check",
-            "users",
-            "tokens/x",
-            "realms",
-            "audit",
-            "telemetry",
-            "remotes",
-            "remotes/dr/api/vms",
-            "auth",
-            "auth/sessions",
-            "auth/whoami/x",
-            "%75sers",
-            "watch",
-            "",
-            "unknown",
-            // 권한 grant·구성원 경로는 폴더 아래여도 admin만
-            "grants",
-            "permissions/mine",
-            "folders/f1/members",
-            "folders/f1/grants",
-            "folders/f1/%67rants",
-            "alert-rules",
-            "notification-targets",
-        ] {
-            assert!(!readable(&segments(admin)), "{admin}");
-        }
-    }
-
-    #[test]
     fn paths_follow_the_api_prefix() {
         for uri in ["/api/v1/remotes/dr/api/vms/web", "/remotes/dr/api/vms/web"] {
             assert_eq!(remote_path(uri), "vms/web", "{uri}");
@@ -695,31 +526,6 @@ mod tests {
         ] {
             assert_eq!(ws_route(&segments(path)), route, "{path}");
         }
-    }
-
-    /// watch는 구독 종류가 모두 읽기 허용 종류일 때만 admin이 아니어도 된다.
-    #[test]
-    fn watch_kinds_decide_who_may_subscribe() {
-        for ok in [
-            "kinds=vm,task&since=1",
-            "since=1&kinds=vm",
-            "kinds=vm%2Cnode,folder&since=0",
-            "kinds=volume-snapshot&since=0",
-        ] {
-            assert!(watch_readable(Some(ok)), "{ok}");
-        }
-        for admin in [
-            "kinds=vm,grant&since=1",
-            "kinds=group&since=1",
-            "kinds=access-role&since=1",
-            "kinds=alert-rule&since=1",
-            "kinds=&since=1",
-            "since=1",
-            "",
-        ] {
-            assert!(!watch_readable(Some(admin)), "{admin}");
-        }
-        assert!(!watch_readable(None));
     }
 
     /// 원격 거절은 `4000 + 상태`와 원격 오류 코드, 토큰 거절·닿지 못함은 4502.

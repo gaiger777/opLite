@@ -21,7 +21,6 @@ use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::{DriverError, Hypervisor};
 use orbivisor_peer::OsPackagesReply;
-use orbivisor_types::authz::Privilege;
 use orbivisor_types::file_restore::{GuestFileAnswer, GuestFileOp};
 use orbivisor_types::guest_patch::{
     GuestPatchInstall, GuestPatchOp, GuestPatchStatus, MAX_KEEP_DAYS, MAX_PARALLEL, MAX_SECTION,
@@ -31,7 +30,7 @@ use orbivisor_types::load_balancer::LoadBalancerSpec;
 use orbivisor_types::node::OS_PATCHING;
 use orbivisor_types::os_patch::{OsPatchProblem, OsPatchReport, PackageManager, plain_names};
 use orbivisor_types::os_patch_cmd::PATCH_DISK_SERIAL;
-use orbivisor_types::resource::{Kind, Resource};
+use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::{DiskKind, ImageFormat, NO_PORT, RuntimeDisk};
 use orbivisor_types::storage::{VolumeContent, VolumeSpec};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState, TaskStatus};
@@ -1003,7 +1002,7 @@ pub async fn get_vm_os_patches(
 
 /// 켜진 VM의 게스트 OS에 설치하지 않은 보안 패치가 있는지 지금 확인한다(계획 199, Task `vm-os-patch-check`). `source`를 주면 그 패치 파일을
 /// 읽기 전용 디스크로 잠깐 붙여 확인한다(네트워크가 없는 게스트). 확인하지 못하면 Task가 실패하고 까닭이 VM의 `status.os_patches`에도
-/// 남는다. 꺼진 VM은 409 `vm_not_running`, 에이전트 채널이 없으면 409 `guest_agent_unavailable`, 다른 일이 도는 VM은 409 `vm_busy`.
+/// 남는다. 관리자만(루트 `cluster.admin`) 한다. 꺼진 VM은 409 `vm_not_running`, 에이전트 채널이 없으면 409 `guest_agent_unavailable`, 다른 일이 도는 VM은 409 `vm_busy`.
 #[utoipa::path(post, path = "/vms/{key}/os-patches/check", tag = "vms",
     params(("key" = String, Path, description = "id or name")),
     request_body = GuestPatchCheckRequest,
@@ -1028,8 +1027,8 @@ pub async fn check_vm_os_patches(
 
 /// 켜진 VM들의 게스트 OS에 패치를 설치한다(계획 199). 하나면 Task `vm-os-patch`, 여럿이면 차례로 하는 Task `vm-os-patch-many`다. VM마다
 /// 스냅샷 → 패치 → 다시 확인 → 재부팅(고르고 필요할 때)을 한다. 하나가 실패하면 남은 VM은 시작하지 않고, 같은 로드 밸런서의 VM은 동시에
-/// 하지 않는다. 실패한 VM의 스냅샷은 남긴다(되돌리기는 사람이 고른다). 패키지는 게스트에 이미 있는 배포판의 키로 확인한다. VM마다
-/// `vm.config`와 `vm.power`(스냅샷을 만들면 `vm.snapshot`도) 권한이 있어야 한다. VM 하나가 패치할 수 없는 상태면 아무것도 시작하지 않는다
+/// 하지 않는다. 실패한 VM의 스냅샷은 남긴다(되돌리기는 사람이 고른다). 패키지는 게스트에 이미 있는 배포판의 키로 확인한다. 관리자만
+/// (루트 `cluster.admin`) 한다. VM 하나가 패치할 수 없는 상태면 아무것도 시작하지 않는다
 /// (409 `vm_not_running`·`guest_agent_unavailable`·`vm_busy`·`snapshot_unsupported`).
 #[utoipa::path(post, path = "/os-patches/vms", tag = "vms",
     request_body = GuestPatchRequest,
@@ -1054,13 +1053,6 @@ pub async fn patch_vms(
     let mut vms: Vec<Vm> = Vec::new();
     for key in &req.vms {
         let vm = lookup::<VmSpec>(&state.cluster, key)?;
-        let snapshot = (req.snapshot_days > 0).then_some(Privilege::VmSnapshot);
-        for privilege in [Privilege::VmConfig, Privilege::VmPower]
-            .into_iter()
-            .chain(snapshot)
-        {
-            (state.authz).require_keyed(&principal, privilege, &vm, Kind::Vm, key)?;
-        }
         if !vms.iter().any(|v| v.id == vm.id) {
             vms.push(vm);
         }

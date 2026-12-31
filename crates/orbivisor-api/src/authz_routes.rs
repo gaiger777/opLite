@@ -169,9 +169,9 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/fleet/summary", Root(ClusterRead)),
     ("GET", "/fleet/inventory", Root(ClusterRead)),
     // 허브 쪽(계획 90-2): 원격의 숫자·VM 목록은 이미 viewer가 중계로 읽는다. 허브 자신의 줄은 핸들러가 볼 수 없는 것을 뺀다.
-    ("GET", "/fleet", Root(ClusterRead)),
-    ("GET", "/fleet/clusters/{cluster}", Root(ClusterRead)),
-    ("GET", "/fleet/search", Root(ClusterRead)),
+    ("GET", "/fleet", Root(ClusterAdmin)),
+    ("GET", "/fleet/clusters/{cluster}", Root(ClusterAdmin)),
+    ("GET", "/fleet/search", Root(ClusterAdmin)),
     // 들고 나는 옮기기(계획 90-7): VM 줄은 핸들러가 그 VM을 읽을 수 있는 것만 남긴다.
     ("GET", "/fleet/moves", Root(ClusterRead)),
     // `in_doubt` 풀기(계획 90-7): VM의 `vm.fleet_move`, `force`는 핸들러가 admin을 본다.
@@ -205,7 +205,7 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/nodes/{key}/os-patches/check", Root(ClusterAdmin)),
     // 노드에 설치된 패키지의 목록이 든다.
     ("GET", "/os-patches/script", Root(ClusterAdmin)),
-    ("POST", "/os-patches/vms", Handler),
+    ("POST", "/os-patches/vms", Root(ClusterAdmin)),
     // 계획 101: 유지보수·비우기·얼림 풀기는 노드의 `node.maintain`(호스트 폴더로 위임)
     ("POST", "/nodes/{key}/drain", Object(Node, NodeMaintain)),
     ("POST", "/nodes/{key}/unfreeze", Object(Node, NodeMaintain)),
@@ -784,7 +784,7 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/vms/{key}/backups", Object(Vm, BackupCreate)),
     ("GET", "/snapshots", List),
     ("GET", "/vms/{key}/os-patches", Read(Vm)),
-    ("POST", "/vms/{key}/os-patches/check", Object(Vm, VmConfig)),
+    ("POST", "/vms/{key}/os-patches/check", Root(ClusterAdmin)),
     ("GET", "/vms/{key}/snapshots", Read(Vm)),
     ("POST", "/vms/{key}/snapshots", Object(Vm, VmSnapshot)),
     ("GET", "/vms/{key}/snapshots/{name}", Read(Vm)),
