@@ -547,9 +547,10 @@ const REPLICA_HEADERS: &[&str] = &[
 ];
 
 fn replica_state(r: &Value) -> String {
-    match r["spec"]["paused"].as_bool() {
-        Some(true) => "paused".into(),
-        _ => cell(&r["status"]["phase"]),
+    // 장애 조치한 복제도 멈춰 있다. 다시 시작하는 방법이 다르므로 구분한다.
+    match (&r["spec"]["paused"], cell(&r["status"]["phase"])) {
+        (Value::Bool(true), phase) if phase != "recovered" => "paused".into(),
+        (_, phase) => phase,
     }
 }
 
@@ -1855,6 +1856,11 @@ mod tests {
             first < second && out.contains("possible ransomware"),
             "{out}"
         );
+        let state = |phase: &str| {
+            replica_state(&json!({ "spec": { "paused": true }, "status": { "phase": phase } }))
+        };
+        assert_eq!(state("ready"), "paused");
+        assert_eq!(state("recovered"), "recovered");
         for (cmd, done) in [
             ("pause", "paused"),
             ("resume", "resumed"),
