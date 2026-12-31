@@ -48,8 +48,8 @@ test("turns the overcommit limit on with a preview, blocks a start over it and s
   await card.getByRole("button", { name: "Change CPU ratio" }).click();
   const cpu = card.getByRole("spinbutton", { name: "CPU ratio" });
   await cpu.fill("1");
-  // 저장 막대의 미리 보기(쓰지 않음): 할당 가능 vCPU 한도 없음 → 스레드 × 1
-  const bar = page.getByRole("region", { name: "Save bar" });
+  // 변경 내용 저장 구역의 미리 보기(쓰지 않음): 할당 가능 vCPU 한도 없음 → 스레드 × 1
+  const bar = page.getByRole("region", { name: "Save changes" });
   await expect(
     bar.getByText(new RegExp(`Allocatable vCPUs no limit → ${threads}\\b`)),
   ).toBeVisible();
