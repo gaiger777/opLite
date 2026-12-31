@@ -2591,7 +2591,7 @@ async fn a_node_tree_rule_fires_with_condition_and_matched() {
         "{text}"
     );
     assert!(
-        text.contains("Matched: cpu 96 > 90 (for 1m 1s); mem_percent 91 > 80"),
+        text.contains("Matched: cpu 96 &gt; 90 (for 1m 1s); mem_percent 91 &gt; 80"),
         "{text}"
     );
     let a = rig.wait_alerts(|a| state_of(a) == ["firing"]).await;
