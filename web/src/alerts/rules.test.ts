@@ -228,6 +228,7 @@ it("edits the DR conditions with a plan filter (plan 76)", () => {
     "dr_rpo_exceeded",
     "dr_run_failed",
     "dr_source_returned",
+    "dr_replica_failed",
   ]);
   expect(takesNodes("dr_rpo_exceeded")).toBe(false);
   // 실행 실패는 한 번 울리는 이벤트, RPO 넘음은 이어지는 상태

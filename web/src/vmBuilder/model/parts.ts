@@ -139,6 +139,7 @@ export function freeVolumes(ctx: BuilderCtx, s: BuilderState): Volume[] {
     (v) =>
       v.spec.content !== "iso" &&
       v.status.phase === "ready" &&
+      !v.spec.replica_of &&
       (v.spec.shared || !v.status.attached_to) &&
       !used.has(v.name),
   );

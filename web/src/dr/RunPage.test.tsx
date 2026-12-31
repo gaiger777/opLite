@@ -222,6 +222,41 @@ it("tells the source prepare stage of a planned migration", async () => {
   );
 });
 
+it("names a replication point instead of a backup, and the last sync of a planned migration", async () => {
+  setup(
+    run({
+      spec: { kind: "failover-planned" },
+      status: {
+        steps: [
+          {
+            group: "db",
+            vm: "db1",
+            phase: "waiting",
+            at: NOW - 30,
+            new_vm: "db1",
+            backup: "db1@2026-11-27T09:00:00Z",
+            kind: "replica",
+          },
+          {
+            group: "web",
+            vm: "web1",
+            phase: "preparing",
+            at: NOW - 30,
+            prepare: { stage: "sync" },
+          },
+        ],
+      },
+    }),
+  );
+  open();
+  const db1 = await screen.findByRole("listitem", { name: "db1" });
+  expect(db1).toHaveTextContent("from a replication point");
+  expect(db1).not.toHaveTextContent("db1@");
+  expect(screen.getByRole("listitem", { name: "web1" })).toHaveTextContent(
+    "syncing the last changes to this cluster",
+  );
+});
+
 it("shows the upgrade notice while the engine waits for old nodes", async () => {
   setup();
   mockLists({

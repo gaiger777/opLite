@@ -65,7 +65,8 @@ export function conditionText(t: TFunction, c: AlertCondition): string {
     }
     case "dr_rpo_exceeded":
     case "dr_run_failed":
-    case "dr_source_returned": {
+    case "dr_source_returned":
+    case "dr_replica_failed": {
       const text = t(`alerts.condition.${c.kind}`);
       return c.plans?.length ? `${text} (${c.plans.join(", ")})` : text;
     }

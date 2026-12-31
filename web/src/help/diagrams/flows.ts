@@ -93,6 +93,15 @@ export type FlowBox = readonly [id: string, icon: LucideIcon, tone?: FlowTone];
 export type Flow = readonly (readonly FlowBox[] | string)[];
 
 export const FLOWS = {
+  drReplication: [
+    [["vm", Monitor]],
+    "changed",
+    [["points", History, "brand"]],
+    [
+      ["test", FlaskConical],
+      ["failover", Power, "ok"],
+    ],
+  ],
   migrateIn: [
     [
       ["vmware", Cloud],

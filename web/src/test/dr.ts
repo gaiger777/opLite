@@ -1,6 +1,6 @@
 // DR(계획 76) 화면 시험의 견본: 서버 보기 모양 그대로의 계획·실행·보고.
 import type { Node } from "@/api/types";
-import type { DrReport, DrRun, RecoveryPlan, RecoveryPlanSpec } from "@/dr/api";
+import type { DrReport, DrRun, RecoveryPlan, RecoveryPlanSpec, VmReplica } from "@/dr/api";
 import { NODE } from "@/test/fixtures";
 
 export const PLAN_ID = "019a0f3c-0000-7000-8076-000000000001";
@@ -57,6 +57,44 @@ export function plan(
         { vm: "web2", ok: false, issue: "no-recovery-point" },
       ],
       last_test: { run: RUN_ID, at: NOW - 600, rto_secs: 754, result: "succeeded" },
+      ...extra.status,
+    },
+  };
+}
+
+/** 계획의 연속 복제 하나(계획 196) */
+export function replica(
+  vm: string,
+  extra: { spec?: Partial<VmReplica["spec"]>; status?: Partial<VmReplica["status"]> } = {},
+): VmReplica {
+  return {
+    id: `replica-${vm}`,
+    name: `${vm}-aabbccdd`,
+    revision: 2,
+    labels: {},
+    spec: { plan: PLAN_ID, vm, node: NODE.id, pool: "local", ...extra.spec },
+    status: {
+      phase: "ready",
+      failures: 0,
+      points: [
+        {
+          id: "019a0f3c-0000-7000-8197-000000000001",
+          at: NOW - 900,
+          consistency: "file-system",
+          changed_bytes: 5 * 1024 ** 3,
+          settings: "a",
+          suspicious: true,
+        },
+        {
+          id: "019a0f3c-0000-7000-8197-000000000002",
+          at: NOW - 300,
+          consistency: "crash",
+          changed_bytes: 12 * 1024 ** 2,
+          settings: "a",
+        },
+      ],
+      last_secs: 4,
+      last_bytes: 12 * 1024 ** 2,
       ...extra.status,
     },
   };

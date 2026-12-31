@@ -105,7 +105,15 @@
       "vmFailed": "This VM was not recovered. Check the error beside it and, if needed, run again with another recovery point.",
       "vmTimedOut": "The VM is on but did not meet its ready condition in time. Check the boot in the console, and raise the wait time for slow VMs.",
       "vmSkipped": "Not started because an earlier step failed or the run was cancelled. Fix that, then run again.",
-      "notReady": "Some VMs could not be recovered if you failed over now. See the reason for each VM in the table below (no recovery point, not enough capacity and so on)."
+      "notReady": "Some VMs could not be recovered if you failed over now. See the reason for each VM in the table below (no recovery point, not enough capacity and so on).",
+      "replica": {
+        "recovered": "Used for a failover, so replication stopped. To undo the failover, choose 'Resume replication'.",
+        "paused": "Paused, so no new recovery points are created. Existing ones can still be used. 'Resume replication' continues from the changed data.",
+        "failed": "Stopped on an error it cannot get past. Fix the shown reason, then choose 'Sync now'.",
+        "retrying": "The last sync failed and is retried automatically. If this continues, check the shown reason (connection to the production cluster, token privileges, free pool space).",
+        "seeding": "Copying the whole disks for the first time. The VM cannot be failed over until the first recovery point exists.",
+        "suspicious": "Over 30% of the disk changed in one sync. This can be ransomware: check the production VM and use an earlier recovery point if needed."
+      }
     },
     "keys": {
       "missing": "Some nodes could not get the key, so they cannot open encrypted disks. {{nodes}}. Check the key server’s address and certificates and the nodes’ network.",

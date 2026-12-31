@@ -281,6 +281,7 @@ const ALERT_KINDS: Record<Exclude<AlertCondition["kind"], "all" | "any" | "not">
   certificate_expiring: true,
   certificate_renew_failed: true,
   dhcp_failing: true,
+  dr_replica_failed: true,
   dr_rpo_exceeded: true,
   dr_run_failed: true,
   dr_source_returned: true,

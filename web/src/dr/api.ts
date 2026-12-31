@@ -27,18 +27,21 @@ export type DrIpRule = Schemas["DrIpRule"];
 export type VmProtection = Schemas["VmProtection"];
 export type FailoverMode = Schemas["FailoverMode"];
 export type OnTimeout = Schemas["OnTimeout"];
+export type VmReplica = Schemas["Resource_VmReplicaSpec_VmReplicaStatus"];
+export type ReplicaPoint = Schemas["ReplicaPoint"];
 export type TestRequest = Schemas["TestRequest"];
 export type FenceResponse = Schemas["FenceResponse"];
 export type VmReadiness = Schemas["VmReadiness"];
 export type FenceResult = Schemas["FenceResult"];
 /**
  * 409 `dr_planned_preflight`의 `details.problems` 하나. `code`는 `token_role`·`no_remote_here`·`vm_missing`·
- * `no_backup_pool`·`no_receiving_pool`·`unreadable`·`dr_readiness`·`dr_name_taken`.
+ * `no_backup_pool`·`no_receiving_pool`·`unreadable`·`dr_readiness`·`dr_name_taken`·`replica_not_running`·`token_privilege`.
  */
 export type PreflightProblem = Schemas["PreflightProblem"];
 
 export const PLANS_KEY = ["dr-plans"] as const;
 export const RUNS_KEY = ["dr-runs"] as const;
+export const REPLICAS_KEY = ["dr-replicas"] as const;
 export const planKey = (key: string) => [...PLANS_KEY, key] as const;
 export const reportKey = (key: string) => [...PLANS_KEY, key, "report"] as const;
 export const planRunsKey = (plan: string) => [...RUNS_KEY, "plan", plan] as const;
@@ -120,6 +123,19 @@ export function useRun(id: string | undefined) {
   });
 }
 
+/** 계획이 연속 복제하는 VM들(이름순) */
+export function useReplicas(plan: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: REPLICAS_KEY,
+    queryFn: () => call(api.GET("/dr-replicas")),
+    select: (list) =>
+      list.items
+        .filter((r) => r.spec.plan === plan)
+        .sort((a, b) => a.spec.vm.localeCompare(b.spec.vm)),
+  });
+}
+
 /** 원격(운영 클러스터)의 VM 이름. 닿지 않으면 오류(고르기는 DR 사본만으로도 된다). */
 export function useRemoteVms(remote: string | undefined) {
   return useQuery({
@@ -135,7 +151,9 @@ export function useRemoteVms(remote: string | undefined) {
 /** 바꾼 뒤 계획·실행을 다시 읽는다(사건이 오기 전에도 화면이 바뀌게). */
 export async function refreshDr(queryClient: QueryClient) {
   await Promise.all(
-    [PLANS_KEY, RUNS_KEY].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+    [PLANS_KEY, RUNS_KEY, REPLICAS_KEY].map((queryKey) =>
+      queryClient.invalidateQueries({ queryKey }),
+    ),
   );
 }
 

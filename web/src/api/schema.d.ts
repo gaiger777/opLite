@@ -1374,7 +1374,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 세션을 열 때 읽은 펌웨어 상태(`uefi-vars`·`tpm`, 계획 196) — 200. 열 때 `firmware`를 달라고 하지 않았거나 VM에 없으면 404
+         * 세션을 열 때 읽은 펌웨어 상태(`uefi-vars`·`tpm`)와 VM 설정(`vm-spec`, JSON — 계획 196) — 200. 열 때 `firmware`를 달라고 하지 않았거나 VM에 없으면 404
          *     `no_firmware`, 암호화 VM의 TPM이면 409 `tpm_encrypted`. 읽을 때마다 감사에 남는다.
          */
         get: operations["data_firmware"];
@@ -3672,7 +3672,8 @@ export interface paths {
         put?: never;
         /**
          * 복구 계획을 만든다(설계 §3.1). 이름이 겹치면 409 `name_taken`, 원격이 없으면 409 `dr_source_missing`. 첫 보호 상태를
-         *     곧 센다. 이 계획을 지켜보는 켠 DR 경보 규칙이 없으면 `warnings`에 적는다.
+         *     곧 센다. 이 계획을 지켜보는 켠 DR 경보 규칙이 없으면 `warnings`에 적는다. `overwrite_vms`는 되돌리기다: 남은 옛 VM을 지우고 그
+         *     디스크에 받는다. 넘겨받을 수 없으면 409 `dr_overwrite_refused`이고 계획을 만들지 않는다.
          */
         post: operations["create_plan"];
         delete?: never;
@@ -3691,14 +3692,15 @@ export interface paths {
         get: operations["get_dr_plan"];
         /**
          * 계획을 통째로 바꾼다. 도는 실행은 시작한 때의 계획 그대로 간다. 보호 상태는 리더가 곧 다시 센다. 이 계획을 지켜보는
-         *     켠 DR 경보 규칙이 없으면 `warnings`에 적는다.
+         *     켠 DR 경보 규칙이 없으면 `warnings`에 적는다. 복제 시점이 있는 VM을 빼거나 그 풀을 바꾸거나 복제를 끄면 409
+         *     `dr_replicas_remain`이고, `delete_replicas=true`면 그 시점과 볼륨을 지운다.
          */
         put: operations["update_plan"];
         post?: never;
         /**
          * 계획과 그 실행 기록을 지운다. 도는 실행이 있으면 409 `dr_run_active`(취소하고 끝나기를 기다린다), 지난 시험이 남긴 VM·
          *     거품 네트워크가 있으면 409 `dr_cleanup_required`(먼저 `cleanup` — 기록을 지우면 다시 찾지 못한다). 장애 조치로 만든 VM은
-         *     그대로 둔다.
+         *     그대로 둔다. 복제 시점이 있으면 409 `dr_replicas_remain`이고, `delete_replicas=true`면 그 시점과 볼륨도 지운다.
          */
         delete: operations["delete_plan"];
         options?: never;
@@ -3894,6 +3896,94 @@ export interface paths {
         get: operations["list_runs"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dr-replicas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 복구 계획이 이어서 복제하는 VM들. 시점마다의 VM 설정(`status.settings`, `status.points[].settings`)은 비워서 낸다. */
+        get: operations["list_dr_replicas"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dr-replicas/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 복제 하나(목록과 같은 모양) */
+        get: operations["get_dr_replica"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dr-replicas/{key}/actions/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 회차를 멈춘다. 도는 회차는 곧 그만두고, 이미 있는 시점은 그대로 남는다. */
+        post: operations["pause_dr_replica"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dr-replicas/{key}/actions/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 멈춘 복제를 다시 돌린다. 장애 조치해 되살린 VM이 있으면 409 `dr_recovered`이고, `overwrite=true`면 그 VM을 지우고 그 디스크에
+         *     이어 받는다. 되살린 VM을 지운 뒤에는 처음부터 받는다.
+         */
+        post: operations["resume_dr_replica"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dr-replicas/{key}/actions/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 간격을 기다리지 않고 곧 회차를 돈다. 이미 도는 회차가 있으면 그 뒤에 한 번 더 돈다. 멈춘 복제면 409 `dr_replica_paused`. */
+        post: operations["sync_dr_replica"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12200,6 +12290,10 @@ export interface components {
             plans?: string[];
         } | {
             /** @enum {string} */
+            kind: "dr_replica_failed";
+            plans?: string[];
+        } | {
+            /** @enum {string} */
             kind: "node_joined";
         } | {
             /** @enum {string} */
@@ -16568,6 +16662,11 @@ export interface components {
                 /** @description 기본 복원 풀(VM마다 덮어씀) */
                 pool: string;
                 /**
+                 * @description 연속 복제(계획 196). 있으면 계획의 VM을 백업이 아니라 이 클러스터에 복제한 시점에서 되살린다. 없으면 쓰지 않아 옛 노드도 계획을
+                 *     푼다(넣기는 기능 `dr-replication` 뒤).
+                 */
+                replication?: components["schemas"]["ReplicationPolicy"];
+                /**
                  * Format: int64
                  * @description 복구 지점이 이보다 오래되면 경보 `dr_rpo_exceeded`(초, 0 = 끔)
                  * @default 86400
@@ -16847,6 +16946,12 @@ export interface components {
                 /** @description StoragePool 리소스 이름 */
                 pool: string;
                 /**
+                 * Format: uuid
+                 * @description 다른 클러스터의 VM을 복제하는 볼륨이면 그 `VmReplica`의 id(계획 196). VM에 붙이거나 지우거나 크기를 바꿀 수 없다. 없으면 쓰지 않아
+                 *     옛 노드도 볼륨을 푼다(넣기는 기능 `dr-replication` 뒤).
+                 */
+                replica_of?: string;
+                /**
                  * @description 공유 볼륨(계획 121): 여러 VM이 함께 쓰기로 붙인다(공유 풀의 raw 디스크만, 암호화·연결 복제 아님). 거짓이면 쓰지 않아 옛
                  *     노드도 볼륨을 푼다(넣기는 기능 `shared-disks` 뒤).
                  */
@@ -17089,6 +17194,8 @@ export interface components {
         CvmTech: "sev-snp" | "tdx";
         /** @description 데이터 평면의 디스크 하나 */
         DataDisk: {
+            /** @description 볼륨이 암호화되어 있다(계획 196). 읽는 내용은 풀린 것이다. */
+            encrypted?: boolean;
             /** @description 디스크 차례(VM 스펙의 디스크 차례) */
             index: number;
             /**
@@ -17118,13 +17225,15 @@ export interface components {
              * @description 성공으로 끝내면 남을 체크포인트(실행 중인 VM의 읽기 세션만 — 꺼진 VM·쓰기는 없음)
              */
             checkpoint?: string;
+            /** @description 켜진 VM의 디스크를 잡은 시점의 일관성(계획 196). 꺼진 VM이면 없다. */
+            consistency?: components["schemas"]["Consistency"];
             disks: components["schemas"]["DataDisk"][];
             /**
              * Format: int64
              * @description 리스가 끝날 때까지(초)
              */
             expires_in_s: number;
-            /** @description 받을 수 있는 펌웨어 상태(`uefi-vars`, `tpm`). 열 때 `firmware`를 달라고 한 세션만 */
+            /** @description 받을 수 있는 펌웨어 상태와 VM 설정(`uefi-vars`, `tpm`, `vm-spec`). 열 때 `firmware`를 달라고 한 세션만 */
             firmware?: string[];
             /** @description 증분을 바랐는데 전체가 된 까닭(체크포인트가 없어짐, 꺼진 VM) */
             full_reason?: string;
@@ -17911,7 +18020,7 @@ export interface components {
              * @description 지금 단계에 든 시각(유닉스 초). `waiting`은 여기서부터 `timeout_secs`, `ready`는 RTO의 끝이다.
              */
             at: number;
-            /** @description 복구 지점(DR 사본 이름) */
+            /** @description 복구 지점(DR 사본이나 복제 시점의 이름) */
             backup?: string;
             /** Format: uuid */
             backup_id?: string;
@@ -17932,6 +18041,8 @@ export interface components {
             failed_in?: components["schemas"]["DrPhase"];
             /** @description 그룹 이름(뒷정리는 비움) */
             group?: string;
+            /** @description 복구 지점의 종류. 백업 사본이면 쓰지 않는다. */
+            kind?: components["schemas"]["PointKind"];
             /** @description 다시 해 보는 중인 마지막 일시 오류(운영 쪽에 닿지 않음 등). 나아가면 비운다. */
             last_error?: string;
             /**
@@ -17979,6 +18090,8 @@ export interface components {
             node?: string;
             /** @description 복원 풀. 없으면 계획의 `pool` */
             pool?: string;
+            /** @description `false`면 계획이 복제해도 이 VM은 백업에서 되살린다. */
+            replicate?: boolean;
             /** @description 계획된 이전: 계획의 `source_backup_pool`을 이 VM만 덮어씀 */
             source_backup_pool?: string;
             /** @description 원본 VM 이름(사본의 `vm_name`) */
@@ -22643,6 +22756,24 @@ export interface components {
              */
             weekly: number;
         };
+        /** @description 남기는 시점의 수. 새것 `last`개, 그 앞은 시간마다 마지막 것 `hourly`개, 그 앞은 날마다 마지막 것 `daily`개다. */
+        KeepPoints: {
+            /**
+             * Format: int32
+             * @default 0
+             */
+            daily: number;
+            /**
+             * Format: int32
+             * @default 24
+             */
+            hourly: number;
+            /**
+             * Format: int32
+             * @default 6
+             */
+            last: number;
+        };
         /**
          * @description 커널 lockdown(계획 105 §2)
          * @enum {string}
@@ -22706,7 +22837,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "port-mirror" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup" | "update-bundle" | "user-prefs" | "ca-request" | "tls-certificate" | "scim-group" | "shared-folder" | "s3-bucket";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "vm-replica" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "port-mirror" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup" | "update-bundle" | "user-prefs" | "ca-request" | "tls-certificate" | "scim-group" | "shared-folder" | "s3-bucket";
         /** @description KMIP 서버 연결 */
         KmipConfig: {
             /** @description `host:port`(앞부터 차례로 시도) */
@@ -25533,6 +25664,11 @@ export interface components {
                     /** @description 기본 복원 풀(VM마다 덮어씀) */
                     pool: string;
                     /**
+                     * @description 연속 복제(계획 196). 있으면 계획의 VM을 백업이 아니라 이 클러스터에 복제한 시점에서 되살린다. 없으면 쓰지 않아 옛 노드도 계획을
+                     *     푼다(넣기는 기능 `dr-replication` 뒤).
+                     */
+                    replication?: components["schemas"]["ReplicationPolicy"];
+                    /**
                      * Format: int64
                      * @description 복구 지점이 이보다 오래되면 경보 `dr_rpo_exceeded`(초, 0 = 끔)
                      * @default 86400
@@ -25956,6 +26092,104 @@ export interface components {
                      * @default []
                      */
                     warnings: string[];
+                };
+            }[];
+            /** Format: int64 */
+            revision: number;
+        };
+        /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
+        List_Resource_VmReplicaSpec_VmReplicaStatus: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                name: string;
+                /**
+                 * Format: int64
+                 * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+                 */
+                revision: number;
+                /** @description 계획의 VM 하나를 복제하는 것(복구 쪽 리소스). 계획을 보고 리더가 만들고 지운다. `node`의 에이전트가 회차를 돈다. */
+                spec: {
+                    /**
+                     * Format: uuid
+                     * @description 회차를 도는 노드
+                     */
+                    node: string;
+                    paused?: boolean;
+                    /**
+                     * Format: uuid
+                     * @description 복구 계획 id
+                     */
+                    plan: string;
+                    pool: string;
+                    /**
+                     * Format: uuid
+                     * @description 첫 회차가 그 디스크를 머리로 넘겨받을, 이 클러스터에 남은 옛 VM(되돌리기). 넘겨받으면서 그 VM을 지우고 이 칸을 비운다.
+                     */
+                    reuse?: string;
+                    /** @description 운영 쪽 VM 이름 */
+                    vm: string;
+                    /** @description 머리 볼륨. 첫 회차가 만든다. */
+                    volumes?: components["schemas"]["ReplicaDisk"][];
+                };
+                status: {
+                    /**
+                     * Format: uuid
+                     * @description 다음 증분의 기준(운영 쪽에서 commit한 세션)
+                     */
+                    checkpoint?: string;
+                    /** @description 마지막 회차가 실패한 까닭 */
+                    error?: string;
+                    /** @description 장애 조치가 머리를 되돌리기 전에 적는다. 있으면 머리가 마지막 시점과 다를 수 있으므로 다음 회차는 디스크를 모두 견준다. */
+                    failover?: components["schemas"]["ReplicaFailover"];
+                    /**
+                     * Format: int32
+                     * @description 잇달아 실패한 회차 수
+                     * @default 0
+                     */
+                    failures: number;
+                    /** @description 마지막 회차가 증분이 되지 않은 까닭 */
+                    full_reason?: string;
+                    /** Format: int64 */
+                    last_bytes?: number;
+                    /**
+                     * Format: int64
+                     * @description 마지막으로 성공한 회차가 걸린 시간(초)과 받은 바이트
+                     */
+                    last_secs?: number;
+                    /**
+                     * Format: int64
+                     * @description 마지막 회차를 시작한 때(유닉스 초)
+                     */
+                    last_try?: number;
+                    /**
+                     * Format: uuid
+                     * @description 머리에는 다 썼으나 commit의 답을 확인하지 못한 세션. 다음 회차가 먼저 기준으로 써 본다.
+                     */
+                    pending?: string;
+                    /** @default seeding */
+                    phase: components["schemas"]["ReplicaPhase"];
+                    /** @description 복구 지점(오래된 것부터) */
+                    points?: components["schemas"]["ReplicaPoint"][];
+                    /** @description 시점들의 VM 설정. 설정은 거의 바뀌지 않으므로 다른 것만 한 번씩 둔다(열쇠는 [`ReplicaPoint::settings`]). */
+                    settings?: {
+                        [key: string]: Record<string, never>;
+                    };
+                    /**
+                     * @description 시점들이 온 클러스터([`RemoteSpec::identity`](crate::remote::RemoteSpec::identity)). 원격이 다른 클러스터를 가리키게
+                     *     바뀌면 이 시점들을 그 클러스터의 것으로 보지 않는다.
+                     */
+                    source_ca?: string;
+                    /**
+                     * Format: uuid
+                     * @description 처음 이은 운영 쪽 VM의 id. 이름이 같아도 id가 다르면 다른 VM이므로 복제하지 않는다.
+                     */
+                    source_vm?: string;
+                    /** @description 성공했지만 사람이 알아야 할 것(풀이 거의 참, 얼리지 못함) */
+                    warning?: string;
                 };
             }[];
             /** Format: int64 */
@@ -26532,6 +26766,12 @@ export interface components {
                     format: components["schemas"]["ImageFormat"];
                     /** @description StoragePool 리소스 이름 */
                     pool: string;
+                    /**
+                     * Format: uuid
+                     * @description 다른 클러스터의 VM을 복제하는 볼륨이면 그 `VmReplica`의 id(계획 196). VM에 붙이거나 지우거나 크기를 바꿀 수 없다. 없으면 쓰지 않아
+                     *     옛 노드도 볼륨을 푼다(넣기는 기능 `dr-replication` 뒤).
+                     */
+                    replica_of?: string;
                     /**
                      * @description 공유 볼륨(계획 121): 여러 VM이 함께 쓰기로 붙인다(공유 풀의 raw 디스크만, 암호화·연결 복제 아님). 거짓이면 쓰지 않아 옛
                      *     노드도 볼륨을 푼다(넣기는 기능 `shared-disks` 뒤).
@@ -30353,7 +30593,7 @@ export interface components {
              */
             chain?: string;
             /**
-             * @description 펌웨어 상태(UEFI 변수, TPM)도 받는다(계획 196). TPM 상태에는 게스트가 봉인한 비밀이 있으므로 달라고 할 때만 읽는다.
+             * @description 펌웨어 상태(UEFI 변수, TPM)와 VM 설정도 받는다(계획 196). TPM 상태에는 게스트가 봉인한 비밀이 있으므로 달라고 할 때만 읽는다.
              *     읽지 못하면 세션이 실패한다.
              */
             firmware?: boolean;
@@ -31383,6 +31623,11 @@ export interface components {
         };
         /** @enum {string} */
         PointConfidence: "boot-checked" | "verified" | "unchecked";
+        /**
+         * @description 복구 지점의 종류
+         * @enum {string}
+         */
+        PointKind: "backup" | "replica";
         /** @description `POST /history/restore`의 본문 */
         PointRestoreRequest: {
             /** @description 설정을 되돌려 메모리 오버커밋이 지금 확인한 %보다 오르면 그 위험을 안다(계획 86 리뷰 I5) */
@@ -32011,7 +32256,8 @@ export interface components {
              *     원격이 없음), `vm_missing`(운영 쪽에 그 VM이 없음), `no_backup_pool`(운영 쪽 지난 백업도 `source_backup_pool`도 없음),
              *     `no_receiving_pool`(이 클러스터에 사본을 받을 백업 풀이 없음), `unreadable`(운영 쪽 목록을 읽지 못함),
              *     `dr_readiness`(이 클러스터에 복원할 네트워크 맵 대상·보안 그룹·풀·노드가 없음 — 운영 쪽 VM의 지금 NIC로 셈),
-             *     `dr_name_taken`(이 클러스터에 그 이름의, 이 계획이 되살리지 않은 VM이 있음)
+             *     `dr_name_taken`(이 클러스터에 그 이름의, 이 계획이 되살리지 않은 VM이 있음). 연속 복제하는 VM은 토큰의 `vm.power`
+             *     (`token_privilege`)와 복제가 도는지(`replica_not_running`)를 보고 백업·풀·원격은 보지 않는다.
              */
             code: string;
             message: string;
@@ -32044,7 +32290,7 @@ export interface components {
             spec_preview?: components["schemas"]["VmSpec"];
         };
         /** @enum {string} */
-        PrepareStage: "shutdown" | "stop" | "backup" | "replicate" | "done";
+        PrepareStage: "shutdown" | "stop" | "backup" | "replicate" | "sync" | "done";
         /** @description 크기 추정: 고른 VM의 최근 `ready` 백업 크기(전체·증분 따로 평균)로 끝에 남는 백업을 센 것 */
         PreviewEstimate: {
             /**
@@ -32302,7 +32548,7 @@ export interface components {
             name?: string;
         };
         /** @enum {string} */
-        ReadinessKind: "recovery-point" | "network" | "security-group" | "pool" | "node" | "gpu-pool";
+        ReadinessKind: "recovery-point" | "replica-settings" | "network" | "security-group" | "pool" | "node" | "gpu-pool";
         /**
          * @description N+1 판정
          * @enum {string}
@@ -32622,6 +32868,11 @@ export interface components {
             on_timeout?: components["schemas"]["OnTimeout"];
             /** @description 기본 복원 풀(VM마다 덮어씀) */
             pool: string;
+            /**
+             * @description 연속 복제(계획 196). 있으면 계획의 VM을 백업이 아니라 이 클러스터에 복제한 시점에서 되살린다. 없으면 쓰지 않아 옛 노드도 계획을
+             *     푼다(넣기는 기능 `dr-replication` 뒤).
+             */
+            replication?: components["schemas"]["ReplicationPolicy"];
             /**
              * Format: int64
              * @description 복구 지점이 이보다 오래되면 경보 `dr_rpo_exceeded`(초, 0 = 끔)
@@ -32998,6 +33249,58 @@ export interface components {
         RenewStarted: {
             tasks: components["schemas"]["Resource_TaskSpec_TaskStatus"][];
         };
+        ReplicaDisk: {
+            /**
+             * Format: uuid
+             * @description 운영 쪽 볼륨 id. 없으면 디스크가 아니라 펌웨어 상태(UEFI 변수, TPM)를 담는 볼륨이다.
+             */
+            source?: string;
+            /**
+             * Format: uuid
+             * @description 이 클러스터의 볼륨 id
+             */
+            volume: string;
+        };
+        /** @description 장애 조치가 머리를 되돌린 시점과 그 머리를 디스크로 받는 VM */
+        ReplicaFailover: {
+            /** Format: uuid */
+            point: string;
+            /** Format: uuid */
+            vm: string;
+        };
+        /** @enum {string} */
+        ReplicaPhase: "seeding" | "ready" | "failed" | "recovered";
+        /** @description 복구 지점 하나. 디스크마다 태그 [`point_tag`]의 스냅샷이다. */
+        ReplicaPoint: {
+            /**
+             * Format: int64
+             * @description 운영 쪽에서 시점을 잡은 때(유닉스 초)
+             */
+            at: number;
+            /**
+             * Format: int64
+             * @description 이 회차에 바뀐 바이트
+             */
+            changed_bytes: number;
+            /** @description 켜진 VM의 디스크를 잡은 시점의 일관성. 꺼진 VM이었으면 없다. */
+            consistency?: components["schemas"]["Consistency"];
+            /**
+             * Format: uuid
+             * @description 이 클러스터가 정한 id. 장애 조치하면 되살린 VM의 스냅샷이 이 id를 쓴다.
+             */
+            id: string;
+            /**
+             * Format: int64
+             * @description 이때까지 보관 규칙이 지우지 않는다(유닉스 초)
+             */
+            keep_until?: number;
+            /** @description VM 설정의 열쇠([`VmReplicaStatus::settings`]) */
+            settings: string;
+            /** @description 회차를 시작할 때 운영 쪽 VM이 이미 꺼져 있었다: 끄기 전의 쓰기가 모두 들어 있다. */
+            source_stopped?: boolean;
+            /** @description 한 번에 너무 많이 바뀌었다(랜섬웨어 의심) */
+            suspicious?: boolean;
+        };
         /** @description HA가 VM을 복제본으로 다시 켠 마지막 복구(VM `status.last_recovery`). 다음 복구가 덮고, 그 뒤 복제가 성공해도 남는다. */
         ReplicaRecovery: {
             /**
@@ -33090,6 +33393,26 @@ export interface components {
             pool: string;
             /** @description 원격 이름 */
             remote: string;
+        };
+        /** @description 복제 규칙. 계획의 VM 모두에 쓴다(VM마다 `replicate: false`로 뺀다). */
+        ReplicationPolicy: {
+            /**
+             * Format: int32
+             * @description 회차 하나가 운영 쪽에서 읽는 속도의 상한(MiB/s). 없으면 막지 않는다.
+             */
+            bandwidth_mib?: number;
+            /**
+             * Format: int64
+             * @description 회차의 간격(초). 한 회차가 이보다 길면 끝나는 대로 다음을 시작한다.
+             * @default 300
+             */
+            interval_secs: number;
+            keep?: components["schemas"]["KeepPoints"];
+            /**
+             * @description 시점을 잡을 때 게스트 파일 시스템을 얼린다(게스트 에이전트가 있는 VM만).
+             * @default true
+             */
+            quiesce: boolean;
         };
         /**
          * @description 복제 대상 하나의 상태
@@ -35305,6 +35628,11 @@ export interface components {
                 /** @description 기본 복원 풀(VM마다 덮어씀) */
                 pool: string;
                 /**
+                 * @description 연속 복제(계획 196). 있으면 계획의 VM을 백업이 아니라 이 클러스터에 복제한 시점에서 되살린다. 없으면 쓰지 않아 옛 노드도 계획을
+                 *     푼다(넣기는 기능 `dr-replication` 뒤).
+                 */
+                replication?: components["schemas"]["ReplicationPolicy"];
+                /**
                  * Format: int64
                  * @description 복구 지점이 이보다 오래되면 경보 `dr_rpo_exceeded`(초, 0 = 끔)
                  * @default 86400
@@ -35947,6 +36275,100 @@ export interface components {
             };
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
+        Resource_VmReplicaSpec_VmReplicaStatus: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int64
+             * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+             */
+            revision: number;
+            /** @description 계획의 VM 하나를 복제하는 것(복구 쪽 리소스). 계획을 보고 리더가 만들고 지운다. `node`의 에이전트가 회차를 돈다. */
+            spec: {
+                /**
+                 * Format: uuid
+                 * @description 회차를 도는 노드
+                 */
+                node: string;
+                paused?: boolean;
+                /**
+                 * Format: uuid
+                 * @description 복구 계획 id
+                 */
+                plan: string;
+                pool: string;
+                /**
+                 * Format: uuid
+                 * @description 첫 회차가 그 디스크를 머리로 넘겨받을, 이 클러스터에 남은 옛 VM(되돌리기). 넘겨받으면서 그 VM을 지우고 이 칸을 비운다.
+                 */
+                reuse?: string;
+                /** @description 운영 쪽 VM 이름 */
+                vm: string;
+                /** @description 머리 볼륨. 첫 회차가 만든다. */
+                volumes?: components["schemas"]["ReplicaDisk"][];
+            };
+            status: {
+                /**
+                 * Format: uuid
+                 * @description 다음 증분의 기준(운영 쪽에서 commit한 세션)
+                 */
+                checkpoint?: string;
+                /** @description 마지막 회차가 실패한 까닭 */
+                error?: string;
+                /** @description 장애 조치가 머리를 되돌리기 전에 적는다. 있으면 머리가 마지막 시점과 다를 수 있으므로 다음 회차는 디스크를 모두 견준다. */
+                failover?: components["schemas"]["ReplicaFailover"];
+                /**
+                 * Format: int32
+                 * @description 잇달아 실패한 회차 수
+                 * @default 0
+                 */
+                failures: number;
+                /** @description 마지막 회차가 증분이 되지 않은 까닭 */
+                full_reason?: string;
+                /** Format: int64 */
+                last_bytes?: number;
+                /**
+                 * Format: int64
+                 * @description 마지막으로 성공한 회차가 걸린 시간(초)과 받은 바이트
+                 */
+                last_secs?: number;
+                /**
+                 * Format: int64
+                 * @description 마지막 회차를 시작한 때(유닉스 초)
+                 */
+                last_try?: number;
+                /**
+                 * Format: uuid
+                 * @description 머리에는 다 썼으나 commit의 답을 확인하지 못한 세션. 다음 회차가 먼저 기준으로 써 본다.
+                 */
+                pending?: string;
+                /** @default seeding */
+                phase: components["schemas"]["ReplicaPhase"];
+                /** @description 복구 지점(오래된 것부터) */
+                points?: components["schemas"]["ReplicaPoint"][];
+                /** @description 시점들의 VM 설정. 설정은 거의 바뀌지 않으므로 다른 것만 한 번씩 둔다(열쇠는 [`ReplicaPoint::settings`]). */
+                settings?: {
+                    [key: string]: Record<string, never>;
+                };
+                /**
+                 * @description 시점들이 온 클러스터([`RemoteSpec::identity`](crate::remote::RemoteSpec::identity)). 원격이 다른 클러스터를 가리키게
+                 *     바뀌면 이 시점들을 그 클러스터의 것으로 보지 않는다.
+                 */
+                source_ca?: string;
+                /**
+                 * Format: uuid
+                 * @description 처음 이은 운영 쪽 VM의 id. 이름이 같아도 id가 다르면 다른 VM이므로 복제하지 않는다.
+                 */
+                source_vm?: string;
+                /** @description 성공했지만 사람이 알아야 할 것(풀이 거의 참, 얼리지 못함) */
+                warning?: string;
+            };
+        };
+        /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
         Resource_VmSpec_VmStatus: {
             /** Format: uuid */
             id: string;
@@ -36496,6 +36918,12 @@ export interface components {
                 format: components["schemas"]["ImageFormat"];
                 /** @description StoragePool 리소스 이름 */
                 pool: string;
+                /**
+                 * Format: uuid
+                 * @description 다른 클러스터의 VM을 복제하는 볼륨이면 그 `VmReplica`의 id(계획 196). VM에 붙이거나 지우거나 크기를 바꿀 수 없다. 없으면 쓰지 않아
+                 *     옛 노드도 볼륨을 푼다(넣기는 기능 `dr-replication` 뒤).
+                 */
+                replica_of?: string;
                 /**
                  * @description 공유 볼륨(계획 121): 여러 VM이 함께 쓰기로 붙인다(공유 풀의 raw 디스크만, 암호화·연결 복제 아님). 거짓이면 쓰지 않아 옛
                  *     노드도 볼륨을 푼다(넣기는 기능 `shared-disks` 뒤).
@@ -40306,6 +40734,18 @@ export interface components {
             /** @description 복원 맵(계획 76 §3.3 — 네트워크·보안 그룹·cloud-init). 없으면 쓰지 않아 옛 노드도 푼다. */
             remap?: components["schemas"]["RestoreRemap"];
         } | {
+            /** Format: uuid */
+            folder?: string;
+            /** @enum {string} */
+            kind: "replica-recover";
+            name: string;
+            /** Format: uuid */
+            point: string;
+            remap?: components["schemas"]["RestoreRemap"];
+            /** Format: uuid */
+            replica: string;
+            test: boolean;
+        } | {
             /** @enum {string} */
             kind: "backup-replicate";
             pool: string;
@@ -42037,6 +42477,11 @@ export interface components {
                 /** @description 기본 복원 풀(VM마다 덮어씀) */
                 pool: string;
                 /**
+                 * @description 연속 복제(계획 196). 있으면 계획의 VM을 백업이 아니라 이 클러스터에 복제한 시점에서 되살린다. 없으면 쓰지 않아 옛 노드도 계획을
+                 *     푼다(넣기는 기능 `dr-replication` 뒤).
+                 */
+                replication?: components["schemas"]["ReplicationPolicy"];
+                /**
                  * Format: int64
                  * @description 복구 지점이 이보다 오래되면 경보 `dr_rpo_exceeded`(초, 0 = 끔)
                  * @default 86400
@@ -43531,12 +43976,14 @@ export interface components {
         VmProtection: {
             /** Format: int64 */
             age_secs?: number;
-            /** @description 복구 지점(DR 사본 이름) */
+            /** @description 복구 지점의 이름(DR 사본의 이름, 복제 시점이면 `web1@2026-12-31T09:41:00Z`) */
             backup?: string;
             /** Format: uuid */
             backup_id?: string;
             /** @description `ok`가 아닌 까닭 */
             issue?: components["schemas"]["ProtectionIssue"];
+            /** @description 복구 지점의 종류. 백업 사본이면 쓰지 않는다. */
+            kind?: components["schemas"]["PointKind"];
             ok: boolean;
             /**
              * Format: int64
@@ -43575,6 +44022,86 @@ export interface components {
              * @description 노드 스왑(디스크)에 내려간 게스트 메모리
              */
             swapped_mib: number;
+        };
+        /** @description 계획의 VM 하나를 복제하는 것(복구 쪽 리소스). 계획을 보고 리더가 만들고 지운다. `node`의 에이전트가 회차를 돈다. */
+        VmReplicaSpec: {
+            /**
+             * Format: uuid
+             * @description 회차를 도는 노드
+             */
+            node: string;
+            paused?: boolean;
+            /**
+             * Format: uuid
+             * @description 복구 계획 id
+             */
+            plan: string;
+            pool: string;
+            /**
+             * Format: uuid
+             * @description 첫 회차가 그 디스크를 머리로 넘겨받을, 이 클러스터에 남은 옛 VM(되돌리기). 넘겨받으면서 그 VM을 지우고 이 칸을 비운다.
+             */
+            reuse?: string;
+            /** @description 운영 쪽 VM 이름 */
+            vm: string;
+            /** @description 머리 볼륨. 첫 회차가 만든다. */
+            volumes?: components["schemas"]["ReplicaDisk"][];
+        };
+        VmReplicaStatus: {
+            /**
+             * Format: uuid
+             * @description 다음 증분의 기준(운영 쪽에서 commit한 세션)
+             */
+            checkpoint?: string;
+            /** @description 마지막 회차가 실패한 까닭 */
+            error?: string;
+            /** @description 장애 조치가 머리를 되돌리기 전에 적는다. 있으면 머리가 마지막 시점과 다를 수 있으므로 다음 회차는 디스크를 모두 견준다. */
+            failover?: components["schemas"]["ReplicaFailover"];
+            /**
+             * Format: int32
+             * @description 잇달아 실패한 회차 수
+             * @default 0
+             */
+            failures: number;
+            /** @description 마지막 회차가 증분이 되지 않은 까닭 */
+            full_reason?: string;
+            /** Format: int64 */
+            last_bytes?: number;
+            /**
+             * Format: int64
+             * @description 마지막으로 성공한 회차가 걸린 시간(초)과 받은 바이트
+             */
+            last_secs?: number;
+            /**
+             * Format: int64
+             * @description 마지막 회차를 시작한 때(유닉스 초)
+             */
+            last_try?: number;
+            /**
+             * Format: uuid
+             * @description 머리에는 다 썼으나 commit의 답을 확인하지 못한 세션. 다음 회차가 먼저 기준으로 써 본다.
+             */
+            pending?: string;
+            /** @default seeding */
+            phase: components["schemas"]["ReplicaPhase"];
+            /** @description 복구 지점(오래된 것부터) */
+            points?: components["schemas"]["ReplicaPoint"][];
+            /** @description 시점들의 VM 설정. 설정은 거의 바뀌지 않으므로 다른 것만 한 번씩 둔다(열쇠는 [`ReplicaPoint::settings`]). */
+            settings?: {
+                [key: string]: Record<string, never>;
+            };
+            /**
+             * @description 시점들이 온 클러스터([`RemoteSpec::identity`](crate::remote::RemoteSpec::identity)). 원격이 다른 클러스터를 가리키게
+             *     바뀌면 이 시점들을 그 클러스터의 것으로 보지 않는다.
+             */
+            source_ca?: string;
+            /**
+             * Format: uuid
+             * @description 처음 이은 운영 쪽 VM의 id. 이름이 같아도 id가 다르면 다른 VM이므로 복제하지 않는다.
+             */
+            source_vm?: string;
+            /** @description 성공했지만 사람이 알아야 할 것(풀이 거의 참, 얼리지 못함) */
+            warning?: string;
         };
         VmReplicateRequest: {
             /** @description 복제할 대상 노드(이름이나 id). VM의 복제 대상이 하나면 생략할 수 있다. */
@@ -44544,6 +45071,12 @@ export interface components {
             format: components["schemas"]["ImageFormat"];
             /** @description StoragePool 리소스 이름 */
             pool: string;
+            /**
+             * Format: uuid
+             * @description 다른 클러스터의 VM을 복제하는 볼륨이면 그 `VmReplica`의 id(계획 196). VM에 붙이거나 지우거나 크기를 바꿀 수 없다. 없으면 쓰지 않아
+             *     옛 노드도 볼륨을 푼다(넣기는 기능 `dr-replication` 뒤).
+             */
+            replica_of?: string;
             /**
              * @description 공유 볼륨(계획 121): 여러 VM이 함께 쓰기로 붙인다(공유 풀의 raw 디스크만, 암호화·연결 복제 아님). 거짓이면 쓰지 않아 옛
              *     노드도 볼륨을 푼다(넣기는 기능 `shared-disks` 뒤).
@@ -47831,7 +48364,7 @@ export interface operations {
             path: {
                 /** @description session id */
                 id: string;
-                /** @description uefi-vars or tpm */
+                /** @description uefi-vars, tpm or vm-spec */
                 kind: string;
             };
             cookie?: never;
@@ -52327,6 +52860,11 @@ export interface operations {
             query?: {
                 /** @description 새 이전 마법사가 만든 것: VM은 `disk_image`, 복구 계획은 `orbivisor` */
                 migrated_from?: "disk_image" | "orbivisor";
+                /**
+                 * @description 이 클러스터에 남은 옛 VM 가운데 지우고 그 디스크에 복제를 받을 것의 이름(쉼표로 나눔). 되돌리기가 달라진 조각만 받게 한다. VM이
+                 *     꺼져 있고 스냅샷이 없어야 한다.
+                 */
+                overwrite_vms?: string;
             };
             header?: never;
             path?: never;
@@ -52388,7 +52926,13 @@ export interface operations {
     };
     update_plan: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description 이 요청으로 복제 시점을 잃는 VM이 있어도 진행하고 그 시점과 볼륨을 지운다. 거짓이면 409 `dr_replicas_remain`
+                 *     (`details.vms`).
+                 */
+                delete_replicas?: boolean;
+            };
             header?: {
                 "If-Match"?: number | null;
             };
@@ -52424,7 +52968,13 @@ export interface operations {
     };
     delete_plan: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description 이 요청으로 복제 시점을 잃는 VM이 있어도 진행하고 그 시점과 볼륨을 지운다. 거짓이면 409 `dr_replicas_remain`
+                 *     (`details.vms`).
+                 */
+                delete_replicas?: boolean;
+            };
             header?: {
                 "If-Match"?: number | null;
             };
@@ -52737,6 +53287,156 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["List_Resource_DrRunSpec_DrRunStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_dr_replicas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_Resource_VmReplicaSpec_VmReplicaStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_dr_replica: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_VmReplicaSpec_VmReplicaStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    pause_dr_replica: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_VmReplicaSpec_VmReplicaStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    resume_dr_replica: {
+        parameters: {
+            query?: {
+                /** @description 장애 조치해 되살린 VM을 지우고 그 디스크에 이어 받는다. VM이 꺼져 있고 스냅샷이 없어야 한다. */
+                overwrite?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_VmReplicaSpec_VmReplicaStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    sync_dr_replica: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_VmReplicaSpec_VmReplicaStatus"];
                 };
             };
             "4XX": {

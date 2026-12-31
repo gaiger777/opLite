@@ -9,7 +9,7 @@
       "new": "New plan",
       "newTitle": "New recovery plan",
       "empty": "No recovery plans",
-      "emptyHint": "Replicate backups of a remote cluster here, then make a plan, test it, and fail over when disaster strikes."
+      "emptyHint": "Create a plan with continuous replication or protect it with backup copies, test it, and fail over when disaster strikes."
     },
     "plan": {
       "source": "Source cluster",
@@ -52,9 +52,10 @@
       },
       "modeHint": {
         "planned": "The source must be reachable: its VMs are shut down in reverse group order (forced off after 5 minutes — then only crash-consistent), backed up once more and replicated here first. It moves all VMs or none — if any VM cannot be prepared, nothing is recovered here and the stopped VMs are started again on the source.",
-        "disaster": "Use the newest recovery point already on this cluster. The source is not contacted."
+        "disaster": "Use the newest recovery point already on this cluster. The source is not contacted.",
+        "plannedReplicated": "Replicated VMs are not backed up: after they stop, only the last changes are synced."
       },
-      "disasterWarning": "Anything written on the source after its last replicated backup is lost. If the source is still running, both copies will run — shut it down first. When the source comes back, its VMs may start by themselves: isolate it before reconnecting.",
+      "disasterWarning": "Anything written on the source after the last recovery point is lost. If the source is still running, both copies will run — shut it down first. When the source comes back, its VMs may start by themselves: isolate it before reconnecting.",
       "after": "HA stays off on the recovered VMs. Turn it on after the failover.",
       "started": "Failover of {{name}} started.",
       "chooseMode": "Choose a mode.",
@@ -97,7 +98,8 @@
       "at": "Daily at (UTC)",
       "done": "Backup schedule {{job}} is set.",
       "days": "Only on: {{days}}",
-      "keepHint": "Old backups beyond these counts are deleted. All zero keeps every backup."
+      "keepHint": "Old backups beyond these counts are deleted. All zero keeps every backup.",
+      "replicated": "This plan uses continuous replication. Once {{source}} is back, create a plan there with this cluster as its production cluster and choose 'Reuse existing VM disks': only the differences are sent, which is the fastest way back. Use the backup schedule below to protect with backups instead."
     },
     "edit": {
       "alertsMissing": "No enabled alert rule watches this plan for: {{list}}. Turn on the default rules (default-dr-…) or add rules under Alerts > Rules.",
@@ -199,7 +201,12 @@
       "time": "HH:MM",
       "mapHalf": "Fill in both names or remove the row.",
       "mapDuplicate": "This source is already mapped above.",
-      "pointInTime": "Pick a valid date and time."
+      "pointInTime": "Pick a valid date and time.",
+      "interval": "1-1440 minutes.",
+      "keepLast": "1-24.",
+      "keepHourly": "0-24.",
+      "keepDaily": "0-12.",
+      "bandwidth": "1-100000 MiB/s."
     },
     "report": {
       "protection": "Protection",
@@ -263,7 +270,8 @@
       "readiness": "Failover readiness problems (seen by this test)",
       "readinessHint": "A test recovers onto test networks, so even when it succeeds a real failover can fail for these VMs.",
       "lost": "Recovered from an older recovery point — {{time}} more data lost.",
-      "copyError": "Live restore could not finish copying the disks (the VM did not get all of them): {{error}}"
+      "copyError": "Live restore could not finish copying the disks (the VM did not get all of them): {{error}}",
+      "fromReplica": "from a replication point"
     },
     "kind": {
       "test": "Test failover",
@@ -320,14 +328,18 @@
       "dr_missing_recovery_points": "VMs without a recovery point: {{vms}}. Choose them to skip or wait until copies arrive here.",
       "dr_test_network_not_isolated": "Test networks {{networks}} can reach outside (bridge, uplink or router). Map an isolated network in the plan's test network map, or tick “I understand” to go on.",
       "dr_planned_preflight": "The planned migration cannot start; nothing was shut down.",
-      "dr_vm_in_other_plan": "VM {{vm}} is already in plan {{plan}}. A VM can be in one recovery plan only."
+      "dr_vm_in_other_plan": "VM {{vm}} is already in plan {{plan}}. A VM can be in one recovery plan only.",
+      "dr_replicas_remain": "This change deletes the recovery points of some VMs.",
+      "dr_recovered": "This VM was failed over or is being failed over. Delete the recovered VM to resume replication.",
+      "dr_overwrite_refused": "The disks of the existing VM cannot be reused. Choose the pool that holds them and check that their node is online."
     },
     "prepare": {
       "shutdown": "shutting down on the source",
       "stop": "forcing off on the source",
       "backup": "backing up on the source",
       "replicate": "replicating here",
-      "done": "prepared"
+      "done": "prepared",
+      "sync": "syncing the last changes to this cluster"
     },
     "runOptions": {
       "advanced": "Advanced",
@@ -396,7 +408,9 @@
       "no_receiving_pool": "This cluster has no backup pool to receive the copies — create one (Storage).",
       "unreadable": "Could not read the source: {{message}}",
       "dr_readiness": "This cluster has nothing to restore onto (network map target, security group, pool or node) — fix the plan's maps or create it: {{message}}",
-      "dr_name_taken": "This cluster has a VM {{vm}} that this plan did not recover — rename or delete that VM."
+      "dr_name_taken": "This cluster has a VM {{vm}} that this plan did not recover — rename or delete that VM.",
+      "replica_not_running": "Replication of {{vm}} is not running — check and resume it under Continuous replication on the Overview tab: {{message}}",
+      "token_privilege": "The token of the production remote cannot stop {{vm}} — add the VM power (vm.power) privilege to the token on the production cluster."
     },
     "step": {
       "noPoint": "No recovery point — skipped.",
@@ -431,7 +445,81 @@
       "addGroupHint": "Groups start one after another, in order.",
       "old": "Some nodes do not support DR plans yet ({{nodes}}).",
       "sentence_one": "Recover {{count}} VM of {{source}} into pool {{pool}} (groups: {{groups}})",
-      "sentence_other": "Recover {{count}} VMs of {{source}} into pool {{pool}} (groups: {{groups}})"
+      "sentence_other": "Recover {{count}} VMs of {{source}} into pool {{pool}} (groups: {{groups}})",
+      "reuse": "Reuse existing VM disks",
+      "reuseNone": "Not used (full copy)",
+      "reuseHint": "VMs with the same names are still on this cluster. When failing back from {{source}}, reusing their disks sends only the differences.",
+      "reuseApply": "Delete VMs and use their disks",
+      "reuseRunning": "Running VMs cannot be chosen. Stop them first: {{vms}}",
+      "reuseWarning": "VMs deleted on this cluster, with their disks overwritten: {{vms}}",
+      "sameName": "VMs with the same names on this cluster block a failover: {{vms}}. Choose them under 'Reuse existing VM disks' or rename them."
+    },
+    "replication": {
+      "title": "Continuous replication",
+      "on": "Continuously replicate the production VMs to this cluster",
+      "onHint": "Only changed data is sent at each interval, and each sync creates a recovery point. No backup schedule or remote copy is needed.",
+      "offHint": "When off, the backup copies sent from the production cluster are the recovery points.",
+      "off": "Off",
+      "every": "Every {{minutes}} min",
+      "minutes": "Interval (minutes)",
+      "minutesHint": "A disaster loses roughly up to this much data. If a sync takes longer than the interval, the next one starts as soon as it finishes.",
+      "bandwidth": "Speed limit (MiB/s)",
+      "bandwidthHint": "The limit for reading one VM from the production cluster. Leave empty for no limit.",
+      "keep": "Recovery points to keep",
+      "last": "Latest",
+      "lastHint": "How many of the latest to keep (1-24)",
+      "hourly": "Hourly",
+      "hourlyHint": "Before those, one per hour (0-24)",
+      "daily": "Daily",
+      "dailyHint": "Before those, one per day (0-12)",
+      "quiesce": "Briefly freeze guest file systems for each recovery point (VMs with the guest agent)"
+    },
+    "replica": {
+      "none": "Preparing the VMs to replicate. They appear here shortly.",
+      "newest": "Newest recovery point",
+      "points": "Recovery points",
+      "lastSync": "Last sync",
+      "ago": "{{time}} ago",
+      "count_one": "{{count}} point",
+      "count_other": "{{count}} points",
+      "took": "{{time}} · {{size}}",
+      "state": {
+        "ready": "Healthy",
+        "seeding": "First copy",
+        "retrying": "Retrying",
+        "failed": "Stopped",
+        "paused": "Paused",
+        "recovered": "Failed over"
+      },
+      "action": {
+        "sync": "Sync now",
+        "pause": "Pause",
+        "resume": "Resume replication"
+      },
+      "done": {
+        "sync": "Requested a sync of {{vm}}.",
+        "pause": "Paused replication of {{vm}}.",
+        "resume": "Resumed replication of {{vm}}."
+      },
+      "pointsOf": "Recovery points of {{vm}}",
+      "pointsHint": "Newest first. To recover from an older one, set 'Recovery point before' in a test or a disaster failover.",
+      "consistency": "Consistency",
+      "changed": "Changed data",
+      "level": {
+        "crash": "Crash-consistent",
+        "file-system": "File-system-consistent",
+        "app": "Application-consistent",
+        "stopped": "VM was off"
+      },
+      "suspicious": "Unusual change",
+      "overwriteTitle": "Resume replication of {{vm}}",
+      "overwriteDescription": "Deletes the VM recovered by the failover and replicates {{source}} over its disks again. Only the differences are sent.",
+      "overwriteImpact": "VM deleted on this cluster, with its disks overwritten: {{vm}}",
+      "overwriteConfirm": "Delete VM and resume",
+      "lose": "VMs that lose their recovery points and replica disks: {{vms}}",
+      "loseTitle": "Save {{name}}: recovery points will be deleted",
+      "loseDescription": "With this change these VMs are no longer replicated to the same place. Saving deletes their existing recovery points.",
+      "loseConfirm": "Delete points and save"
     }
   }
 }

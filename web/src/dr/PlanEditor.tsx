@@ -26,6 +26,7 @@ import {
   type VmDraft,
   WAITS,
 } from "@/dr/model";
+import { ReplicationFields } from "@/dr/ReplicationFields";
 import { VmPickerDialog } from "@/dr/VmPickerDialog";
 import type { RemoteView } from "@/remotes/remotes";
 import { useRouted } from "@/routing/routing";
@@ -230,6 +231,19 @@ export function PlanEditor({
         </section>
       )}
 
+      {shows("basics") && (
+        <section aria-labelledby={`${id}-replication`} className="flex flex-col gap-3">
+          <h2 id={`${id}-replication`} className="text-base font-semibold">
+            {t("dr.replication.title")}
+          </h2>
+          <ReplicationFields
+            value={draft.replication}
+            errors={Object.fromEntries(Object.entries(errors).map(([k, v]) => [k, t(v)]))}
+            onChange={(replication) => set({ replication })}
+          />
+        </section>
+      )}
+
       {shows("groups") && (
         <section aria-labelledby={`${id}-groups`} className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -266,6 +280,7 @@ export function PlanEditor({
                 readOnly={readOnly}
                 errors={errors}
                 pools={poolNames}
+                replication={draft.replication.on}
                 onChange={(patch) => setGroup(i, patch)}
                 onMove={(by) => set({ groups: moveGroup(draft.groups, i, by) })}
                 onRemove={() => set({ groups: draft.groups.filter((_, j) => j !== i) })}
@@ -335,6 +350,7 @@ export function GroupCard({
   readOnly,
   errors,
   pools,
+  replication,
   onChange,
   onMove,
   onRemove,
@@ -346,6 +362,8 @@ export function GroupCard({
   readOnly: boolean;
   errors: Errors;
   pools: string[];
+  /** 계획이 연속 복제한다(VM마다 뺄 수 있음) */
+  replication: boolean;
   onChange(patch: Partial<GroupDraft>): void;
   onMove(by: -1 | 1): void;
   onRemove(): void;
@@ -480,6 +498,7 @@ export function GroupCard({
                 at={`${at}.v${j}`}
                 errors={errors}
                 pools={pools}
+                replication={replication}
                 readOnly={readOnly}
                 onChange={(patch) => setVm(j, patch)}
                 onRemove={() => onChange({ vms: group.vms.filter((_, k) => k !== j) })}
@@ -506,6 +525,7 @@ function VmRow({
   at,
   errors,
   pools,
+  replication,
   readOnly,
   onChange,
   onRemove,
@@ -514,6 +534,7 @@ function VmRow({
   at: string;
   errors: Errors;
   pools: string[];
+  replication: boolean;
   readOnly: boolean;
   onChange(patch: Partial<VmDraft>): void;
   onRemove(): void;
@@ -579,6 +600,18 @@ function VmRow({
             {t("dr.edit.live")}
           </Label>
         </div>
+        {replication && (
+          <div className="flex items-center gap-2 self-center">
+            <Checkbox
+              id={`${id}-replicate`}
+              checked={vm.replicate}
+              onCheckedChange={(v) => onChange({ replicate: v === true })}
+            />
+            <Label htmlFor={`${id}-replicate`} className="text-xs">
+              {t("dr.replication.title")}
+            </Label>
+          </div>
+        )}
         {!readOnly && (
           <Button
             type="button"

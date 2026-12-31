@@ -615,7 +615,9 @@ function AlertLeafFields({ block: anyBlock, name }: { block: Block<AnyLeaf>; nam
           )}
         </div>
       )}
-      {(leaf.kind === "dr_rpo_exceeded" || leaf.kind === "dr_source_returned") && (
+      {(leaf.kind === "dr_rpo_exceeded" ||
+        leaf.kind === "dr_source_returned" ||
+        leaf.kind === "dr_replica_failed") && (
         <NamesField
           key={key("plans")}
           label={t("alerts.rules.plans")}

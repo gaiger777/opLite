@@ -341,7 +341,8 @@
     "share_not_ready": "아직 준비되지 않은 공유 폴더입니다.",
     "share_snapshot_exists": "같은 이름의 스냅샷이 이미 있습니다.",
     "share_state_not_savable": "공유 폴더를 사용하는 VM의 메모리는 스냅샷에 포함할 수 없습니다. 메모리를 제외하세요.",
-    "too_many_share_snapshots": "공유 폴더의 스냅샷은 예약으로 보관하는 것을 포함해 100개까지 생성할 수 있습니다."
+    "too_many_share_snapshots": "공유 폴더의 스냅샷은 예약으로 보관하는 것을 포함해 100개까지 생성할 수 있습니다.",
+    "replica_volume": "DR 계획의 연속 복제가 사용하는 디스크입니다. 삭제하려면 DR 계획에서 VM을 제거하거나 연속 복제를 비활성화하세요."
   },
   "nav": {
     "vms": "가상 머신",
@@ -744,7 +745,8 @@
       "node-restart": "{{target}} 서비스 재시작",
       "node-rollback-check": "{{target}} 이전 버전 복귀 확인",
       "node-standby": "{{target}} 대기 모드 전환",
-      "node-wake": "{{target}} 깨우기"
+      "node-wake": "{{target}} 깨우기",
+      "replica-recover": "복구 지점에서 {{target}} 복구"
     },
     "progress": {
       "copyingDisks": "디스크 복사 {{percent}}% ({{done}}/{{total}} GiB)",
@@ -1027,7 +1029,8 @@
       "vm-ft-disable": "무중단 이중화 비활성화",
       "vm-ft-protect": "무중단 이중화 시작",
       "vm-ft-test-failover": "무중단 이중화 장애 조치 테스트",
-      "vm-guest-agent-update": "게스트 에이전트 업데이트"
+      "vm-guest-agent-update": "게스트 에이전트 업데이트",
+      "replica-recover": "연속 복제에서 복구"
     },
     "took": "소요 시간",
     "filter": {
@@ -2524,7 +2527,8 @@
       "hasClones": "연결 복제의 기반입니다. 복제를 먼저 삭제하거나 평탄화하세요.",
       "vmRunning": "사용 중인 VM을 먼저 정지하세요.",
       "sharedPool": "공유 풀의 raw 볼륨만 공유할 수 있습니다.",
-      "sharedRunning": "사용 중인 VM을 먼저 모두 정지하세요."
+      "sharedRunning": "사용 중인 VM을 먼저 모두 정지하세요.",
+      "replica": "DR 계획의 연속 복제가 사용하는 디스크입니다. 삭제하려면 DR 계획에서 VM을 제거하거나 연속 복제를 비활성화하세요."
     },
     "base": "복제 원본(템플릿)",
     "flatten": "평탄화",
@@ -2567,7 +2571,8 @@
     "unshareDescription": "해제 후에는 VM 1개만 사용할 수 있습니다. 사용하는 VM은 모두 정지되어 있어야 합니다.",
     "sharedOn": "볼륨 {{name}}을(를) 공유합니다.",
     "sharedOff": "볼륨 {{name}}의 공유를 해제했습니다.",
-    "deleteWipe": "풀 {{pool}}의 설정에 따라 잔여 데이터를 완전 삭제한 후 볼륨을 삭제합니다({{mode}}). 백업은 유지됩니다."
+    "deleteWipe": "풀 {{pool}}의 설정에 따라 잔여 데이터를 완전 삭제한 후 볼륨을 삭제합니다({{mode}}). 백업은 유지됩니다.",
+    "replica": "연속 복제"
   },
   "uploads": {
     "open": "이미지 업로드",
@@ -5053,6 +5058,7 @@
       "dr_rpo_exceeded": "DR 복구 지점의 RPO 초과",
       "dr_run_failed": "DR 실행 실패",
       "dr_source_returned": "DR 장애 조치 후 운영 클러스터 복귀",
+      "dr_replica_failed": "DR 연속 복제 실패",
       "node_joined": "노드 합류",
       "node_unstable": "노드 불안정(리스 끊김 반복)",
       "ha_check_observed": "HA 검사 관찰: 예상 대응 기록",
@@ -5146,6 +5152,7 @@
       "dr_rpo_exceeded": "DR 복구 지점의 RPO 초과",
       "dr_run_failed": "DR 실행 실패",
       "dr_source_returned": "DR 운영 클러스터 복귀",
+      "dr_replica_failed": "DR 연속 복제 실패",
       "node_joined": "노드 합류",
       "node_unstable": "노드 불안정(리스 끊김 반복)",
       "ha_check_observed": "HA 검사 관찰 기록",

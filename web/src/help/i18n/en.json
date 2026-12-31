@@ -733,6 +733,18 @@
         "trust": "Host trust",
         "secrets": "Sealed secrets",
         "note": "Lockdown turns SSH off. Strict mode blocks the server console login as well."
+      },
+      "drReplication": {
+        "alt": "Continuous replication: changed data of the production VM is sent to this cluster at each interval as recovery points, which are used for tests and failovers.",
+        "vm": "Production VM",
+        "changed": "changes only",
+        "points": "Recovery points",
+        "pointsSub": "disks on this cluster",
+        "test": "Test",
+        "testSub": "starts from a copy",
+        "failover": "Failover",
+        "failoverSub": "reverts and starts",
+        "note": "The shorter the interval, the less data a disaster loses."
       }
     },
     "pools": {
@@ -1328,7 +1340,7 @@
     "dr": {
       "page": {
         "what": "A DR (disaster recovery) plan is the running order for starting a production site's VMs on this cluster when that whole site is lost.",
-        "how": "The production cluster keeps sending backup copies here (remote replication). A failover goes through the boot groups in order: for each group it restores the VMs from the newest copies (networks and IPs changed to suit this site) and starts them. The next group's restore begins after the previous group finishes.\nTest: starts them on test networks that cannot reach production, then cleans up.\nPlanned migration: stops the production VMs and moves up to a last backup (no data lost).\nDisaster failover: when production is already down, starts from the newest copies.",
+        "how": "Recovery points come from continuous replication (this cluster pulls the changed data every few minutes) or from the backup copies that the production cluster sends (remote replication). A failover goes through the boot groups in order: for each group it restores the VMs from the newest copies (networks and IPs changed to suit this site) and starts them. The next group's restore begins after the previous group finishes.\nTest: starts them on test networks that cannot reach production, then cleans up.\nPlanned migration: stops the production VMs and moves up to a last backup (no data lost).\nDisaster failover: when production is already down, starts from the newest copies.",
         "when": "Test about once a month and note how long it takes (RTO).",
         "diagram": "replicationDr",
         "caution": "After a disaster failover, the same VM may run in both places once production comes back. Make sure the production VMs are stopped (fenced).",
@@ -1336,7 +1348,7 @@
       },
       "source": {
         "what": "The production cluster the VMs run on now.",
-        "how": "It must be registered as a remote cluster and send backup copies here (remote replication of a backup schedule).",
+        "how": "It must be registered as a remote cluster. With continuous replication this cluster pulls the data; without it, the production cluster must send backup copies here (remote replication of a backup schedule).",
         "diagram": "replicationDr"
       },
       "rpo": {
@@ -1356,6 +1368,14 @@
         "what": "The condition for moving on to the next group.",
         "how": "VM running: the VM is powered on.\nGuest agent answers: the OS is up and its guest agent replies.\nGuest reports its IP: the network is up too (the surest).",
         "caution": "VMs without a guest agent can only use 'VM running'."
+      },
+      "replication": {
+        "what": "Continuous replication copies only the changed data of production VMs to this cluster at a short interval.",
+        "how": "The whole disks are copied once, then only the changes at each interval. Every sync creates a recovery point of that moment.\nTest: starts a VM from a copy of a recovery point on an isolated network. The copy takes time in proportion to the disk size, and replication continues meanwhile.\nFailover: the disks are not copied but reverted to the recovery point, so VMs start right away.\nUp to 5 older recovery points stay as snapshots of the recovered VM, so you can go further back if the data was already damaged.",
+        "when": "Use it for VMs where a daily backup is not enough and the loss must stay within minutes. It does not replace backups: keep backups of important VMs as well.",
+        "example": "Interval 5 minutes, latest 6 and hourly 24: go back in 5-minute steps for the last half hour and in hourly steps for a day.",
+        "caution": "Deleting the production VM does not delete the recovery points, but deleting this plan does.",
+        "diagram": "drReplication"
       }
     },
     "drRun": {

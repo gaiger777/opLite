@@ -341,7 +341,8 @@
     "share_not_ready": "This shared folder is not ready yet.",
     "share_snapshot_exists": "A snapshot with this name already exists.",
     "share_state_not_savable": "The memory of a VM that uses shared folders cannot be part of a snapshot. Leave the memory out.",
-    "too_many_share_snapshots": "A shared folder can have at most 100 snapshots, including the ones its schedule keeps."
+    "too_many_share_snapshots": "A shared folder can have at most 100 snapshots, including the ones its schedule keeps.",
+    "replica_volume": "Continuous replication of a DR plan uses this disk. To delete it, remove the VM from the DR plan or turn off its replication."
   },
   "nav": {
     "vms": "Virtual machines",
@@ -744,7 +745,8 @@
       "node-restart": "Restart the service on {{target}}",
       "node-rollback-check": "Check going back a version on {{target}}",
       "node-standby": "Put {{target}} in standby",
-      "node-wake": "Wake {{target}}"
+      "node-wake": "Wake {{target}}",
+      "replica-recover": "Recover {{target}} from a replication point"
     },
     "progress": {
       "copyingDisks": "Copying disks {{percent}}% ({{done}}/{{total}} GiB)",
@@ -1027,7 +1029,8 @@
       "vm-ft-disable": "Turn off fault tolerance",
       "vm-ft-protect": "Start fault tolerance",
       "vm-ft-test-failover": "Test fault tolerance failover",
-      "vm-guest-agent-update": "Update guest agent"
+      "vm-guest-agent-update": "Update guest agent",
+      "replica-recover": "Recovery from replication"
     },
     "took": "Took",
     "filter": {
@@ -2524,7 +2527,8 @@
       "hasClones": "It is the base of linked clones. Delete or flatten them first.",
       "vmRunning": "Stop the VM using it first.",
       "sharedPool": "Only raw volumes in a shared pool can be shared.",
-      "sharedRunning": "Stop every VM that uses it first."
+      "sharedRunning": "Stop every VM that uses it first.",
+      "replica": "Continuous replication of a DR plan uses this disk. To delete it, remove the VM from the DR plan or turn off its replication."
     },
     "base": "Clone source (template)",
     "flatten": "Flatten",
@@ -2567,7 +2571,8 @@
     "unshareDescription": "Only one VM may use the volume afterwards. Every VM that uses it must be stopped.",
     "sharedOn": "Volume {{name}} is shared.",
     "sharedOff": "Volume {{name}} is no longer shared.",
-    "deleteWipe": "Pool {{pool}} wipes leftover data before deleting it ({{mode}}). Backups are kept."
+    "deleteWipe": "Pool {{pool}} wipes leftover data before deleting it ({{mode}}). Backups are kept.",
+    "replica": "Replica"
   },
   "uploads": {
     "open": "Upload image",
@@ -5053,6 +5058,7 @@
       "dr_rpo_exceeded": "DR recovery point over RPO",
       "dr_run_failed": "DR run failed",
       "dr_source_returned": "Source cluster back after a DR failover",
+      "dr_replica_failed": "DR replication failing",
       "node_joined": "Node joined",
       "node_unstable": "Node unstable (repeated lease losses)",
       "ha_check_observed": "HA check observed: would have acted",
@@ -5146,6 +5152,7 @@
       "dr_rpo_exceeded": "DR recovery point over RPO",
       "dr_run_failed": "DR run failed",
       "dr_source_returned": "DR source cluster back",
+      "dr_replica_failed": "DR replication failing",
       "node_joined": "Node joined",
       "node_unstable": "Node unstable (repeated lease losses)",
       "ha_check_observed": "HA check observation",

@@ -29,6 +29,7 @@ const ALLOWED: Record<string, number> = {
   "/src/cpu/ClusterCpuSection.tsx": 1, // 설정 › CPU 기준선의 노드별 표
   "/src/security-groups/SecurityGroupPage.tsx": 1, // 방화벽 그룹 상세의 규칙
   "/src/dr/PlanPage.tsx": 2, // DR 계획 상세: 보호 상태·VM 차례
+  "/src/dr/Replicas.tsx": 2, // DR 계획 상세: 연속 복제와 그 복구 지점(대화상자, 계획 196)
   "/src/imports/ImportPage.tsx": 2, // 가져오기 상세: 디스크·NIC
   "/src/declarative/ApplySetPage.tsx": 2, // YAML 묶음 상세: 비교·대상
   "/src/vmware/MigrationPage.tsx": 1, // VMware 이전 하나의 VM(고르기는 화면이 가짐 — 실패한 것은 고른 채 남김)

@@ -107,7 +107,9 @@ export function initialDisk(): DiskValues {
 /** 붙지 않은 디스크 볼륨(ISO·다른 VM의 디스크는 뺀다) — 가져오는 중인 것도 보이되 고를 수 없다 */
 export function diskVolumes(volumes: readonly Volume[]): Volume[] {
   return volumes
-    .filter((v) => (v.spec.content ?? "disk") === "disk" && !v.status.attached_to)
+    .filter(
+      (v) => (v.spec.content ?? "disk") === "disk" && !v.status.attached_to && !v.spec.replica_of,
+    )
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 

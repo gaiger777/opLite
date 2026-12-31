@@ -44,10 +44,13 @@ interface Values {
   encrypt: string | null;
 }
 
-/** 복사 원본이 될 수 있는 볼륨: 준비된 디스크 볼륨(ISO 아님) */
+/** 복사 원본이 될 수 있는 볼륨: 준비된 디스크 볼륨(ISO·연속 복제의 디스크 아님) */
 export function copySources(volumes: readonly Volume[]): Volume[] {
   return volumes
-    .filter((v) => v.status.phase === "ready" && (v.spec.content ?? "disk") === "disk")
+    .filter(
+      (v) =>
+        v.status.phase === "ready" && (v.spec.content ?? "disk") === "disk" && !v.spec.replica_of,
+    )
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 

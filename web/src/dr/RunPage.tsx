@@ -359,7 +359,9 @@ function RunView({ run }: { run: DrRun }) {
                         )}
                         {s.backup && (
                           <span className="text-xs text-muted-foreground">
-                            {t("dr.run.from", { backup: s.backup })}
+                            {s.kind === "replica"
+                              ? t("dr.run.fromReplica")
+                              : t("dr.run.from", { backup: s.backup })}
                           </span>
                         )}
                         {s.task && (

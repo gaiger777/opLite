@@ -402,6 +402,9 @@ export function FailoverDialog({
               <span className="font-medium">{t(`dr.failover.modes.${m}`)}</span>
               <span className="text-xs text-muted-foreground">
                 {t(`dr.failover.modeHint.${m}`)}
+                {m === "planned" &&
+                  plan.spec.replication &&
+                  ` ${t("dr.failover.modeHint.plannedReplicated")}`}
               </span>
             </span>
           </label>
@@ -571,6 +574,11 @@ export function ReprotectDialog({ plan, onClose }: { plan: RecoveryPlan; onClose
         toast.success(t("dr.reprotect.done", { job: jobName }));
       }}
     >
+      {plan.spec.replication && (
+        <p role="status" className="rounded-md border px-3 py-2 text-sm">
+          {t("dr.reprotect.replicated", { source: plan.spec.source })}
+        </p>
+      )}
       <RemoteTargetFields
         id={`${id}-target`}
         label={t("dr.reprotect.remote")}

@@ -10,6 +10,7 @@ import type {
   OnTimeout,
   RecoveryPlanSpec,
   VmProtection,
+  VmReplica,
 } from "@/dr/api";
 
 /** 서버 `dr.rs`의 한도 */
@@ -43,8 +44,23 @@ export interface IpDraft {
   dns: string;
 }
 
+/** 연속 복제(계획 196). 끄면(`on`) 나머지 칸은 화면에만 남는다. */
+export interface ReplicationDraft {
+  on: boolean;
+  /** 간격(분, 소수 가능) */
+  minutes: string;
+  last: string;
+  hourly: string;
+  daily: string;
+  /** 운영 쪽에서 읽는 속도 상한(MiB/s, 비면 없음) */
+  bandwidth: string;
+  quiesce: boolean;
+}
+
 export interface VmDraft {
   vm: string;
+  /** 계획이 연속 복제할 때 이 VM도 복제하는지 */
+  replicate: boolean;
   pool: string;
   node: string;
   live: boolean;
@@ -73,6 +89,7 @@ export interface Draft {
   /** RPO 목표(시간, 소수 가능, 0 = 끔) */
   rpoHours: string;
   onTimeout: OnTimeout;
+  replication: ReplicationDraft;
   networks: Pair[];
   securityGroups: Pair[];
   testNetworks: Pair[];
@@ -97,7 +114,20 @@ export function newGroup(name: string): GroupDraft {
 }
 
 export function newVm(vm: string): VmDraft {
-  return { vm, pool: "", node: "", live: false, sourceBackupPool: "", ip: [] };
+  return { vm, replicate: true, pool: "", node: "", live: false, sourceBackupPool: "", ip: [] };
+}
+
+/** 끈 계획은 서버 기본값(간격 5분, 최근 6·시간별 24)에서 시작한다. */
+export function toReplication(r: RecoveryPlanSpec["replication"]): ReplicationDraft {
+  return {
+    on: !!r,
+    minutes: String((r?.interval_secs ?? 300) / 60),
+    last: String(r?.keep?.last ?? 6),
+    hourly: String(r?.keep?.hourly ?? 24),
+    daily: String(r?.keep?.daily ?? 0),
+    bandwidth: r?.bandwidth_mib ? String(r.bandwidth_mib) : "",
+    quiesce: r?.quiesce ?? true,
+  };
 }
 
 export function newIp(nic: number): IpDraft {
@@ -114,6 +144,7 @@ export function emptyDraft(): Draft {
     sourceBackupPool: "",
     rpoHours: String(DEFAULT_RPO_SECS / 3600),
     onTimeout: "continue",
+    replication: toReplication(undefined),
     networks: [],
     securityGroups: [],
     testNetworks: [],
@@ -133,6 +164,7 @@ export function toDraft(name: string, spec: RecoveryPlanSpec): Draft {
     sourceBackupPool: spec.source_backup_pool ?? "",
     rpoHours: String(spec.rpo_target_secs / 3600),
     onTimeout: spec.on_timeout ?? "continue",
+    replication: toReplication(spec.replication),
     networks: pairs(spec.networks),
     securityGroups: pairs(spec.security_groups),
     testNetworks: pairs(spec.test_networks),
@@ -144,6 +176,7 @@ export function toDraft(name: string, spec: RecoveryPlanSpec): Draft {
       delay: String(g.delay_secs),
       vms: g.vms.map((v) => ({
         vm: v.vm,
+        replicate: v.replicate ?? true,
         pool: v.pool ?? "",
         node: v.node ?? "",
         live: v.live ?? false,
@@ -178,6 +211,20 @@ export function toSpec(draft: Draft): RecoveryPlanSpec {
     source_backup_pool: opt(draft.sourceBackupPool),
     rpo_target_secs: Math.round(Number(draft.rpoHours) * 3600),
     on_timeout: draft.onTimeout,
+    replication: draft.replication.on
+      ? {
+          interval_secs: Math.round(Number(draft.replication.minutes) * 60),
+          keep: {
+            last: Number(draft.replication.last),
+            hourly: Number(draft.replication.hourly),
+            daily: Number(draft.replication.daily),
+          },
+          bandwidth_mib: draft.replication.bandwidth.trim()
+            ? Number(draft.replication.bandwidth)
+            : undefined,
+          quiesce: draft.replication.quiesce,
+        }
+      : undefined,
     networks: map(draft.networks),
     security_groups: map(draft.securityGroups),
     test_networks: map(draft.testNetworks),
@@ -188,6 +235,7 @@ export function toSpec(draft: Draft): RecoveryPlanSpec {
       delay_secs: Number(g.delay),
       vms: g.vms.map((v) => ({
         vm: v.vm,
+        replicate: v.replicate ? undefined : false,
         pool: opt(v.pool),
         node: opt(v.node),
         live: v.live || undefined,
@@ -229,7 +277,7 @@ function intIn(text: string, min: number, max: number): boolean {
 }
 
 /**
- * 초안 검사. 칸 → 오류 번역 키(`dr.invalid.*`). 칸 이름: `name`, `source`, `pool`, `sourceBackupPool`, `rpo`, `groups`, `g{i}.name`,
+ * 초안 검사. 칸 → 오류 번역 키(`dr.invalid.*`). 칸 이름: `name`, `source`, `pool`, `sourceBackupPool`, `rpo`, `rep.*`(연속 복제), `groups`, `g{i}.name`,
  * `g{i}.timeout`, `g{i}.delay`, `g{i}.vms`, `g{i}.v{j}.pool`·`.sourceBackupPool`·`.ip{k}`, `vms`(겹침), 맵 줄 `net{i}`·`sg{i}`·`tnet{i}`(네트워크·보안 그룹·시험 네트워크).
  */
 export function validate(draft: Draft, isNew: boolean): Record<string, string> {
@@ -254,6 +302,25 @@ export function validate(draft: Draft, isNew: boolean): Record<string, string> {
     rpo * 3600 > MAX_RPO_SECS
   ) {
     errors.rpo = "dr.invalid.rpo";
+  }
+  if (draft.replication.on) {
+    const r = draft.replication;
+    const minutes = Number(r.minutes);
+    if (r.minutes.trim() === "" || !(minutes >= 1 && minutes <= 1440)) {
+      errors["rep.minutes"] = "dr.invalid.interval";
+    }
+    if (!intIn(r.last, 1, 24)) {
+      errors["rep.last"] = "dr.invalid.keepLast";
+    }
+    if (!intIn(r.hourly, 0, 24)) {
+      errors["rep.hourly"] = "dr.invalid.keepHourly";
+    }
+    if (!intIn(r.daily, 0, 12)) {
+      errors["rep.daily"] = "dr.invalid.keepDaily";
+    }
+    if (r.bandwidth.trim() && !intIn(r.bandwidth, 1, 100_000)) {
+      errors["rep.bandwidth"] = "dr.invalid.bandwidth";
+    }
   }
   if (draft.groups.length === 0 || draft.groups.length > MAX_GROUPS) {
     errors.groups = "dr.invalid.groups";
@@ -576,6 +643,31 @@ export const RUN_TONE: Record<DrRunState, Tone> = {
   failed: "danger",
   cancelled: "neutral",
 };
+
+export type ReplicaState = "recovered" | "paused" | "failed" | "retrying" | "seeding" | "ready";
+
+export const REPLICA_TONE: Record<ReplicaState, Tone> = {
+  recovered: "info",
+  paused: "neutral",
+  failed: "danger",
+  retrying: "warning",
+  seeding: "info",
+  ready: "success",
+};
+
+/** 복제 하나의 상태. 회차가 실패하는 동안은 첫 복제든 아니든 재시도 중이다. */
+export function replicaState({ spec, status }: VmReplica): ReplicaState {
+  if (status.phase === "recovered") {
+    return "recovered";
+  }
+  if (spec.paused) {
+    return "paused";
+  }
+  if (status.phase === "failed") {
+    return "failed";
+  }
+  return status.failures > 0 ? "retrying" : status.phase;
+}
 
 export const PHASE_TONE: Record<DrPhase, Tone> = {
   pending: "neutral",

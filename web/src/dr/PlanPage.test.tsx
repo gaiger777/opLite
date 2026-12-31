@@ -38,6 +38,7 @@ function setup() {
         items: [run({ status: { state: "partial", rto_secs: 754 } })],
       }),
     ),
+    http.get(apiUrl("/dr-replicas"), () => HttpResponse.json({ revision: 1, items: [] })),
     http.get(apiUrl("/remotes"), () => HttpResponse.json({ revision: 1, items: [remote("prod")] })),
     http.get(apiUrl("/remotes/prod/api/vms"), () =>
       HttpResponse.json({ revision: 1, items: [vm("app1", "running")] }),
@@ -280,10 +281,10 @@ it("asks for the plan name before a failover and warns about disaster mode", asy
   const confirm = within(dialog).getByRole("button", { name: "Fail over" });
   expect(confirm).toBeDisabled();
   expect(
-    within(dialog).queryByText(/after its last replicated backup is lost/),
+    within(dialog).queryByText(/after the last recovery point is lost/),
   ).not.toBeInTheDocument();
   await user.click(within(dialog).getByRole("radio", { name: /Disaster/ }));
-  expect(within(dialog).getByText(/after its last replicated backup is lost/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/after the last recovery point is lost/)).toBeInTheDocument();
   await user.type(within(dialog).getByLabelText(/Type/), "web-tie");
   expect(confirm).toBeDisabled();
   await user.type(within(dialog).getByLabelText(/Type/), "r");

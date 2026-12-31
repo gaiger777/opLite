@@ -48,6 +48,8 @@ export const VIEW_KINDS = [
   // 계획 76: 복구 계획(보호 상태는 리더가 status에 쓴다)과 DR 실행(엔진이 진행을 쓴다)
   "recovery-plan",
   "dr-run",
+  // 계획 196: 연속 복제(에이전트가 회차마다 status에 쓴다)
+  "vm-replica",
   // 계획 107: 네트워크 영역(노드 준비·네트워크 수는 서버가 셈한 보기)
   "network-zone",
   // 계획 108: 복구 시험(스케줄러가 시도의 진행을 status에 쓴다)
@@ -92,6 +94,7 @@ export const REFRESH_ON: Partial<Record<ViewKind | WatchKind, readonly (readonly
   // 실행이 바뀌면 계획의 지금 실행·마지막 시험과 보고도 바뀐다.
   "recovery-plan": [["dr-plans"]],
   "dr-run": [["dr-runs"], ["dr-plans"]],
+  "vm-replica": [["dr-replicas"]],
   // VM 내보내기(계획 72)는 watch 종류가 아니다 — 내보내기·지우기 Task가 바뀌면 목록을 다시 읽는다.
   // 업데이트 묶음의 "준비 중"은 준비 Task에서 온다(계획 152).
   task: [["vm-exports"], ["update-bundles"]],

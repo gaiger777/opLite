@@ -657,6 +657,7 @@ export function subjectOf(kind: LeafKind): Subject {
     case "dr_rpo_exceeded":
     case "dr_run_failed":
     case "dr_source_returned":
+    case "dr_replica_failed":
       return "recovery_plan";
   }
 }
@@ -723,6 +724,7 @@ export const TREE_KINDS = [
   "recovery_check_failed",
   "dr_rpo_exceeded",
   "dr_source_returned",
+  "dr_replica_failed",
   ...HW_KINDS,
 ] as const satisfies readonly LeafKind[];
 

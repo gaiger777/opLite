@@ -56,6 +56,7 @@ export const CONDITION_KINDS: readonly ConditionKind[] = [
   "dr_rpo_exceeded",
   "dr_run_failed",
   "dr_source_returned",
+  "dr_replica_failed",
   // 용량(계획 81 §3.7) — 리더가 HA 대비 판정과 용량 예측으로 평가한다.
   "ha_capacity_insufficient",
   "capacity_runway",
@@ -119,8 +120,13 @@ export function isEvent(kind: ConditionKind): boolean {
 /** DR 조건(서버 `AlertCondition::is_dr`) — 노드·VM이 아니라 복구 계획(`plans`, 비면 모두)으로 거른다. */
 export function isDr(
   kind: ConditionKind,
-): kind is "dr_rpo_exceeded" | "dr_run_failed" | "dr_source_returned" {
-  return kind === "dr_rpo_exceeded" || kind === "dr_run_failed" || kind === "dr_source_returned";
+): kind is "dr_rpo_exceeded" | "dr_run_failed" | "dr_source_returned" | "dr_replica_failed" {
+  return (
+    kind === "dr_rpo_exceeded" ||
+    kind === "dr_run_failed" ||
+    kind === "dr_source_returned" ||
+    kind === "dr_replica_failed"
+  );
 }
 
 /**
@@ -383,7 +389,8 @@ export function conditionFields(c: AlertCondition): Partial<RuleForm> {
     ...(c.kind === "node_link_down" && { ports: c.ports ?? "", role: c.role ?? "uplink" }),
     ...((c.kind === "dr_rpo_exceeded" ||
       c.kind === "dr_run_failed" ||
-      c.kind === "dr_source_returned") && {
+      c.kind === "dr_source_returned" ||
+      c.kind === "dr_replica_failed") && {
       plans: (c.plans ?? []).join(", "),
     }),
     ...(c.kind === "ha_capacity_insufficient" && { haLevel: c.level ?? "insufficient" }),
@@ -534,7 +541,8 @@ export function conditionOf(form: RuleForm): AlertCondition {
     }
     case "dr_rpo_exceeded":
     case "dr_run_failed":
-    case "dr_source_returned": {
+    case "dr_source_returned":
+    case "dr_replica_failed": {
       const plans = splitNames(form.plans);
       return plans.length > 0 ? { kind: form.kind, plans } : { kind: form.kind };
     }

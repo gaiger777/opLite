@@ -75,6 +75,8 @@ const FIXTURES: Record<string, string> = {
     '{"enabled":true,"condition":{"kind":"dr_run_failed"},"for_secs":0,"severity":"warning","targets":[],"repeat_secs":14400,"send_resolved":true}',
   dr_source_returned:
     '{"enabled":true,"condition":{"kind":"dr_source_returned"},"for_secs":300,"severity":"warning","targets":[],"repeat_secs":14400,"send_resolved":true}',
+  dr_replica_failed:
+    '{"enabled":true,"condition":{"kind":"dr_replica_failed"},"for_secs":300,"severity":"warning","targets":[],"repeat_secs":14400,"send_resolved":true}',
   ha_capacity_insufficient:
     '{"enabled":true,"condition":{"kind":"ha_capacity_insufficient","level":"insufficient"},"for_secs":300,"severity":"warning","targets":[],"repeat_secs":14400,"send_resolved":true}',
   capacity_runway:

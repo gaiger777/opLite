@@ -11,7 +11,7 @@ import { toast } from "sonner";
 
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
-import type { Network, Node, StoragePool } from "@/api/types";
+import type { Network, Node, StoragePool, Vm } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { Field } from "@/components/Field";
 import { Button } from "@/components/ui/button";
@@ -39,6 +39,7 @@ import {
   WAITS,
 } from "@/dr/model";
 import { GroupCard, MapTable } from "@/dr/PlanEditor";
+import { ReplicationFields } from "@/dr/ReplicationFields";
 import { warnAlerts } from "@/dr/parts";
 import { formatTime } from "@/lib/format";
 import type { RemoteView } from "@/remotes/remotes";
@@ -52,6 +53,8 @@ export interface PlanValues extends Draft {
   sourceAuto: boolean;
   /** 복구 풀이 여유 가장 큰 풀이다 */
   poolAuto: boolean;
+  /** 지우고 그 디스크에 복제를 받을, 이 클러스터에 남은 같은 이름의 VM(되돌리기, 계획 196) */
+  overwrite: string[];
 }
 
 export interface PlanWorld {
@@ -68,11 +71,23 @@ export interface PlanWorld {
   plans: readonly RecoveryPlan[];
   /** DR 계획을 모르는 노드(옛 판) */
   old: readonly string[];
+  /** 이 클러스터의 VM */
+  vms: readonly Vm[];
 }
 
 type Ctx = CreateCtx<PlanWorld>;
 type P = PickerProps<PlanValues, PlanWorld>;
-export type PlanRequest = { name: string; spec: RecoveryPlanSpec };
+/** `overwrite_vms`는 본문이 아니라 질의로 보낸다. */
+export type PlanRequest = { name: string; spec: RecoveryPlanSpec; overwrite_vms?: string };
+
+/** 계획이 복제하는 VM 가운데 같은 이름의 VM이 이 클러스터에 있는 것 */
+export function sameNamed(v: PlanValues, w: PlanWorld): Vm[] {
+  if (!v.replication.on) {
+    return [];
+  }
+  const names = new Set(v.groups.flatMap((g) => g.vms.filter((x) => x.replicate).map((x) => x.vm)));
+  return w.vms.filter((vm) => names.has(vm.name));
+}
 
 /** 원천에서 이름: `<원천>-dr`(겹치지 않게), 원천이 없으면 `dr-plan` */
 export function planName(source: string, plans: readonly string[]): string {
@@ -94,6 +109,7 @@ export function initialPlan(w: PlanWorld): PlanValues {
     nameAuto: true,
     sourceAuto: source !== "",
     poolAuto: pool !== "",
+    overwrite: [],
   };
 }
 
@@ -113,6 +129,7 @@ export function planFrom(plan: RecoveryPlan, w: PlanWorld): PlanValues {
     nameAuto: false,
     sourceAuto: false,
     poolAuto: false,
+    overwrite: [],
   };
 }
 
@@ -124,6 +141,9 @@ export function panelOf(key: string): string {
   }
   if (key === "groups" || key === "vms") {
     return "g0";
+  }
+  if (key.startsWith("rep.")) {
+    return "replication";
   }
   if (/^net\d/.test(key)) {
     return "networks";
@@ -156,6 +176,16 @@ export function planProblems(v: PlanValues, w: PlanWorld): Problem[] {
       at: "tests",
       key: `dr.edit.notIsolated.${issue}`,
       values: { n: Number(i) + 1 },
+      level: "warn",
+      source: "browser",
+    });
+  }
+  const blocked = sameNamed(v, w).filter((vm) => !v.overwrite.includes(vm.name));
+  if (blocked.length > 0) {
+    out.push({
+      at: "reuse",
+      key: "dr.create.sameName",
+      values: { vms: blocked.map((vm) => vm.name).join(", ") },
       level: "warn",
       source: "browser",
     });
@@ -394,6 +424,60 @@ function RecoveryPicker({ v, choose, tried }: P) {
   );
 }
 
+function ReplicationPicker({ v, choose, tried }: P) {
+  const [replication, setReplication] = useState(v.replication);
+  const { t } = useTranslation();
+  const errors =
+    tried || replication !== v.replication ? validate({ ...v, replication }, true) : {};
+  return (
+    <PickerForm onApply={() => choose({ ...v, replication })}>
+      <ReplicationFields
+        value={replication}
+        errors={Object.fromEntries(Object.entries(errors).map(([k, x]) => [k, t(x)]))}
+        onChange={setReplication}
+      />
+    </PickerForm>
+  );
+}
+
+/** 되돌리기: 이 클러스터에 남은 옛 VM을 지우고 그 디스크에 이어 받는다. 켜진 VM은 고를 수 없다. */
+function ReusePicker({ v, ctx, choose }: P) {
+  const { t } = useTranslation();
+  const [chosen, setChosen] = useState(v.overwrite);
+  const list = sameNamed(v, ctx.world);
+  const stopped = list.filter((vm) => vm.status.phase === "stopped");
+  const running = list.filter((vm) => vm.status.phase !== "stopped");
+  return (
+    <PickerForm
+      applyLabel={chosen.length > 0 ? t("dr.create.reuseApply") : undefined}
+      onApply={() => choose({ ...v, overwrite: chosen })}
+    >
+      <p className="text-sm">{t("dr.create.reuseHint", { source: v.source })}</p>
+      {stopped.length > 0 && (
+        <MultiPick
+          label={t("dr.create.reuse")}
+          items={stopped.map((vm) => ({ id: vm.name, label: vm.name }))}
+          value={chosen}
+          onChange={setChosen}
+        />
+      )}
+      {running.length > 0 && (
+        <p className="text-xs text-warning-fg">
+          {t("dr.create.reuseRunning", { vms: running.map((vm) => vm.name).join(", ") })}
+        </p>
+      )}
+      {chosen.length > 0 && (
+        <p
+          role="alert"
+          className="rounded-md border border-danger bg-danger-soft px-3 py-2 text-sm text-danger-fg"
+        >
+          {t("dr.create.reuseWarning", { vms: chosen.join(", ") })}
+        </p>
+      )}
+    </PickerForm>
+  );
+}
+
 /** 그룹 차례(설계 §4.3 꼴 5): 끌어 놓기·위아래 단추 — 위가 먼저 켜진다 */
 function OrderPicker({ v, set }: P) {
   const { t } = useTranslation();
@@ -573,6 +657,7 @@ function GroupPicker({ i, p }: { i: number; p: P }) {
           readOnly={false}
           errors={errors}
           pools={ctx.world.pools.map((x) => x.name).sort()}
+          replication={v.replication.on}
           onChange={setGroup}
           onMove={(by) => choose({ ...v, groups: moveGroup(v.groups, i, by) })}
           onRemove={() => choose({ ...v, groups: v.groups.filter((_, j) => j !== i) })}
@@ -779,10 +864,30 @@ export function planSpecOf(
         picker: (p) => <RecoveryPicker {...p} />,
       },
       {
+        id: "replication",
+        title: t("dr.replication.title"),
+        wide: true,
+        at: { col: 3, row: 3 },
+        summary: (v) =>
+          v.replication.on
+            ? t("dr.replication.every", { minutes: v.replication.minutes })
+            : t("dr.replication.off"),
+        picker: (p) => <ReplicationPicker {...p} />,
+      },
+      {
+        id: "reuse",
+        title: t("dr.create.reuse"),
+        wide: true,
+        at: { col: 3, row: 8 },
+        visible: (v, ctx) => sameNamed(v, ctx.world).length > 0,
+        summary: (v) => v.overwrite.join(", ") || t("dr.create.reuseNone"),
+        picker: (p) => <ReusePicker {...p} />,
+      },
+      {
         id: "order",
         title: t("dr.create.order"),
         wide: true,
-        at: { col: 3, row: 6 },
+        at: { col: 3, row: 7 },
         visible: (v) => v.groups.length > 1,
         summary: (v) =>
           v.groups.map((g, i) => g.name || t("dr.edit.groupN", { n: i + 1 })).join(" › "),
@@ -792,7 +897,7 @@ export function planSpecOf(
         id: "networks",
         title: t("dr.edit.networks"),
         wide: true,
-        at: { col: 3, row: 3 },
+        at: { col: 3, row: 4 },
         summary: (v) => mapSummary(t, v.networks),
         picker: (p) => <MapPicker p={p} which="networks" />,
       },
@@ -800,7 +905,7 @@ export function planSpecOf(
         id: "sgs",
         title: t("dr.edit.securityGroups"),
         wide: true,
-        at: { col: 3, row: 4 },
+        at: { col: 3, row: 5 },
         summary: (v) => mapSummary(t, v.securityGroups),
         picker: (p) => <MapPicker p={p} which="securityGroups" />,
       },
@@ -808,7 +913,7 @@ export function planSpecOf(
         id: "tests",
         title: t("dr.edit.testNetworks"),
         wide: true,
-        at: { col: 3, row: 5 },
+        at: { col: 3, row: 6 },
         summary: (v) => mapSummary(t, v.testNetworks),
         picker: (p) => <MapPicker p={p} which="testNetworks" />,
       },
@@ -817,10 +922,25 @@ export function planSpecOf(
     ],
     links: Array.from({ length: MAX_GROUPS - 1 }, (_, i) => ({ from: `g${i}`, to: `g${i + 1}` })),
     problems: (v, ctx) => planProblems(v, ctx.world),
-    request: (v) => ({ name: v.name, spec: toSpec(v) }),
-    submit: async (body) => {
+    request: (v, ctx) => {
+      // 고른 뒤에 계획에서 뺀 VM은 보내지 않는다.
+      const names = sameNamed(v, ctx.world).map((vm) => vm.name);
+      const overwrite = v.overwrite.filter((name) => names.includes(name));
+      return {
+        name: v.name,
+        spec: toSpec(v),
+        ...(overwrite.length > 0 && { overwrite_vms: overwrite.join(",") }),
+      };
+    },
+    mask: ({ name, spec }) => ({ name, spec }),
+    submit: async ({ overwrite_vms, ...body }) => {
       try {
-        const plan = await call(api.POST("/dr-plans", { body }));
+        const plan = await call(
+          api.POST("/dr-plans", {
+            body,
+            params: { query: overwrite_vms ? { overwrite_vms } : {} },
+          }),
+        );
         toast.success(t("dr.edit.created", { name: plan.name }));
         warnAlerts(t, plan.warnings);
         await onCreated(plan);

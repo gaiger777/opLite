@@ -147,32 +147,38 @@ export function VolumesPage() {
     // 만드는 중인 볼륨은 서버가 크기를 바꾸지 않는다(volume_not_ready).
     // 템플릿의 디스크는 크기를 바꾸거나 지울 수 없다(배포 때 크기를 준다).
     const ofTemplate = vm !== undefined && isTemplate(vm);
+    const replica = volume.spec.replica_of !== undefined;
     const resizeReason = !ready
       ? "volumes.reason.notReady"
-      : isIso(volume)
-        ? "volumes.reason.iso"
-        : ofTemplate
-          ? "volumes.reason.template"
-          : null;
+      : replica
+        ? "volumes.reason.replica"
+        : isIso(volume)
+          ? "volumes.reason.iso"
+          : ofTemplate
+            ? "volumes.reason.template"
+            : null;
     // 서버는 VM이 쓰거나 아직 만드는 볼륨을 지우지 않는다. VM 목록을 다 읽어야 안다.
     const deleteReason = !ready
       ? "volumes.reason.notReady"
-      : !vms.isSuccess
-        ? "volumes.reason.vmsUnknown"
-        : ofTemplate
-          ? "volumes.reason.template"
-          : vm
-            ? "volumes.reason.inUse"
-            : bases.has(volume.id)
-              ? "volumes.reason.hasClones"
-              : null;
+      : replica
+        ? "volumes.reason.replica"
+        : !vms.isSuccess
+          ? "volumes.reason.vmsUnknown"
+          : ofTemplate
+            ? "volumes.reason.template"
+            : vm
+              ? "volumes.reason.inUse"
+              : bases.has(volume.id)
+                ? "volumes.reason.hasClones"
+                : null;
     // 평탄화와 스냅샷 공간 회수는 꺼진 VM의 디스크만(실행 중에는 없다).
-    const flattenReason = !ready
+    const busyReason = !ready
       ? "volumes.reason.notReady"
-      : vm && !isStopped(vm)
-        ? "volumes.reason.vmRunning"
+      : replica
+        ? "volumes.reason.replica"
         : null;
-    return { resizeReason, deleteReason, flattenReason };
+    const flattenReason = busyReason ?? (vm && !isStopped(vm) ? "volumes.reason.vmRunning" : null);
+    return { resizeReason, deleteReason, flattenReason, busyReason };
   };
   /** 공유 켜기·끄기를 막는 까닭(서버도 같은 규칙으로 409) */
   const shareReason = (volume: Volume) => {
@@ -200,6 +206,7 @@ export function VolumesPage() {
           {isIso(volume) && <Badge variant="outline">ISO</Badge>}
           {isImage(volume) && <Badge variant="outline">{t("volumes.imageBadge")}</Badge>}
           {volume.spec.shared && <Badge variant="outline">{t("volumes.shared")}</Badge>}
+          {volume.spec.replica_of && <Badge variant="outline">{t("volumes.replica")}</Badge>}
           <LockChip item={volume} />
           <KubernetesChip labels={volume.labels} compact />
         </span>
@@ -304,7 +311,7 @@ export function VolumesPage() {
       header: t("vms.actions"),
       actions: true,
       cell: (volume) => {
-        const { resizeReason, deleteReason, flattenReason } = info(volume);
+        const { resizeReason, deleteReason, flattenReason, busyReason } = info(volume);
         return (
           <ConfigRowActions
             target={{ kind: "volume", id: volume.id, name: volume.name }}
@@ -322,7 +329,7 @@ export function VolumesPage() {
                 !isIso(volume) && {
                   id: "move",
                   label: t("volumes.move"),
-                  reason: volume.status.phase === "ready" ? null : t("volumes.reason.notReady"),
+                  reason: busyReason && t(busyReason),
                   onSelect: (el) => {
                     opener.current = el;
                     setMoving(volume);
@@ -332,7 +339,7 @@ export function VolumesPage() {
                 !isIso(volume) && {
                   id: "share",
                   label: volume.spec.shared ? t("volumes.unshare") : t("volumes.share"),
-                  reason: shareReason(volume),
+                  reason: busyReason ? t(busyReason) : shareReason(volume),
                   onSelect: (el) => {
                     opener.current = el;
                     setSharing(volume);
@@ -356,7 +363,7 @@ export function VolumesPage() {
                 !userByVolume.get(volume.name) && {
                   id: "mark-image",
                   label: t("volumes.markImage"),
-                  reason: volume.status.phase === "ready" ? null : t("volumes.reason.notReady"),
+                  reason: busyReason && t(busyReason),
                   onSelect: () => void markImage(volume),
                 },
               reclaims &&

@@ -11,6 +11,7 @@ import {
   newVm,
   phaseDots,
   protectionGaps,
+  replicaState,
   rpoCounts,
   rtoClock,
   sameSpec,
@@ -22,7 +23,7 @@ import {
   toSpec,
   validate,
 } from "@/dr/model";
-import { planSpec } from "@/test/dr";
+import { planSpec, replica } from "@/test/dr";
 import { providerNetwork, sdnNetwork } from "@/test/fixtures";
 
 it("round-trips a plan through the editor draft", () => {
@@ -47,6 +48,66 @@ it("round-trips a plan through the editor draft", () => {
   // RPO는 시간으로 고치고 초로 보낸다
   const draft = { ...toDraft("web-tier", spec), rpoHours: "1.5" };
   expect(toSpec(draft).rpo_target_secs).toBe(5400);
+});
+
+it("keeps the replication settings of a plan, and defaults to the server's when turned on", () => {
+  const replication = {
+    interval_secs: 90,
+    keep: { last: 3, hourly: 0, daily: 7 },
+    bandwidth_mib: 50,
+    quiesce: false,
+  };
+  const spec = planSpec({ replication });
+  spec.groups[0]!.vms[0]!.replicate = false;
+  const draft = toDraft("web-tier", spec);
+  expect(draft.replication.minutes).toBe("1.5");
+  expect(toSpec(draft).replication).toEqual(replication);
+  expect(toSpec(draft).groups[0]!.vms[0]!.replicate).toBe(false);
+  expect(toSpec(draft).groups[1]!.vms[0]!.replicate).toBeUndefined();
+
+  const off = emptyDraft();
+  expect(toSpec(off).replication).toBeUndefined();
+  off.replication.on = true;
+  expect(toSpec(off).replication).toEqual({
+    interval_secs: 300,
+    keep: { last: 6, hourly: 24, daily: 0 },
+    quiesce: true,
+  });
+});
+
+it("checks the replication settings only when replication is on", () => {
+  const draft = toDraft("web-tier", planSpec());
+  draft.replication = {
+    on: false,
+    minutes: "0",
+    last: "0",
+    hourly: "25",
+    daily: "-1",
+    bandwidth: "x",
+    quiesce: true,
+  };
+  expect(validate(draft, true)).toEqual({});
+  draft.replication.on = true;
+  expect(Object.keys(validate(draft, true)).sort()).toEqual([
+    "rep.bandwidth",
+    "rep.daily",
+    "rep.hourly",
+    "rep.last",
+    "rep.minutes",
+  ]);
+});
+
+it("names the state of a replica", () => {
+  expect(replicaState(replica("db1"))).toBe("ready");
+  expect(replicaState(replica("db1", { status: { phase: "seeding" } }))).toBe("seeding");
+  expect(replicaState(replica("db1", { status: { failures: 1 } }))).toBe("retrying");
+  expect(replicaState(replica("db1", { status: { phase: "failed", failures: 9 } }))).toBe("failed");
+  const paused = { spec: { paused: true } };
+  expect(replicaState(replica("db1", paused))).toBe("paused");
+  // 장애 조치하면 서버가 복제를 멈춘다
+  expect(replicaState(replica("db1", { ...paused, status: { phase: "recovered" } }))).toBe(
+    "recovered",
+  );
 });
 
 it("drops empty map rows and sends DHCP rules without an address", () => {

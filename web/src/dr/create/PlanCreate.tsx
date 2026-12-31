@@ -18,7 +18,7 @@ import {
   type PlanValues,
   type PlanWorld,
 } from "@/dr/create/plan";
-import { newGroup } from "@/dr/model";
+import { emptyDraft, newGroup } from "@/dr/model";
 import { folderPath, folderTree } from "@/folders/folders";
 import { settled } from "@/networks/create/common";
 import { useRemotes } from "@/remotes/remotes";
@@ -32,8 +32,13 @@ export function readPageDraft(): PlanValues | null {
       return null;
     }
     const v = JSON.parse(raw) as PlanValues;
-    // 그룹의 React key는 이 화면에서 새로(모듈 수가 처음부터 다시 센다)
-    return { ...v, groups: v.groups.map((g) => ({ ...g, key: newGroup(g.name).key })) };
+    // 그룹의 React key는 이 화면에서 새로(모듈 수가 처음부터 다시 센다). 옛 화면이 남긴 초안에는 복제 칸이 없다.
+    return {
+      ...v,
+      replication: v.replication ?? emptyDraft().replication,
+      overwrite: v.overwrite ?? [],
+      groups: v.groups.map((g) => ({ ...g, key: newGroup(g.name).key })),
+    };
   } catch {
     return null;
   }
@@ -60,6 +65,7 @@ export function PlanCreate({
   const networks = useList("network");
   const groups = useList("security-group");
   const folders = useList("folder");
+  const vms = useList("vm");
   const plans = usePlans();
   const routed = useRouted();
   const ready =
@@ -67,6 +73,7 @@ export function PlanCreate({
     settled(pools) &&
     settled(nodes) &&
     settled(networks) &&
+    settled(vms) &&
     settled(plans) &&
     settled(folders);
   const tree = folderTree(folders.data, "vm");
@@ -80,6 +87,7 @@ export function PlanCreate({
     folders: tree.folders.map((f) => folderPath(tree, f.id)).sort(),
     plans: plans.data ?? [],
     old: oldNodes(nodes.data),
+    vms: vms.data ?? [],
   };
   const ctx = { world, perms, folder: "", ready };
   // 이 탭에 남은 초안(넘겨받은 초안·비슷하게가 없을 때만 — 이으면 고친 것으로 본다: 떠날 때 묻고 버리면 지움)

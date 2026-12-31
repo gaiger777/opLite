@@ -101,6 +101,7 @@ export function useVmEdit(vm: Vm, prepare?: (values: VmFormValues) => VmFormValu
     (v) =>
       v.spec.content !== "iso" &&
       v.status.phase === "ready" &&
+      !v.spec.replica_of &&
       (v.spec.shared || !v.status.attached_to || v.status.attached_to === vm.id),
   );
   // CD-ROM에 넣을 ISO. HA·복제 VM은 공유 풀의 ISO만(서버의 400)

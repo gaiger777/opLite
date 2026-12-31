@@ -135,7 +135,11 @@ export function taskTarget(task: Task, lookup: TargetLookup): TaskTarget {
     return { name: vm.name, href: `/vms/${enc(vm.name)}${tab ? `?tab=${tab}` : ""}` };
   }
   // 복원·가져오기의 대상은 Task가 끝날 때 만들어지는 새 VM이다. 그 전에는 요청한 이름을 보인다.
-  if (op.kind === "backup-restore" || op.kind === "backup-live-restore") {
+  if (
+    op.kind === "backup-restore" ||
+    op.kind === "backup-live-restore" ||
+    op.kind === "replica-recover"
+  ) {
     return { name: op.name };
   }
   // 파일 복원 세션(계획 69)의 대상은 세션 id다. 백업과 그 찾아보기 화면을 보인다.

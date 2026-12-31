@@ -50,6 +50,8 @@ export type Kind =
   // 복구 계획·DR 실행(계획 76, 루트 — 읽기 `cluster.read`, 쓰기·실행 `cluster.admin`)
   | "recovery-plan"
   | "dr-run"
+  // 연속 복제(계획 196, 읽기 `cluster.read`, 동작 `cluster.admin`)
+  | "vm-replica"
   // 네트워크 영역(계획 107, 루트 — 읽기 `system.read`, 쓰기 `cluster.admin`). watch로는 사건만 받아 보기를 다시 읽는다.
   | "network-zone"
   // 포트 미러링(계획 183, 루트 — 읽기 `cluster.read`, 쓰기 `cluster.admin`)

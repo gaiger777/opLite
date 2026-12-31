@@ -32,6 +32,7 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
+  detailNames,
   type DrReport,
   type DrRun,
   type DrRunSummary,
@@ -45,6 +46,7 @@ import {
   reportKey,
   usePlan,
   usePlanRuns,
+  useReplicas,
   useReport,
 } from "@/dr/api";
 import { type Edit, forgetPageDraft, planEdits } from "@/dr/edits";
@@ -52,6 +54,7 @@ import { FailoverDialog, FenceDialog, ReprotectDialog, TestDialog } from "@/dr/d
 import { formatDuration, sameSpec, toDraft, toSpec, validate } from "@/dr/model";
 import { PlanEditor } from "@/dr/PlanEditor";
 import { UpgradeNotice } from "@/dr/PlansPage";
+import { Replicas } from "@/dr/Replicas";
 import { cancelText, ReadinessCell, RpoBar, RunStateChip, warnAlerts } from "@/dr/parts";
 import { formatTime } from "@/lib/format";
 import { useRemotes } from "@/remotes/remotes";
@@ -86,6 +89,11 @@ function PlanView({ plan }: { plan: RecoveryPlan }) {
   const [params, setParams] = useSearchParams();
   const report = useReport(plan.name);
   const runs = usePlanRuns(plan.id);
+  const replicas = useReplicas(plan.id);
+  // 계획을 지우면 함께 지워지는 복구 지점(장애 조치한 복제에 남은 것은 기록일 뿐이다)
+  const withPoints = (replicas.data ?? [])
+    .filter((r) => r.status.phase !== "recovered" && (r.status.points ?? []).length > 0)
+    .map((r) => r.spec.vm);
   const nodes = useList("node");
   const old = oldNodes(nodes.data);
   const ready = nodes.data !== undefined && old.length === 0;
@@ -214,7 +222,11 @@ function PlanView({ plan }: { plan: RecoveryPlan }) {
         </TabsList>
         <TabsContent value="overview">
           {report.data ? (
-            <Overview report={report.data} lastTest={plan.status.last_test} />
+            <div className="flex flex-col gap-6 pt-2">
+              <Overview report={report.data} lastTest={plan.status.last_test}>
+                <Replicas plan={plan} operate={write && ready} />
+              </Overview>
+            </div>
           ) : (
             <ListPending error={report.error} />
           )}
@@ -342,11 +354,18 @@ function PlanView({ plan }: { plan: RecoveryPlan }) {
         description={t("dr.delete.description")}
         confirmLabel={t("common.delete")}
         typeToConfirm={plan.name}
+        impact={
+          withPoints.length > 0 ? [t("dr.replica.lose", { vms: withPoints.join(", ") })] : undefined
+        }
         onConfirm={async () => {
           try {
             await call(
               api.DELETE("/dr-plans/{key}", {
-                params: { path: { key: plan.id }, header: { "If-Match": plan.revision } },
+                params: {
+                  path: { key: plan.id },
+                  header: { "If-Match": plan.revision },
+                  query: withPoints.length > 0 ? { delete_replicas: true } : {},
+                },
               }),
             );
           } catch (err) {
@@ -417,16 +436,19 @@ function FenceResult({ result, onClose }: { result: FenceResponse; onClose(): vo
 function Overview({
   report,
   lastTest,
+  children,
 }: {
   report: DrReport;
   lastTest: RecoveryPlan["status"]["last_test"];
+  /** 보호 상태와 시험 사이(연속 복제) */
+  children?: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const time = useTime();
   const readiness = new Map(report.failover_readiness.map((r) => [r.vm, r]));
   const notReady = report.failover_readiness.filter((r) => !r.ok).length;
   return (
-    <div className="flex flex-col gap-6 pt-2">
+    <>
       {!report.source_registered && (
         <p role="alert" className="text-sm text-destructive">
           {t("dr.report.sourceMissing", { source: report.source })}
@@ -468,7 +490,9 @@ function Overview({
                 <TableRow key={p.vm}>
                   <TableCell className="font-medium">{p.vm}</TableCell>
                   <TableCell>
-                    {p.backup ? (
+                    {p.kind === "replica" ? (
+                      t("dr.replication.title")
+                    ) : p.backup ? (
                       <Link
                         to={`/backups?q=${encodeURIComponent(p.backup)}`}
                         className="underline-offset-4 hover:underline"
@@ -501,6 +525,7 @@ function Overview({
           </Table>
         </div>
       </section>
+      {children}
       <section aria-labelledby="dr-tests" className="flex flex-col gap-2">
         <h2 id="dr-tests" className="text-base font-semibold">
           {t("dr.report.tests")}
@@ -532,7 +557,7 @@ function Overview({
           <p className="text-sm text-muted-foreground">{t("dr.report.noFailover")}</p>
         )}
       </section>
-    </div>
+    </>
   );
 }
 
@@ -616,6 +641,8 @@ function EditPlan({ plan, readOnly }: { plan: RecoveryPlan; readOnly: boolean })
     other?: string;
   } | null>(null);
   const [busy, setBusy] = useState(false);
+  /** 저장하면 복구 지점을 잃는 VM(서버 409 `dr_replicas_remain`) */
+  const [losing, setLosing] = useState<string[] | null>(null);
 
   function keep(next: Edit | undefined) {
     if (next) {
@@ -633,16 +660,20 @@ function EditPlan({ plan, readOnly }: { plan: RecoveryPlan; readOnly: boolean })
     await refreshDr(queryClient);
   }
 
-  const put = (revision: number) =>
+  const put = (revision: number, lose: boolean) =>
     call(
       api.PUT("/dr-plans/{key}", {
-        params: { path: { key: plan.id }, header: { "If-Match": revision } },
+        params: {
+          path: { key: plan.id },
+          header: { "If-Match": revision },
+          query: lose ? { delete_replicas: true } : {},
+        },
         body: { labels: plan.labels, spec: toSpec(edit.draft) },
       }),
     );
   const conflict = (err: unknown) => err instanceof ApiError && err.code === "revision_mismatch";
 
-  async function save(over?: RecoveryPlan) {
+  async function save(over?: RecoveryPlan, lose = false) {
     const found = validate(edit.draft, false);
     setErrors(found);
     if (Object.keys(found).length > 0) {
@@ -653,7 +684,7 @@ function EditPlan({ plan, readOnly }: { plan: RecoveryPlan; readOnly: boolean })
     try {
       let saved;
       try {
-        saved = await put(over ? over.revision : edit.revision);
+        saved = await put(over ? over.revision : edit.revision, lose);
       } catch (err) {
         if (over || !conflict(err)) {
           throw err;
@@ -666,13 +697,18 @@ function EditPlan({ plan, readOnly }: { plan: RecoveryPlan; readOnly: boolean })
           return;
         }
         // 바뀐 것은 status뿐이다: 새 판으로 다시 저장한다.
-        saved = await put(latest.revision);
+        saved = await put(latest.revision, lose);
       }
       toast.success(t("dr.edit.saved", { name: plan.name }));
       warnAlerts(t, saved.warnings);
       await refreshDr(queryClient);
       keep(undefined);
     } catch (err) {
+      const vms = err instanceof ApiError && err.code === "dr_replicas_remain";
+      if (vms && !lose) {
+        setLosing(detailNames(err, "vms"));
+        return;
+      }
       setFailure({ message: drErrorText(t, err), other: otherPlan(err) });
     } finally {
       setBusy(false);
@@ -717,6 +753,18 @@ function EditPlan({ plan, readOnly }: { plan: RecoveryPlan; readOnly: boolean })
           )}
         </div>
       )}
+      <ConfirmDialog
+        open={losing !== null}
+        onOpenChange={(open) => !open && setLosing(null)}
+        title={t("dr.replica.loseTitle", { name: plan.name })}
+        description={t("dr.replica.loseDescription")}
+        impact={[t("dr.replica.lose", { vms: (losing ?? []).join(", ") })]}
+        confirmLabel={t("dr.replica.loseConfirm")}
+        onConfirm={async () => {
+          setLosing(null);
+          await save(undefined, true);
+        }}
+      />
       {Object.keys(errors).length > 0 && (
         <p role="alert" className="text-sm text-destructive">
           {t("dr.edit.fix")}

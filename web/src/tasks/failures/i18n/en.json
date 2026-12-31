@@ -439,6 +439,10 @@
       "cause": "Automatic SDN (OVN) setup on a node failed twice or stopped on an error it cannot get past.",
       "fix": "Read the reason on the SDN page, fix it, then retry with orbivisorctl sdn chassis install NODE (or leave the node out)."
     },
+    "dr_replica_failed": {
+      "cause": "Replication of a VM from the production cluster failed three times in a row or stopped on an error it cannot get past.",
+      "fix": "Read the error of each VM under Replication on the recovery plan page. The usual causes are the connection to the production cluster, the backup privilege of the remote token and free space in the recovery pool."
+    },
     "dr_source_returned": {
       "cause": "The original (failed) site is back.",
       "fix": "Plan a failback on the recovery plan page; make sure the same VMs do not run on both sites."
