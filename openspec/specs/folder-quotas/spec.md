@@ -1,6 +1,6 @@
 # folder-quotas
 
-> 기준 main `439f0bb0` (2026-12-31) · 도메인 access · 계보 계획 62, 64, 66, 67, 68, 83, 94, 177, 194 · 안내서 `docs/guide/folders.md#할당량`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 access · 계보 계획 62, 64, 66, 67, 68, 83, 94, 177, 194, 195 · 안내서 `docs/guide/folders.md#할당량`
 
 ## Purpose
 
@@ -195,9 +195,9 @@ API와 상태 머신은 `disk_bytes` 중 VM의 몫을 디스크로 붙은 볼륨
 - **WHEN** 연결 복제로 만든 VM을 센다
 - **THEN** 실제로 쓴 양이 아니라 볼륨의 가상 크기를 센다
 
-### Requirement: 상태 머신은 공유 폴더의 크기 제한을 디스크 몫에 더한다
+### Requirement: 상태 머신은 공유 폴더와 버킷의 크기 제한을 디스크 몫에 더한다
 
-상태 머신은 `disk_bytes`를 검사할 때 해당 하위 트리의 공유 폴더마다 `spec.quota_bytes`를 한 번씩 VM 디스크 몫에 더해야 한다(SHALL).
+상태 머신은 `disk_bytes`를 검사할 때 해당 하위 트리의 공유 폴더와 S3 버킷마다 `spec.quota_bytes`를 한 번씩 VM 디스크 몫에 더해야 한다(SHALL).
 
 #### Scenario: VM 디스크와 공유 폴더가 같은 공간에 있다
 
@@ -206,9 +206,16 @@ API와 상태 머신은 `disk_bytes` 중 VM의 몫을 디스크로 붙은 볼륨
 - **THEN** 앞의 쓰기는 101로 상한을 넘고 뒤의 쓰기는 된다. 이어서 디스크를 61로 늘리거나 공유 폴더의 제한을 50으로 올리면 거절한다
 - **AND** 제한을 30으로 낮추고 디스크를 70으로 늘리면 된다. 이 수치는 상태 머신의 입력으로, API에서 지정할 수 있는 크기 제한의 최솟값은 1 MiB다
 
-### Requirement: 디스크 상한이 있는 공간에는 제한이 있는 공유 폴더만 넣는다
+#### Scenario: VM 디스크와 버킷의 크기 제한을 합친다
 
-API는 공유 폴더가 자신을 담은 폴더나 그 조상의 디스크 상한에 묶이는데 크기 제한이 없으면 생성·이동·제한 해제와 그 상태를 만드는 폴더 변경을 `share_limit_required`로 거절해야 한다(SHALL).
+- **GIVEN** 상태 머신 시험에서 디스크 상한 100바이트인 공간에 60바이트 디스크를 붙인 VM이 있다
+- **WHEN** 버킷 크기 제한을 41바이트로 두거나 40바이트로 둔다
+- **THEN** 앞은 101로 상한을 넘어 거절하고 뒤는 허용한다. 버킷 제한이 40일 때 디스크를 61로 늘리면 거절한다
+- **AND** 버킷의 실제 사용량과 객체 수는 이 계산에 넣지 않는다. 상태 머신은 제한이 없으면 0으로 세며 API가 제한 유무를 별도로 검사한다
+
+### Requirement: 디스크 상한이 있는 공간에는 크기 제한이 있는 공유 폴더와 버킷만 넣는다
+
+API는 폴더나 조상의 디스크 상한 아래에 크기 제한 없는 공유 폴더나 버킷이 생기는 생성·이동·제한 해제·폴더 변경 요청을 각각 `share_limit_required`와 `bucket_limit_required`로 거절해야 한다(SHALL).
 
 #### Scenario: 디스크 상한 1 GiB인 공간에 무제한으로 만든다
 
@@ -219,6 +226,16 @@ API는 공유 폴더가 자신을 담은 폴더나 그 조상의 디스크 상�
 
 - **WHEN** 그 공유 폴더가 든 공간에 `disk_bytes` 상한을 설정하거나 그 공간을 디스크 상한이 있는 공간 아래로 옮긴다
 - **THEN** 두 요청 모두 409 `share_limit_required`다. 하위 공간 안에 그 공유 폴더가 있어도 같은 검사를 한다
+
+#### Scenario: 디스크 상한 4 GiB인 공간에 버킷을 둔다
+
+- **WHEN** 새 버킷에 `quota_bytes`를 주지 않거나 기존 버킷의 제한을 `null`로 바꾼다
+- **THEN** 409 `bucket_limit_required`다. 객체 수 제한으로 대신할 수 없다. 크기 제한 3 GiB인 버킷을 둔 뒤 2 GiB인 버킷을 더 만들면 409 `quota_exceeded`다
+
+#### Scenario: 버킷을 담은 폴더의 상한을 바꾼다
+
+- **WHEN** 하위 트리에 크기 제한이 없는 버킷이 있는 채로 폴더에 디스크 상한을 두거나 디스크 상한이 있는 공간 아래로 옮긴다
+- **THEN** 두 변경 모두 409 `bucket_limit_required`다. 버킷 자체를 상한이 있는 공간으로 옮기면 해당 항목의 오류에 이 코드를 담는다
 
 ### Requirement: 전용 vCPU는 잡을 자리의 수로 따로 센다
 
@@ -599,8 +616,8 @@ CLI의 `folder usage`는 차원마다 한 줄로 사용량을 보이고, 상한�
 | 상한은 지금 사용량보다 낮게 둘 수 있다 | `crates/orbivisor-api/src/folders.rs::patch_folder` `crates/orbivisor-cluster/src/folders.rs::quota_check` | `crates/orbivisor-api/tests/quotas.rs::only_growing_updates_are_refused` `crates/orbivisor-cluster/src/folders.rs::only_growing_writes_are_refused` | 시험 |
 | 사용량은 하위 트리에 할당한 양이다 | `crates/orbivisor-types/src/quota.rs::of_vm` `crates/orbivisor-types/src/quota.rs::of_vm_value` `crates/orbivisor-types/src/quota.rs::subtree_usage` `crates/orbivisor-api/src/quota.rs::direct_usage` `crates/orbivisor-types/src/quota.rs::vm_usage` | `crates/orbivisor-types/src/quota.rs::vm_usage_counts_allocation_and_templates_count_disks_only` `crates/orbivisor-types/src/quota.rs::nested_quotas_all_hold` `crates/orbivisor-cluster/src/folders.rs::vm_count_quota_refuses_the_extra_vm` | 시험 |
 | 디스크는 붙은 볼륨의 크기를 VM마다 센다 | `crates/orbivisor-types/src/quota.rs::disk_names` `crates/orbivisor-api/src/quota.rs::disk_bytes` `crates/orbivisor-cluster/src/folders.rs::vm_usage` `crates/orbivisor-cluster/src/folders.rs::add` | `crates/orbivisor-cluster/src/folders.rs::disk_quota_counts_attached_volumes_and_their_growth` `crates/orbivisor-api/tests/quotas.rs::growing_an_attached_disk_is_refused` | 시험 |
-| 상태 머신은 공유 폴더의 크기 제한을 디스크 몫에 더한다 | `crates/orbivisor-cluster/src/folders.rs::quota_check` `crates/orbivisor-types/src/quota.rs::of_member_value` | `crates/orbivisor-cluster/src/folders.rs::disk_quota_counts_shared_folder_limits_with_vm_disks` | 시험 |
-| 디스크 상한이 있는 공간에는 제한이 있는 공유 폴더만 넣는다 | `crates/orbivisor-api/src/shares.rs::check_limit` `crates/orbivisor-api/src/shares.rs::check_folder` `crates/orbivisor-api/src/shares.rs::patch_share` `crates/orbivisor-api/src/quota.rs::limits_disk` `crates/orbivisor-api/src/folders.rs::patch_folder` `crates/orbivisor-api/src/folders.rs::move_one` | `crates/orbivisor-api/tests/shares.rs::a_folder_with_a_disk_quota_needs_limited_shares` | 시험 |
+| 상태 머신은 공유 폴더와 버킷의 크기 제한을 디스크 몫에 더한다 | `crates/orbivisor-cluster/src/folders.rs::quota_check` `crates/orbivisor-types/src/quota.rs::of_member_value` `crates/orbivisor-cluster/src/folders.rs::DISK_MEMBERS` | `crates/orbivisor-cluster/src/folders.rs::disk_quota_counts_shared_folder_limits_with_vm_disks` `crates/orbivisor-cluster/src/folders.rs::disk_quota_counts_bucket_limits_with_vm_disks` `crates/orbivisor-api/tests/buckets.rs::a_quota_folder_needs_a_size` | 시험 |
+| 디스크 상한이 있는 공간에는 크기 제한이 있는 공유 폴더와 버킷만 넣는다 | `crates/orbivisor-api/src/shares.rs::check_limit` `crates/orbivisor-api/src/shares.rs::check_folder` `crates/orbivisor-api/src/shares.rs::patch_share` `crates/orbivisor-api/src/quota.rs::limits_disk` `crates/orbivisor-api/src/folders.rs::patch_folder` `crates/orbivisor-api/src/folders.rs::move_one` `crates/orbivisor-api/src/buckets.rs::check_limit` `crates/orbivisor-api/src/buckets.rs::check_folder` `crates/orbivisor-api/src/buckets.rs::check_new` `crates/orbivisor-api/src/buckets.rs::patch_bucket` | `crates/orbivisor-api/tests/shares.rs::a_folder_with_a_disk_quota_needs_limited_shares` `crates/orbivisor-api/tests/buckets.rs::a_quota_folder_needs_a_size` | 시험 |
 | 전용 vCPU는 잡을 자리의 수로 따로 센다 | `crates/orbivisor-types/src/quota.rs::of_vm` `crates/orbivisor-types/src/quota.rs::of_vm_value` | `crates/orbivisor-types/src/quota.rs::dedicated_vcpus_count_slots_and_isolated_emulator` `crates/orbivisor-api/tests/numa.rs::dedicated_vms_need_the_privilege_and_count_in_the_quota` | 시험 |
 | 네트워크 차원은 리소스의 수를 센다 | `crates/orbivisor-types/src/quota.rs::of_network_member` `crates/orbivisor-types/src/quota.rs::of_member_value` `crates/orbivisor-cluster/src/folders.rs::quota_check` | `crates/orbivisor-types/src/quota.rs::network_members_count_routers_and_floating_ips` `crates/orbivisor-cluster/src/folders.rs::network_and_load_balancer_quotas_count_network_folder_members` `crates/orbivisor-cluster/src/folders.rs::router_and_floating_ip_quotas_count_network_folder_members` | 시험 |
 | 백업 바이트는 VM을 따라간다 | `crates/orbivisor-api/src/quota.rs::backup_bytes` `crates/orbivisor-cluster/src/folders.rs::load_backups` `crates/orbivisor-types/src/backup.rs::backup_bytes` | `crates/orbivisor-cluster/src/folders.rs::backup_bytes_follow_the_vm_folder` `crates/orbivisor-api/tests/backup_store_types.rs::backup_bytes_are_counted_by_the_usage_view_and_the_precheck` | 시험 |
@@ -619,6 +636,8 @@ CLI의 `folder usage`는 차원마다 한 줄로 사용량을 보이고, 상한�
 | 웹은 모든 칸이 맞을 때만 할당량을 저장한다 | `web/src/folders/FolderDialogs.tsx::QuotaDialog` `web/src/folders/FolderDialogs.tsx::NetworkQuotaDialog` `web/src/folders/FolderDialogs.tsx::parseLimit` `web/src/inventory/SidePanel.tsx::QuotaTab` `web/src/inventory/InventoryPage.tsx::InventoryPage` | `web/src/folders/FolderDialogs.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **8c7a58b3 대조** — 디스크 몫에 합산하는 버킷 크기 제한과 조상 할당량 검사, 사용량 조회와 실제 쓰기의 차이를 대조했다.
 
 - **이번 증분** — 계획 177의 `vm-ft` 설정이 있는 VM은 보조 사본의 vCPU와 디스크를 한 번 더 세고 메모리는 체크포인트 몫까지 두 번 더 센다. 전용 vCPU 자리도 두 배지만 템플릿은 이 계산에 앞서 디스크만 한 번 센다. 이 두 예외는 코드로 확인했다. 실제 노드별 자리는 `overcommit`에서 계산한다.
 
@@ -645,7 +664,7 @@ CLI의 `folder usage`는 차원마다 한 줄로 사용량을 보이고, 상한�
   - `web/src/folders/UsageBars.tsx`의 주석과 설계 §9의 앞부분 — 서버가 사용량을 10초 캐시한다 — 요청마다 새로 센다(같은 설계의 실행 기록은 캐시를 두지
     않았다고 적었다).
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
-  - 공유 폴더의 제한 해제와 여러 단계 아래의 무제한 공유 폴더 검사는 코드로 확인했다.
+  - 공유 폴더의 제한 해제, 폴더 이동 시 하위의 크기 제한 없는 공유 폴더와 버킷 검사, 객체 수 한도만 있는 버킷은 코드로 확인했다.
   - 폴더 종류가 받는 차원에만 상한을 둔다: `host` 폴더, "공간만 쓰는 클러스터"의 할당량. "종류에 맞지 않는 차원"과 "모르는 칸"은 타입의 검증만 시험하고
     HTTP 상태는 없다.
   - GPU 상한은 풀 이름의 꼴만 본다: "아직 없는 풀"(시험의 풀 `a100`은 있는 풀이다). 400의 메시지도 단언하지 않는다.
@@ -673,8 +692,8 @@ CLI의 `folder usage`는 차원마다 한 줄로 사용량을 보이고, 상한�
     백업은 `backups`, 복원은 `backup-restore`, 라이브 복원은 `live-restore`, 백업의 옮기기와 복사는 `backup-copies`, VM 가져오기는 `vm-import`
   - 전용 CPU의 권한(`vm.dedicated`)과 노드 자리 — `numa-pinning`, 할당 배율 — `overcommit`, 공유 볼륨 — `shared-disks`, GPU 풀 — `gpu-pools`, GPU VM의 배치 — `vm-gpus`
   - 매니페스트 `Folder`의 `quota` — `declarative-apply`. 토큰 범위 — `api-tokens`
-- **남은 의문**(결함 의심은 모두 코드로만 확인, 재현하지 않음):
-  - 결함 의심(Q-2031, 사용량 조회와 생성 제한은 모의 재현, 이동 미리 보기는 코드 대조). `crates/orbivisor-api/src/quota.rs::direct_usage_moved`는 VM·백업·네트워크만 더한다. `folder_usage`와 `preview_moves`에 공유 폴더의 몫이 빠져 사용량에 여유가 보여도 `crates/orbivisor-cluster/src/folders.rs::quota_check`가 실제 쓰기를 거절할 수 있다.
+- **남은 의문**(별도 표기가 없으면 코드로만 확인)
+  - 결함 의심(`Q-2031`). 공유 폴더의 사용량 조회와 생성 거절은 이전에 모의 재현했다. 버킷과 이동 미리 보기는 코드로만 대조했다. `crates/orbivisor-api/src/quota.rs::direct_usage_moved`는 VM·백업·네트워크만 더한다. `folder_usage`와 `preview_moves`에 공유 폴더와 버킷의 몫이 빠져 사용량에 여유가 보여도 `crates/orbivisor-cluster/src/folders.rs::quota_check`가 실제 쓰기를 거절할 수 있다.
   - 결함 의심: 사용량 보기가 GPU를 세지 않는다. 지금 동작 — `usage`와 `limits[].usage`에 GPU 칸이 없어, CLI `folder usage`는 상한이 있는 풀을 늘
     `GPUs (a100): 0 of 4`로 보이고 묶는 폴더도 상한이 가장 작은 폴더로 고른다. 의심하는 까닭 — `docs/guide/gpu.md`는 `3 of 4 (bound by /ml)`로 보인다고 하고
     CLI는 `usage.gpus`를 읽게 짜여 있다(CLI 시험은 서버가 주지 않는 그 칸을 넣은 답을 쓴다). 앵커 — `crates/orbivisor-types/src/folder.rs::FolderUsage`

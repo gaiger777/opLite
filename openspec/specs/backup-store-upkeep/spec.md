@@ -1,6 +1,6 @@
 # backup-store-upkeep
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 protection · 계보 계획 68 · 안내서 `docs/guide/backup.md#검증`, `docs/guide/backup.md#가비지-수집gc과-보존`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 protection · 계보 계획 68 · 안내서 `docs/guide/backup.md#검증`, `docs/guide/backup.md#가비지-수집gc과-보존`
 
 ## Purpose
 
@@ -46,6 +46,12 @@ Task `backup-store-gc`를 만들어 202로 답해야 한다(SHALL).
 
 API는 준비된 저장소에 `POST /backup-stores/{key}/actions/verify`를 받으면 본문의 `backups`(이름이나 id)를 담은 Task `backup-store-verify`를
 만들어 202로 답하고, 그 저장소에 있지 않은 백업이 섞였으면 Task를 만들지 않고 400으로 거절해야 한다(SHALL).
+
+#### Scenario: 정책 없이 지금 검증한다
+
+- **WHEN** `spec.verify`와 명시한 백업이 모두 없다
+- **THEN** 검증할 준비가 된 백업 중 미검증분과 기본 30일 재검증 기준을 충족한 백업을 골라 `full`로 검증한다
+- **AND** 이 요청으로 예약 일정이 생기지는 않는다
 
 #### Scenario: 백업을 골라 검증한다
 
@@ -165,7 +171,7 @@ API는 저장소의 가비지 수집과 검증에는 루트의 `storage.config`�
 
 ### Requirement: 예약 검증은 오래 검증하지 않은 백업을 고른다
 
-검증 Task는 `spec.verify`가 있는 저장소에서 `backups`가 비었으면 그 저장소의 `ready` 백업 가운데 검증한 적이 없거나 마지막 검증이
+검증 Task는 저장소에 `spec.verify`가 없어도 `backups`가 비었으면 그 저장소의 `ready` 백업 가운데 검증한 적이 없거나 마지막 검증이
 `reverify_days`(기본 30)일보다 오래된 것만, 검증한 적 없는 것부터 오래된 차례로 검증해야 한다(SHALL).
 
 #### Scenario: 섞인 백업
@@ -596,7 +602,7 @@ CLI는 `backup-store gc`, `backup-store verify`, `backup verify`에 `--wait`가 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 가비지 수집을 지금 돌린다 | `crates/orbivisor-api/src/backup_stores.rs::gc_store` `crates/orbivisor-api/src/backup_stores.rs::check_not_running` `crates/orbivisor-api/src/backups.rs::check_store` | `crates/orbivisor-api/tests/backup_stores.rs::take_over_follows_the_heartbeat_rule` `crates/orbivisor-api/tests/backup_stores.rs::stores_are_created_redacted_and_their_keys_guarded` | 시험 |
-| 저장소 검증은 고른 백업이나 일정의 규칙으로 돈다 | `crates/orbivisor-api/src/backup_stores.rs::verify_store` `crates/orbivisor-api/src/backup_stores.rs::start_verify` `crates/orbivisor-api/src/tasks/store_tasks.rs::verify` | `crates/orbivisor-api/tests/backup_store_recover.rs::a_versioned_store_recovers_from_deletes_and_overwrites` | 시험 |
+| 저장소 검증은 고른 백업이나 일정의 규칙으로 돈다 | `crates/orbivisor-api/src/backup_stores.rs::verify_store` `crates/orbivisor-api/src/backup_stores.rs::start_verify` `crates/orbivisor-api/src/tasks/store_tasks.rs::verify` `crates/orbivisor-types/src/backup_store.rs::default_reverify_days` | `crates/orbivisor-api/tests/backup_store_recover.rs::a_versioned_store_recovers_from_deletes_and_overwrites` | 시험 |
 | 백업 하나를 지금 검증한다 | `crates/orbivisor-api/src/backups.rs::verify_backup` `crates/orbivisor-api/src/backups.rs::check_ready` `crates/orbivisor-api/src/backups.rs::check_store` | `crates/orbivisor-api/tests/backup_stores.rs::store_backup_requests_copy_and_cancel` | 시험 |
 | 저장소 일은 저장소 권한, 백업 검증은 백업 권한을 본다 | `crates/orbivisor-api/src/authz_routes.rs` | — | 코드 |
 | 리더가 저장소의 일정대로 줄 세운다 | `crates/orbivisor-api/src/backup_jobs.rs::store_tick` `crates/orbivisor-api/src/backup_jobs.rs::schedule_store` `crates/orbivisor-api/src/stores.rs::task_node` `crates/orbivisor-api/src/janitor.rs::decide` | `crates/orbivisor-api/tests/backup_store_tasks.rs::the_scheduler_queues_gc_verify_and_store_jobs` | 시험 |
@@ -625,6 +631,8 @@ CLI는 `backup-store gc`, `backup-store verify`, `backup verify`에 `--wait`가 
 | 웹은 마지막 가비지 수집·검증과 백업마다의 검증 결과를 보인다 | `web/src/backupStores/chips.tsx::LastGc` `web/src/backupStores/chips.tsx::LastVerify` `web/src/backupStores/StoreSheet.tsx` `web/src/backupStores/stores.ts::verifyBadge` `web/src/backups/BackupTable.tsx::VerifyBadge` | `web/src/backupStores/BackupStoresPage.test.tsx` `web/src/backups/storeBackups.test.tsx` `web/src/backupStores/stores.test.ts` | 시험 |
 
 ## 확인 메모
+
+- **8c7a58b3 대조** — 수동 검증의 기본 30일과 예약 유무를 구분했다. 빈 목록의 정책 대체 분기는 코드 대조다.
 
 - **계보**: 설계 `docs/superpowers/specs/2026-11-23-backup-store2-design.md` §10.2~§10.5(표시·쓸기, 동시 백업과의 안전, 표시 집합, 검증)와
   계획 68(`docs/superpowers/plans/2026-11-23-plan68-backup2.md`)이 만들었다. 같은 설계의 §18(스테이지 보고와 리뷰)이 §10을 고쳐 적었으므로 §10만 읽으면 코드와 다르게 보인다:
@@ -703,8 +711,7 @@ CLI는 `backup-store gc`, `backup-store verify`, `backup verify`에 `--wait`가 
   - 결함 의심(대장 `Q-987`): 넘겨받힌 저장소를 옛 주인의 검증이 건드린다(`backup-store-dr`과 함께 볼 것) — 조건: 다른 클러스터가 넘겨받은 뒤 옛 주인의 다음 가비지 수집이 저장소를 멈추기 전에, 옛 주인의 검증이 깨진 청크를 찾는다. 결과: 남의
     저장소의 청크를 `bad/`로 옮긴다. 옮기기 잠금은 옛 주인의 Raft에만 있어 새 주인의 커밋은 기다리지 않는다. 까닭: 가비지 수집은 `owner.json`을 세 번 보는데 검증은 보지 않는다.
     앵커: `crates/orbivisor-api/src/tasks/store_tasks.rs::verify`
-  - 결함 의심(대장 `Q-988`): 백업을 고르지 않은 검증 — 지금 동작: `spec.verify`가 없는 저장소에 `backups` 없이 검증을 돌리면 백업을 하나도 고르지 않고 성공한다(`last_verify.snapshots` 0). CLI는 `done`을 찍고 웹의 단추도 이 요청이다.
-    까닭: API 설명은 검증한 적 없거나 오래된 백업을 고른다고 한다. 앵커: `crates/orbivisor-api/src/tasks/store_tasks.rs::verify`
+  - Q-988의 빈 목록 분기는 정책이 없어도 기본 재검증 기간으로 대상을 고르도록 바뀌었다.
   - 결함 의심: 되풀이되는 새 백업 검증 — 지금 동작: `verify_new`의 검증이 결과를 적기 전에 실패하면(저장소에 닿지 않음 등) `status.verify`가 비어 있어 리더가 회차(기본 60초)마다 새 Task를 만든다. 예약 검증(`backups`가 빔)이
     도는 동안에도 아직 결과가 없는 백업을 새 백업으로 보아 같은 백업의 Task를 하나 더 만든다(대장 `Q-989`). 까닭: 예약 검증은 실패해도 다음 시각으로 옮긴다. 앵커: `crates/orbivisor-api/src/backup_jobs.rs::schedule_store`
   - 결함 의심: 부정확한 `last_gc` — 지금 동작: 쓸다가 실패하면 이미 지운 청크가 있어도 `removed_chunks`를 0으로 적고, `gc`를 쥐기 전에 실패하면(저장소를 열지 못함, 다른 가비지 수집이 도는 중) `last_gc`를

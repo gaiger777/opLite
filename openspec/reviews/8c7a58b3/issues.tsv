@@ -1,0 +1,107 @@
+항목	분류	상태	대상	현재 동작	검증과 한계	근거	대조 커밋
+D-40	기존 문서 차이	경로 제거	volume-snapshots remote-proxy	일반 사용자용 READABLE·WATCH_READABLE 경로 구분을 없애고 루트 관리자 권한을 요구한다.	현재 코드와 기존 설명을 다시 대조했다.	crates/orbivisor-api/src/remote_proxy.rs	8c7a58b3
+D-117	기존 문서 차이	차이 유지	ceph-lifecycle	mon·mgr·OSD 외에 MDS·RGW도 제외한다. 안내 오류 문구는 여전히 앞 세 역할만 열거한다.	현재 코드와 기존 설명을 다시 대조했다.	crates/orbivisor-types/src/dpm.rs::cheap_rules	8c7a58b3
+D-135	기존 문서 차이	차이 유지	key-providers alert-defaults vm-ft	구현상 기본 규칙은 65개다. 안내 표의 39개 이름과 비교해 S3 중단·게이트웨이 장애·버킷 한도·키 만료를 포함한 26개가 빠진다.	현재 코드와 기존 설명을 다시 대조했다.	crates/orbivisor-types/src/alert.rs::default_safety_rules	8c7a58b3
+D-461	기존 문서 차이	차이 유지	settings-ui	설정 검색은 16개 줄과 다른 설정 화면 6곳을 다룬다.	현재 코드와 기존 설명을 다시 대조했다.	web/src/settings/SettingsSearch.tsx::ROW_CHAPTER	8c7a58b3
+D-471	기존 문서 차이	차이 유지	remote-proxy	관리자에게 watch와 콘솔을 중계한다. 원격 감사에도 요청자 정보가 남는다.	현재 코드와 기존 설명을 다시 대조했다.	crates/orbivisor-api/src/remote_proxy.rs	8c7a58b3
+D-512	기존 문서 차이	안내 반영	fleet-remote-screens	허브 관리 권한과 원격 토큰 주인의 vm.console을 요구한다. 허브 관리 권한도 다시 확인한다.	현재 코드와 기존 설명을 다시 대조했다.	crates/orbivisor-api/src/remote_proxy.rs::revoked	8c7a58b3
+D-530	기존 문서 차이	차이 유지	watch-stream	변경별 판정은 21종이다. 공유 폴더·S3 버킷도 대상이고 grant는 별도 판정하며 access-role은 권한 검사에서 빠진다.	현재 코드와 기존 설명을 다시 대조했다.	crates/orbivisor-api/src/watch.rs::per_event	8c7a58b3
+D-532	기존 문서 차이	차이 유지	watch-stream	구독 가능 46종 중 루트 23종, 흐름 2종, 변경별 처리 21종으로 나뉜다.	현재 코드와 기존 설명을 다시 대조했다.	crates/orbivisor-api/src/watch.rs::WATCHABLE	8c7a58b3
+D-604	기존 문서 차이	차이 유지	permissions	권한 42개에 표에서 빠진 backup.lock·network.flows·vm.fleet_move·gpu.use·share.use·bucket.keys가 포함된다.	현재 코드와 기존 설명을 다시 대조했다.	crates/orbivisor-types/src/authz.rs	8c7a58b3
+D-605	기존 문서 차이	차이 유지	permissions	operator 권한은 24개다. 표에 빠진 다섯 권한 외에 bucket.keys도 포함한다.	현재 코드와 기존 설명을 다시 대조했다.	crates/orbivisor-types/src/authz.rs	8c7a58b3
+D-606	기존 문서 차이	차이 유지	permissions	서버는 s3-bucket을 포함한 객체 13종을 받는다. CLI가 받는 대상과 차이가 있다.	현재 코드와 기존 설명을 다시 대조했다.	crates/orbivisor-api/src/permissions.rs	8c7a58b3
+D-608	기존 문서 차이	차이 유지	permissions	서버는 load-balancer·tls-certificate·network-migration·shared-folder·s3-bucket 대상도 받는다.	현재 코드와 기존 설명을 다시 대조했다.	crates/orbivisor-api/src/permissions.rs	8c7a58b3
+D-610	기존 문서 차이	일부 반영	permission-screens	일반 grant 행에서 빼거나 별도로 추가한다. 통합 화면은 관리자 전용이다.	현재 코드와 기존 설명을 다시 대조했다.	web/src/permissions/RolesPage.tsx	8c7a58b3
+D-622	기존 문서 차이	차이 유지	effective-permissions	루트 이외에 폴더와 s3-bucket을 포함한 객체 13종을 받는다.	현재 코드와 기존 설명을 다시 대조했다.	crates/orbivisor-api/src/permissions.rs	8c7a58b3
+D-1188	기존 문서 차이	차이 유지	config-history	기록은 42종, 되돌리기는 33종이다.	현재 코드와 기존 설명을 다시 대조했다.	crates/orbivisor-api/src/history.rs	8c7a58b3
+D-1190	기존 문서 차이	차이 유지	config-history	필터 29종과 웹 복원 26종으로 서버의 42종·33종보다 적다.	현재 코드와 기존 설명을 다시 대조했다.	web/src/history/api.ts	8c7a58b3
+D-1202	기존 문서 차이	차이 유지	manifest-export	320-shared-folders.yaml과 330-s3-buckets.yaml 모두 80-vms.yaml보다 번호가 크지만 VM보다 먼저 적용한다.	현재 코드와 기존 설명을 다시 대조했다.	crates/orbivisorctl/src/declarative.rs::export_file	8c7a58b3
+D-1204	기존 문서 차이	차이 유지	declarative-apply	NodePower·TlsCertificate·SharedFolder·S3Bucket이 표에서 빠져 있다.	현재 코드와 기존 설명을 다시 대조했다.	crates/orbivisor-api/src/declarative/kinds/mod.rs::ORDER	8c7a58b3
+D-1211	기존 문서 차이	차이 유지	declarative-apply	순서표와 어댑터는 33종을 지원한다.	현재 코드와 기존 설명을 다시 대조했다.	crates/orbivisor-api/src/declarative/kinds/mod.rs::adapter	8c7a58b3
+D-1305	기존 문서 차이	차이 유지	web-shell	관리는 전체 클러스터·설정·사용자·패치 네 항목이다. 라이선스는 설정에 속한다.	현재 코드와 기존 설명을 다시 대조했다.	web/src/layout/nav.ts::GROUPS	8c7a58b3
+D-1308	기존 문서 차이	차이 유지	web-shell	사용량·쿠버네티스·장애 미리보기와 공유 폴더·버킷 항목이 구현에 있다.	현재 코드와 기존 설명을 다시 대조했다.	web/src/layout/nav.ts::GROUPS	8c7a58b3
+D-1310	기존 문서 차이	차이 유지	web-shell	좁은 높이에서 한 줄은 26px이고 위 메뉴는 최대 17개다. 좁은 화면에는 마지막 이동 경로와 위로 가기만 보인다.	현재 코드와 기존 설명을 다시 대조했다.	web/src/layout/nav.ts::GROUPS	8c7a58b3
+D-1311	기존 문서 차이	경로 제거	web-shell	전역 설명 설정은 사라지고 도움말 매뉴얼이 열리는 방식으로 바뀌었다.	현재 코드와 기존 설명을 다시 대조했다.	web/src/guide/Manual.tsx	8c7a58b3
+D-1314	기존 문서 차이	차이 유지	web-shell	사용자·그룹·영역·역할 및 권한 차례다.	현재 코드와 기존 설명을 다시 대조했다.	web/src/layout/nav.ts::GROUPS	8c7a58b3
+D-1318	기존 문서 차이	차이 유지	web-shell	완료했거나 권한이 없거나 현재 화면에서 만들거나 이동할 곳이 없으면 시작 링크가 없다.	현재 코드와 기존 설명을 다시 대조했다.	web/src/guide/PageLesson.tsx::StepRow	8c7a58b3
+D-1370	기존 문서 차이	차이 유지	infra-map	sm부터 기본 폭은 min(92vw,100rem)이며 저장 폭은 96vw까지 반영한다.	현재 코드와 기존 설명을 다시 대조했다.	web/src/components/ui/sheet.tsx::Content	8c7a58b3
+D-1390	기존 문서 차이	경로 제거	infra-map-controls	그림 키 조작과 키 안내가 사라졌다. 노드 이름과 목록으로 내용을 읽는다.	현재 코드와 기존 설명을 다시 대조했다.	web/src/clusterMap/MapScene.tsx	8c7a58b3
+D-1392	기존 문서 차이	차이 유지	infra-map-controls	Esc는 드래그와 안쪽 서랍 상태에 따라 동작한다. 이전 타일·포트 단계와 다르다.	현재 코드와 기존 설명을 다시 대조했다.	web/src/clusterMap/MapDrawer.tsx	8c7a58b3
+D-1393	기존 문서 차이	경로 제거	infra-map-controls	그림 키 조작과 키 안내가 사라졌다. 노드 이름과 목록으로 내용을 읽는다.	현재 코드와 기존 설명을 다시 대조했다.	web/src/clusterMap/MapScene.tsx	8c7a58b3
+D-1395	기존 문서 차이	경로 제거	infra-map-controls	그림 키 조작과 키 안내가 사라졌다. 노드 이름과 목록으로 내용을 읽는다.	현재 코드와 기존 설명을 다시 대조했다.	web/src/clusterMap/MapScene.tsx	8c7a58b3
+D-1477	기존 문서 차이	차이 유지	ceph-setup	MDS·RGW를 추가하거나 제거하는 동안에도 임시 관리자 키링이 필요하다.	현재 코드와 기존 설명을 다시 대조했다.	crates/orbivisor-api/src/tasks/ceph/s3.rs::add_rgw	8c7a58b3
+D-1478	기존 문서 차이	차이 유지	ceph-lifecycle	미완성 파일 시스템의 MDS도 처리한다. 게이트웨이 재시작과 radosgw 갱신도 포함한다.	현재 코드와 기존 설명을 다시 대조했다.	crates/orbivisor-api/src/tasks/ceph.rs	8c7a58b3
+D-1488	기존 문서 차이	차이 유지	inventory-view	두 종류 모두 받지만 오류와 ContentsQuery 설명에 shared-folder·s3-bucket이 없다.	현재 코드와 기존 설명을 다시 대조했다.	crates/orbivisor-api/src/inventory.rs::parse_list	8c7a58b3
+D-1496	기존 문서 차이	차이 유지	web-shell	완료했거나 권한이 없거나 현재 화면에서 만들거나 이동할 곳이 없으면 시작 링크가 없다.	현재 코드와 기존 설명을 다시 대조했다.	web/src/guide/PageLesson.tsx::StepRow	8c7a58b3
+D-1500	기존 문서 차이	차이 유지	apply-sets	데이터 보호 대상에 공유 폴더와 S3 버킷도 들어간다.	현재 코드와 기존 설명을 다시 대조했다.	crates/orbivisor-types/src/manifest.rs::holds_data	8c7a58b3
+D-1502	기존 문서 차이	안내 반영	infra-map-controls	확대는 Ctrl·⌘ 둘 다 받는다. 실물 트랙패드 동작은 확인하지 않았다.	현재 코드와 기존 설명을 다시 대조했다.	web/src/clusterMap/MapScene.tsx	8c7a58b3
+D-1505	신규 문서 차이	문서 대조	users	/settings/roles?q=…로 바로 이동한다.	docs/guide/web-ui.md 사용자 행 — 권한 보기가 /settings/permissions?q=…로 이동한다.	web/src/accounts/UsersPage.tsx	8c7a58b3
+D-1506	신규 문서 차이	문서 대조	settings-ui	설정 목차와 직접 주소 모두 관리자 권한이 필요하다.	docs/guide/web-ui.md 설정 접근 — operator와 viewer의 인증서 설정 접근을 설명한다.	web/src/App.tsx	8c7a58b3
+D-1507	신규 문서 차이	문서 대조	config-history	두 리소스도 이름을 유지한 채 복원해도 새 ID를 받는다.	docs/guide/declarative.md 삭제 복원 — 새 ID를 받는 예외에서 공유 폴더와 버킷을 제외한다.	crates/orbivisor-api/src/history.rs	8c7a58b3
+D-1508	신규 문서 차이	문서 대조	s3-gateway	GET /ceph/s3는 cluster.read로 허용한다.	docs/superpowers/specs/2026-12-30-plan195-s3-design.md `7 — 상태 조회도 관리자 전용으로 설명한다.	crates/orbivisor-api/src/authz_routes.rs::ROUTES	8c7a58b3
+D-1509	신규 문서 차이	문서 대조	s3-gateway	먼저 키를 좁히고 풀을 만든다.	docs/superpowers/specs/2026-12-30-plan195-s3-design.md `2.1 — 풀 생성 후 RBD 키를 좁힌다.	crates/orbivisor-api/src/tasks/ceph/s3.rs::enable_s3	8c7a58b3
+D-1510	신규 문서 차이	문서 대조	s3-buckets	purge 요청만 409다. 일반 삭제는 접수 뒤 비어 있지 않으면 작업에서 실패한다.	docs/guide/storage.md 버킷 삭제 — 잠긴 버킷 삭제 오류를 409로 설명한다.	crates/orbivisor-api/src/buckets.rs::delete_bucket	8c7a58b3
+D-1511	신규 문서 차이	문서 대조	s3-buckets alerts	바이트·개수 중 높은 비율이 90%를 초과해야 한다.	docs/guide/storage.md 사용량 경보 — 한도의 90%에서 경보가 울린다.	crates/orbivisor-api/src/alerts/engine.rs::bucket_full_findings	8c7a58b3
+D-1512	신규 문서 차이	문서 대조	s3-buckets	기존 만료가 이르면 그 시각까지만 유효하다.	docs/guide/storage.md 키 교체 — 기존 키는 교체 뒤 24시간 유효하다고 설명한다.	crates/orbivisor-api/src/buckets.rs::rotate_bucket_key	8c7a58b3
+D-1513	신규 문서 차이	문서 대조	s3-buckets	S3 삭제를 요청하고 정책에서 주인은 전체 거절의 예외에 둔다.	docs/superpowers/specs/2026-12-30-plan195-s3-design.md `3·4 — 잠긴 빈 버킷의 관리 명령 삭제와 주인의 권한별 허용 목록을 설명한다.	crates/orbivisor-types/src/bucket_policy.rs crates/orbivisor-api/src/tasks/bucket.rs	8c7a58b3
+D-1514	신규 문서 차이	문서 대조	s3-gateway	인증서 파일만 바뀌면 가동 중인 유닛을 중지하지 않는다.	docs/guide/storage.md 설정 변경 — 게이트웨이를 한 노드씩 다시 켠다.	crates/orbivisor-driver/src/ceph/rgw.rs::rgw_changed	8c7a58b3
+Q-535	기존 결함 의심·의문	지적 경로 수정	fleet-receive fleet-incoming	꺼진 VM 복사 때 기존 이미지는 이 노드가 만든 사본으로 확인되지 않으면 거절하고 보존한다.	다른 풀·기존 이미지 회귀 시험을 대조했다. 실제 공용 풀 I/O는 제외했다.	crates/orbivisor-api/src/tasks/fleet_receive.rs::create_or_replace	8c7a58b3
+Q-543	기존 결함 의심·의문	유지	fleet-receive	받던 사본의 생성 기록은 프로세스 메모리에 있다.	재시작 뒤 남은 이미지는 덮어쓰지 않으므로 수동 확인이 필요할 수 있다.	crates/orbivisor-api/src/tasks/fleet_receive.rs::MadeVolume	8c7a58b3
+Q-544	기존 결함 의심·의문	지적 경로 수정	fleet-receive	삭제에 실패한 이미지는 목록에 남겨 다시 시도한다.	사용 중인 이미지가 나중에 지워지는 시험이 있다. 재시작 뒤에는 Q-543이 남는다.	crates/orbivisor-api/src/tasks/fleet_receive.rs::remove	8c7a58b3
+Q-545	기존 결함 의심·의문	지적 경로 수정	fleet-receive	다른 풀의 같은 볼륨 ID는 앞 시도의 이미지와 구별한다.	풀별 생성 기록과 다시 예약하는 시험을 대조했다.	crates/orbivisor-api/src/tasks/fleet_receive.rs::MadeVolume	8c7a58b3
+Q-584	기존 결함 의심·의문	경로 제거	remote-proxy	허브의 원격 API 중계는 루트 cluster.admin을 확인한다.	일반 사용자용 첫 경로 조각 허용 목록이 없어졌다.	crates/orbivisor-api/src/remote_proxy.rs	8c7a58b3
+Q-585	기존 결함 의심·의문	유지	remote-proxy watch-stream	연결 중 루트 cluster.admin을 약 2초마다 확인한다.	관리 권한 상실과 로그인 세션 종료는 다르다. 세션 수명만으로 즉시 닫는지는 실기 미확인이다.	crates/orbivisor-api/src/remote_proxy.rs::revoked	8c7a58b3
+Q-589	기존 결함 의심·의문	지적 경로 수정	remote-proxy	열린 watch도 루트 cluster.admin 상실 시 닫힌다.	콘솔과 watch가 연결 중 권한을 확인한다.	crates/orbivisor-api/src/remote_proxy.rs::revoked	8c7a58b3
+Q-623	기존 결함 의심·의문	접근 기준 변경	fleet-remote-screens	원격 범위에 들어가기 전에 허브의 cluster.admin을 확인한다.	일반 operator에게 진입을 허용하던 전제가 사라졌다. 위임한 관리자는 Q-2065로 분리한다.	web/src/api/scope.tsx::RemoteScope	8c7a58b3
+Q-632	기존 결함 의심·의문	접근 기준 변경	fleet-remote-screens	원격 범위에 들어가기 전에 허브의 cluster.admin을 확인한다.	일반 operator에게 진입을 허용하던 전제가 사라졌다. 위임한 관리자는 Q-2065로 분리한다.	web/src/api/scope.tsx::RemoteScope	8c7a58b3
+Q-720	기존 결함 의심·의문	코드 재대조	user-groups	읽어 둔 `labels`를 새 `spec`과 함께 전송한다	설명만 바꿨을 때 기존 레이블이 남는 요청을 확인했다. 적용 묶음의 가지치기까지 실행하지 않았다 새 통합 화면 기준으로 경로를 확인했다.	web/src/permissions/GroupsPage.tsx	8c7a58b3
+Q-726	기존 결함 의심·의문	코드 재대조	user-groups	그 그룹으로만 `cluster.admin`을 받은 관리자는 저장하면 이 화면을 잃는다. 코드로만 확인	권한 화면은 자기에게 닿는 grant를 뺄 때 대상 이름을 넣게 한다 새 통합 화면 기준으로 경로를 확인했다.	web/src/permissions/GroupsPage.tsx	8c7a58b3
+Q-758	기존 결함 의심·의문	코드 재대조	permission-screens	권한 판에서 폴더 자체에만 건 자기 그룹의 grant, 설정 화면에서 외부 그룹 연결로만 든 그룹이 폴더나 자원에 받은 grant는 보통의 확인만으로 뺀다. 코드로만 확인, 재현하지 않음	`revokesSelf`의 주석은 내가 든 그룹의 것과 그 대상에서 내 권한의 근거인 것을 모두 자기 접근으로 본다 새 통합 화면 기준으로 경로를 확인했다.	web/src/permissions/RolesPage.tsx	8c7a58b3
+Q-760	기존 결함 의심·의문	코드 재대조	permission-screens	고급 묶음은 읽기만이고 링크가 가는 `/settings/roles`는 `cluster.admin`이 없으면 안내만 보인다. API와 CLI로는 뺄 수 있다. 코드로만 확인	읽기만과 링크는 계획 102 설계 §5.1이 정했지만 공간 관리자에게 길이 없는 것까지 의도인지 찾지 못했다 새 통합 화면 기준으로 경로를 확인했다.	web/src/permissions/RolesPage.tsx	8c7a58b3
+Q-869	기존 결함 의심·의문	설계 확인	security-baseline	설정 안의 보안 화면은 관리자만 연다.	계획 201의 의도와 일치한다. VM의 조회 범위와 설정 진입 조건을 구분한다.	web/src/App.tsx	8c7a58b3
+Q-988	기존 결함 의심·의문	지적 경로 수정	backup-store-upkeep	빈 목록에 검증 정책이 없어도 기본 30일을 적용해 미검증·재검증 대상을 고른다.	작업 실행부와 due 호출을 대조했다. 실제 저장소는 사용하지 않았다.	crates/orbivisor-api/src/tasks/store_tasks.rs::verify	8c7a58b3
+Q-1492	기존 결함 의심·의문	범위 축소	energy	기간별 co2_g가 null이면 홈 위젯은 관리자에게 강도 설정 링크를, 그 밖에는 안내를 보인다.	설정은 있지만 집계가 늦는 경우와 강도 미설정을 구분하지 않는다.	web/src/dashboard/EnergyWidget.tsx::Period	8c7a58b3
+Q-1647	기존 결함 의심·의문	범위 재대조	config-history	웹 이력 필터는 29종, 복원은 26종이다. 서버는 이력 42종과 복원 33종을 지원한다.	이번 판의 구현을 대조했다. 운영 환경 재현은 포함하지 않았다.	crates/orbivisor-api/src/history.rs	8c7a58b3
+Q-1942	기존 결함 의심·의문	경로 제거	infra-map-controls	지도 전용 키 처리와 키 안내를 제거했다.	이전 키 동작을 전제로 한 재현 경로가 사라졌다. 포인터 조작은 별도다.	web/src/clusterMap/MapScene.tsx	8c7a58b3
+Q-1948	기존 결함 의심·의문	범위 축소	infra-map-controls	접힌 띠의 Ctrl·⌘ 클릭 및 더블클릭에 상세 대상이 없다.	그림의 키보드 조작은 사라졌다. 포인터·복귀 동작만 남긴다.	web/src/clusterMap/MapScene.tsx	8c7a58b3
+Q-1949	기존 결함 의심·의문	범위 축소	infra-map-controls	소유 노드가 없는 레일은 돌아갈 노드를 정할 수 없다.	그림의 키보드 조작은 사라졌다. 포인터·복귀 동작만 남긴다.	web/src/clusterMap/MapScene.tsx	8c7a58b3
+Q-2026	기존 결함 의심·의문	지적 경로 수정	ceph-fs	웹에서 CephFS 이름을 58자로 제한해 두 접미사의 자리를 남긴다.	웹 경계 시험 및 서버 풀 이름 검사 대조.	web/src/ceph/create/quick.tsx::FsCard	8c7a58b3
+Q-2027	기존 결함 의심·의문	지적 경로 수정	ceph-fs	파일 시스템 이름만 남은 미완료 상태에서는 마지막 MDS 제거를 막지 않는다.	화면과 서버가 fs_made를 기준으로 일치한다.	web/src/ceph/fs.tsx::FsSection	8c7a58b3
+Q-2028	기존 결함 의심·의문	지적 경로 수정	storage-pools ha-checks	마운트 경로와 백엔드 종류가 모두 맞아야 연결로 본다.	풀 준비·쓰기 전 확인·HA 경로와 모의 mountinfo 대조. 실제 마운트는 제외했다.	crates/orbivisor-driver/src/mounts.rs::is_pool_mounted	8c7a58b3
+Q-2029	기존 결함 의심·의문	지적 경로 수정	state-backup	외부 CephFS에는 외부 저장소 권장 문구가 없다. 관리형이나 조회 실패로 정보가 없으면 보인다.	첫 조회 실패와 재조회 중 기존 데이터가 있는 경우를 웹 시험에서 구분했다.	web/src/settings/StateBackupSection.tsx::StateBackupSection	8c7a58b3
+Q-2030	기존 결함 의심·의문	지적 경로 수정	ceph-keys	생성 가능한 정규 세대 이름에 해당할 때만 옛 마운트 키 파일을 지운다.	숫자 변환 후 재생성한 식별자와 비교한다. 운영 파일은 건드리지 않았다.	crates/orbivisor-types/src/ceph.rs::is_fs_client_id	8c7a58b3
+Q-2031	기존 결함 의심·의문	범위 재대조	folder-quotas	공유 폴더와 버킷의 크기 제한을 이동 전 사용량 계산에서 더하지 않는다.	이번 판의 구현을 대조했다. 운영 환경 재현은 포함하지 않았다.	crates/orbivisor-api/src/quota.rs::direct_usage_moved	8c7a58b3
+Q-2037	기존 결함 의심·의문	범위 재대조	shared-folders	서버는 orbivisor-fs-0·orbivisor-fs-01을 관리형으로 보지 않지만 웹은 두 이름을 허용하며 파일 시스템 이름도 대조하지 않는다.	이번 판의 구현을 대조했다. 운영 환경 재현은 포함하지 않았다.	crates/orbivisor-types/src/ceph.rs::is_fs_client_id	8c7a58b3
+Q-2038	기존 결함 의심·의문	일부 해소	guest-patches	패치 화면과 두 수동 API는 관리자 조건이다. 웹의 대상 선택은 vm.config·vm.power도 요구한다.	관리자 권한만 별도로 받은 사용자는 API와 달리 대상 선택이 막힐 수 있다.	web/src/patches/PatchesPage.tsx::PatchesPage	8c7a58b3
+Q-2039	기존 결함 의심·의문	코드 대조	guest-patches	실행 중인 이중화 VM에 채널이 있어도 FT 작업 제약이 남아 있다.	관리자 전용 전환으로 VM별 적합성 차이가 해소되지는 않았다.	crates/orbivisor-api/src/guest_patches.rs	8c7a58b3
+Q-2041	기존 결함 의심·의문	범위 재대조	folder-members permissions	CLI member_item은 서버와 달리 shared-folder와 s3-bucket을 받지 않는다.	이번 판의 구현을 대조했다. 운영 환경 재현은 포함하지 않았다.	crates/orbivisorctl/src/access.rs::member_item	8c7a58b3
+Q-2042	기존 결함 의심·의문	코드 재대조	web-shell	리비전 7의 초안을 편집한 뒤 조회 캐시를 8로 갱신하면 다른 역할의 새 선택이 빠진 본문에 If-Match 8이 붙는다.	네 역할을 한 번에 교체한다. 모의 요청을 확인했고 두 관리자의 실제 동시 저장은 미확인이다. 새 통합 화면 기준으로 경로를 확인했다.	web/src/roleMenus/RoleMenus.tsx	8c7a58b3
+Q-2043	기존 결함 의심·의문	코드 재대조	web-shell	조회자 설정에 future-tab과 network가 있는 상태에서 운영자만 바꿔도 요청에는 network만 남는다.	서버가 받는 id를 다른 판의 화면에서 편집하면 의도하지 않은 변경이 생길 수 있다. 새 통합 화면 기준으로 경로를 확인했다.	web/src/roleMenus/RoleMenus.tsx	8c7a58b3
+Q-2044	기존 결함 의심·의문	경로 제거	web-shell user-preferences	전역 설명 끄기와 화면마다 표시하던 안내가 사라졌다.	현재는 도움말 매뉴얼을 별도로 연다.	web/src/guide/Manual.tsx	8c7a58b3
+Q-2054	기존 결함 의심·의문	경로 제거	infra-map-controls	지도 전용 키 처리와 키 안내를 제거했다.	이전 키 동작을 전제로 한 재현 경로가 사라졌다. 포인터 조작은 별도다.	web/src/clusterMap/MapScene.tsx	8c7a58b3
+Q-2055	신규 결함 의심	모의 재현	screen-learning	조회자 도움말 검색과 보이는 설명이 다름. 볼륨에서 보이는 pool usage는 검색되지 않고 보이지 않는 Deleting a volume은 검색된다.	영문 조회자 모의 화면에서 표시와 두 검색 결과를 함께 확인했다.	web/src/guide/Manual.tsx	8c7a58b3
+Q-2056	신규 결함 의심	목차 모의 확인	screen-learning	메뉴에서 숨긴 기능이 목차에 남음. 빈 목록으로 연 목차에 Kubernetes와 Usage가 나타났다.	목차를 모의 확인했다. 메뉴는 레이블과 기능 유무도 검사한다. 실제 노드의 기능 조합은 미확인이다.	web/src/guide/Manual.tsx web/src/layout/nav.ts::visibleItems	8c7a58b3
+Q-2057	신규 결함 의심	모의 재현	s3-gateway	S3 인증서 선택에서 설치 대상이 뒤바뀜. 게이트웨이 편집에 LB용 ACME 인증서가 나타나고 S3용은 선택할 수 없다.	두 종류를 동시에 제공해 확인했다. API는 S3용만 받는다.	web/src/buckets/S3Section.tsx::S3Sheet web/src/lb/tls/api.ts::certChoices crates/orbivisor-api/src/ceph_s3.rs::check_certificate	8c7a58b3
+Q-2058	신규 결함 의심	모의 재현	s3-buckets	객체 개수 한도만 있으면 제한 없음으로 표시. 객체 40개·한도 90개에서 용량 제한이 없으면 40 / 90이 사라지고 (no limit)이 보인다.	같은 버킷에 용량 제한을 더한 대조군은 40 / 90이 보인다.	web/src/buckets/BucketPage.tsx::BucketView	8c7a58b3
+Q-2059	신규 결함 의심	모의 재현	s3-gateway	호스트명과 포트의 웹 검사가 서버와 다름. 193자 호스트명과 포트 8006은 사전 검사를 통과한다.	65536은 차단했다. 서버는 189자 초과와 8006을 거절한다.	web/src/buckets/s3.ts::s3Errors crates/orbivisor-types/src/s3.rs	8c7a58b3
+Q-2060	신규 결함 의심	코드 대조	permission-screens	구판 사용자 정의 auditor가 내장 역할 설정을 열 수 있음. 사용자 정의 역할의 이름으로 내장 역할 메뉴 설정을 열고 저장할 수 있다.	실제 메뉴 적용은 전역 역할을 보므로 사용자 정의 역할에 부여한 권한과 맞지 않을 수 있다.	web/src/permissions/RolesPage.tsx web/src/roleMenus/RoleMenus.tsx web/src/layout/menuGate.ts	8c7a58b3
+Q-2061	신규 결함 의심	코드 대조	config-history shared-folders	삭제한 공유 폴더를 복원할 때 데이터 유실 안내 누락. 삭제 작업은 스냅샷과 하위 볼륨을 지우지만 재생성 계획에 파일 복구 불가 경고가 없다.	버킷 복원은 객체가 돌아오지 않는다고 알린다. 공유 폴더 복원과 실제 파일은 확인하지 않았다.	crates/orbivisor-api/src/history.rs crates/orbivisor-api/src/tasks/share.rs::delete	8c7a58b3
+Q-2062	신규 결함 의심	코드 대조	inventory-view	사용량 0과 미수집 때 요약이 불완전함. 공유 폴더와 버킷에서 사용량이 0이면 상한만 남고 미수집이면 상한도 빠진다.	스토리지 풀에서는 0과 상한을 함께 보인다.	web/src/inventory/ContentsPane.tsx::Summary	8c7a58b3
+Q-2063	신규 결함 의심	모의 재현	acme-certificates	S3용 ACME 복제에서 설치 대상 변경. S3 인증서로 비슷하게 만들면 API로 바뀌고 요청에서 install이 빠진다.	복제와 요청 변환을 모의 재현했다. LB 대조군은 설치 대상이 유지된다. 실제 발급은 하지 않았다.	web/src/certs/create/cert.tsx::similarCert web/src/certs/create/cert.tsx::certRequest	8c7a58b3
+Q-2064	신규 결함 의심	코드 대조	ceph-lifecycle api-availability	서브넷마다 주소를 넘길 수 있는지 미확인. 유지보수 전 다른 응답 게이트웨이 유무를 보지만 각 서브넷별로 적합한 인계 대상이 있는지 별도 확인하지 않는다.	서브넷별로 대체 후보가 다른 구성에서 일부 주소를 맡을 노드가 없을 수 있다. 운영 장애는 재현하지 않았다.	crates/orbivisor-api/src/ceph.rs::check_ok_to_stop crates/orbivisor-api/src/vip.rs	8c7a58b3
+Q-2065	신규 결함 의심	코드 대조	fleet-remote-screens	루트 관리 권한을 위임받으면 원격 권한 조회를 건너뜀. 원격 진입은 유효 cluster.admin을 보지만 원격 권한 요청은 전역 admin인지 확인한다.	operator에 루트 관리자 권한을 추가하면 진입 후에도 viewer 기준으로 표시될 수 있다.	web/src/api/scope.tsx web/src/api/LiveProvider.tsx web/src/auth/usePermissions.ts	8c7a58b3
+Q-2066	신규 결함 의심	코드 대조	s3-gateway	중단된 활성화 재시도에서 저장 정책 차이. 동일한 접속 설정이면 재시도를 허용하지만 이미 만든 풀의 코딩 방식은 바꿀 수 없다.	다른 정책으로 재시도할 때 기존 풀과 새 요청이 달라질 여지가 있다.	crates/orbivisor-api/src/ceph_s3.rs::enable_s3 crates/orbivisor-driver/src/ceph/rgw.rs::create_s3_pools	8c7a58b3
+Q-2067	신규 결함 의심	코드 대조	s3-gateway	게이트웨이 편집 중 다른 변경을 덮을 가능성. 포트만 바꾸어도 이전 호스트·주소·인증서를 함께 보낸다.	웹 시험에서 요청 범위를 확인했다. 실제 두 관리자의 동시 저장은 미확인이다.	web/src/buckets/S3Section.tsx::S3Sheet crates/orbivisor-api/src/ceph_s3.rs	8c7a58b3
+Q-2068	신규 결함 의심	코드 대조	s3-gateway	풀 생성 중단 후 웹 재시도 경로. 설정만 남으면 조회가 성공해 기존 설정 화면이 표시되고 켜기 동작은 사라진다.	같은 설정으로 활성화를 다시 요청하는 API와 CLI가 있다. 웹에서 재개할 수 있는지 확인이 필요하다.	crates/orbivisor-api/src/ceph_s3.rs::get_s3 web/src/buckets/S3Section.tsx	8c7a58b3
+Q-2069	신규 결함 의심	코드 대조	s3-buckets tasks	폴더 권한만 있는 사용자의 작업 목록과 단건 조회 차이. 목록에서는 버킷의 소속 폴더를 읽지만 단건용 소유권 조회는 같은 정보를 구성하지 않는다.	작업이 목록에 있어도 상세가 404가 되어 CLI 대기가 끝나지 못할 수 있다.	crates/orbivisor-api/src/authz/owners.rs::load crates/orbivisor-api/src/authz/owners.rs::around_task	8c7a58b3
+Q-2070	신규 결함 의심	코드 대조	s3-buckets	없는 버킷의 연결 정보 응답. S3 설정이 있으면 버킷 존재 여부를 확인하지 않고 공통 연결 정보를 구성할 수 있다.	존재하지 않는 이름을 정상 연결로 오인할 수 있다. 반환 범위는 공통 주소·리전·CA다.	crates/orbivisor-api/src/buckets.rs::get_bucket_connection	8c7a58b3
+Q-2071	신규 결함 의심	코드 대조	s3-buckets declarative-apply	UUID 모양 버킷 이름의 처리 차이. 생성 이름 검사는 허용해도 조회는 ID로 해석하고 선언형 문서 검사는 거절할 수 있다.	발급된 실제 ID로 관리하는 경로는 별도다.	crates/orbivisor-api/src/buckets.rs::check_new crates/orbivisor-api/src/resources.rs::lookup crates/orbivisor-api/src/declarative/plan.rs::check_documents	8c7a58b3
+Q-2072	신규 결함 의심	코드 대조	s3-buckets	교체 전 키의 남은 시간 과대 안내. 화면과 CLI가 요청한 겹침 시간을 안내하더라도 기존 만료가 더 이르면 먼저 만료된다.	한 시간만 남은 키를 24시간 교체하는 경우 늦게 전환한 클라이언트가 영향을 받을 수 있다.	web/src/buckets/SecretDialog.tsx crates/orbivisorctl/src/bucket.rs crates/orbivisor-api/src/buckets.rs::rotate_bucket_key	8c7a58b3
+Q-2073	신규 결함 의심	예시 모의 확인	s3-buckets	읽기 전용 키에도 업로드 예시 노출. 목록 조회가 가능한 키의 예시에는 AWS 업로드와 rclone 복사 주석이 들어간다.	예시 문자열을 모의 생성했다. 읽기 전용도 같은 인수로 호출한다는 점은 코드 대조다. 명령을 실행하지 않았다.	web/src/buckets/buckets.ts::snippet web/src/buckets/SecretDialog.tsx	8c7a58b3
+Q-2074	신규 시험 불일치	시험 불일치	s3-gateway	기본 포트 443 직렬화 시험의 기대값 충돌. 실제 값에 port가 있다. s3_storage_format_is_stable은 통과하고 a_ceph_without_s3_is_unchanged·ceph_ops_are_tagged_by_kind는 호스트만 기대해 실패한다.	세 시험을 따로 실행해 확인했다. 제품 장애로 판정하지 않았다.	crates/orbivisor-types/src/s3.rs::s3_storage_format_is_stable crates/orbivisor-types/src/ceph.rs::a_ceph_without_s3_is_unchanged crates/orbivisor-types/src/task.rs::ceph_ops_are_tagged_by_kind	8c7a58b3
+Q-2075	신규 결함 의심	모의 재현	fleet-move	이동 권한을 받았어도 VM 상세에서 원격 대상을 선택하지 못함. vm.fleet_move와 cluster.read를 가진 사용자에게 대화상자는 열리지만 관리자 전용 GET /fleet이 403이면 대상이 없다.	서버 권한은 경로표와 통합 시험으로 확인하고 브라우저 쪽은 403 응답을 모의했다. 실제 이동은 시도하지 않았다.	web/src/vms/VmMigrateDialog.tsx web/src/fleet/FleetMoveForm.tsx web/src/fleet/FleetPage.tsx::useFleet crates/orbivisor-api/src/authz_routes.rs::ROUTES	8c7a58b3
+Q-2076	신규 시험 불일치	간헐적 시험 실패	home-dashboard	배치 편집 중 키보드 안내 시험이 간헐적으로 실패. 최근 작업을 선택했다는 안내 대신 직전 알림 위젯의 이동 문구가 표시됐다.	현행 파일 전체에서 재현했으나 단독 실행은 두 번 모두 통과했다. 이전 빌드에서 같은 실패는 확인하지 못했다. 실제 브라우저와 원인 확인이 필요하다.	web/src/dashboard/Home.test.tsx web/src/dashboard/edit/EditMode.tsx::focusLater	8c7a58b3
+U-181	신규 실기 미확인	실기 미확인	s3-gateway ceph-lifecycle	실제 다중 노드 RGW에서 VIP 재분배·서브넷별 인계와 인증서 갱신 중 연결 유지	격리 시험이나 코드로 확인한 범위 밖이다.	crates/orbivisor-api/src/s3_agent.rs crates/orbivisor-api/src/vip.rs	8c7a58b3
+U-182	신규 실기 미확인	실기 미확인	s3-buckets	실제 Ceph에서 동시 업로드의 한도 초과, 객체 잠금과 교체 기한 도래 후 정리	격리 시험이나 코드로 확인한 범위 밖이다.	crates/orbivisor-api/src/tasks/bucket.rs crates/orbivisor-api/src/bucket_keeper.rs	8c7a58b3
+U-183	신규 실기 미확인	실기 미확인	vm-ft	QEMU FT 11.1.2-4의 섹터별 쓰기량과 실제 활성·대기 장애 전환	격리 시험이나 코드로 확인한 범위 밖이다.	packaging/qemu-ft/pflash-postload.patch	8c7a58b3
+U-184	신규 실기 미확인	실기 미확인	fleet-receive	서로 다른 실제 노드에서 같은 저장소를 다른 주소로 등록한 뒤의 복사 거절과 재시작 후 잔여 사본	격리 시험이나 코드로 확인한 범위 밖이다.	crates/orbivisor-api/src/tasks/fleet_receive.rs	8c7a58b3

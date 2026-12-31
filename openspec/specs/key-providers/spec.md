@@ -1,6 +1,6 @@
 # key-providers
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 storage · 계보 계획 103, 181 · 안내서 `docs/guide/encryption.md#키-공급자-내장과-kmip`, `docs/guide/encryption.md#복구-키`, `docs/guide/encryption.md#키-바꾸기회전`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 storage · 계보 계획 103, 181, 201 · 안내서 `docs/guide/encryption.md#키-공급자-내장과-kmip`, `docs/guide/encryption.md#복구-키`, `docs/guide/encryption.md#키-바꾸기회전`
 
 ## Purpose
 
@@ -584,18 +584,18 @@ CLI는 `key-provider list`에서 공급자마다 지금 KEK를 `ready_keks`로 �
 
 ### Requirement: 웹은 권한이 없는 동작을 숨기고 섞인 판에서는 더하기를 막는다
 
-웹 화면은 `cluster.read`가 없는 사용자에게는 권한 없음 글만 보이고, `cluster.admin`이 없는 사용자에게는 더하기와 행 메뉴를 보이지 않으며,
+웹은 루트 `cluster.admin`이 없으면 키 공급자 화면에 들어갈 수 없다고 알리고, 화면을 열어도 `cluster.read`가 없으면 목록을 읽지 않으며,
 `disk-encryption`을 모르는 노드가 있으면 더하기를 막고 까닭을 보여야 한다(SHALL).
 
 #### Scenario: 읽기만 하는 사용자
 
 - **GIVEN** `cluster.read`만 있는 사용자
 - **WHEN** `/settings/key-providers`를 연다
-- **THEN** 공급자마다 종류·기본 배지·노드마다의 준비와 까닭은 보이고, 더하기 단추와 행 메뉴는 없다
+- **THEN** 권한 안내를 보이고 공급자 목록과 동작 단추를 보이지 않는다
 
 #### Scenario: 읽을 수 없는 사용자
 
-- **WHEN** `cluster.read`가 없는 사용자가 `/settings/key-providers`를 연다
+- **WHEN** 루트 `cluster.admin`은 있고 `cluster.read`가 없는 사용자가 `/settings/key-providers`를 연다
 - **THEN** 권한이 없다는 글만 보이고 `GET /key-providers`를 부르지 않는다
 
 #### Scenario: 섞인 판
@@ -671,12 +671,13 @@ CLI는 `key-provider list`에서 공급자마다 지금 KEK를 `ready_keks`로 �
 | CLI는 복구 키를 경고와 함께 한 번 찍는다 | `crates/orbivisorctl/src/key_provider.rs::key_provider` `crates/orbivisorctl/src/key_provider.rs::print_recovery` `crates/orbivisorctl/src/key_provider.rs::create_body` `crates/orbivisorctl/src/key_provider.rs::recovery_key` | `crates/orbivisorctl/src/key_provider.rs::list_and_requests` `crates/orbivisorctl/src/key_provider.rs::create_bodies` | 시험 |
 | CLI 목록은 KEK를 가진 노드 수를 보인다 | `crates/orbivisorctl/src/key_provider.rs::row` `crates/orbivisorctl/src/key_provider.rs::HEADERS` | `crates/orbivisorctl/src/key_provider.rs::list_and_requests` | 시험 |
 | 웹은 복구 키를 보관했다고 할 때까지 창을 닫지 않는다 | `web/src/encryption/KeyProvidersPage.tsx::RecoveryDialog` `web/src/backupStores/RecoveryKey.tsx::RecoveryKeyView` | `web/src/encryption/KeyProvidersPage.test.tsx` | 시험 (실기 미확인) |
-| 웹은 권한이 없는 동작을 숨기고 섞인 판에서는 더하기를 막는다 | `web/src/encryption/KeyProvidersPage.tsx::KeyProvidersPage` `web/src/encryption/KeyProvidersPage.tsx::ProviderRow` `web/src/encryption/model.ts::encryptionReady` `web/src/encryption/model.ts::useKeyProviders` | `web/src/encryption/KeyProvidersPage.test.tsx` | 시험 (실기 미확인) |
+| 웹은 권한이 없는 동작을 숨기고 섞인 판에서는 더하기를 막는다 | `web/src/encryption/KeyProvidersPage.tsx::KeyProvidersPage` `web/src/encryption/KeyProvidersPage.tsx::ProviderRow` `web/src/encryption/model.ts::encryptionReady` `web/src/encryption/model.ts::useKeyProviders` `web/src/layout/nav.ts::GROUPS` `web/src/layout/nav.ts::pageVisible` `web/src/layout/AppLayout.tsx::AppLayout` | `web/src/encryption/KeyProvidersPage.test.tsx` `web/src/layout/nav.test.ts` | 시험 (실기 미확인) |
 | 웹은 틀린 입력을 보내지 않고 거절의 까닭을 창에 보인다 | `web/src/encryption/KeyProvidersPage.tsx::draftErrors` `web/src/encryption/KeyProvidersPage.tsx::createBody` `web/src/encryption/KeyProvidersPage.tsx::RestoreDialog` `web/src/components/ConfirmDialog.tsx::ConfirmDialog` `web/src/components/FormDialog.tsx::FormDialog` | `web/src/encryption/KeyProvidersPage.test.tsx` | 시험 (실기 미확인) |
 
 ## 확인 메모
 
 - **계보**:
+  - 계획 201은 설정의 키 공급자 화면 진입에 루트 `cluster.admin`을 요구한다. 공급자 조회 자체는 `cluster.read`를 확인한다.
   - 설계 `docs/superpowers/specs/2026-12-14-disk-encryption-design.md`가 봉투 암호화와 공급자 두 종류를 정했다.
   - 계획 103의 103-1이 내장 공급자·`KekFetch`·복구 키·회전·API를, 103-4가 KMIP·`provider_errors`·경보를, 103-5가 CLI·웹·안내서를 만들었다.
     103-3은 회전이 백업 기록의 감싼 키도 다시 감싸게 했다.
@@ -716,7 +717,7 @@ CLI는 `key-provider list`에서 공급자마다 지금 KEK를 `ready_keks`로 �
   - CLI는 복구 키를 …: "JSON 출력", `key-provider restore`가 보내는 요청과 `OPK1-` 줄이 없는 파일(줄을 찾는 것만 시험이 있다).
   - CLI 목록은 …: "공급자 하나".
   - 웹은 복구 키를 …: "보관할 길"(내려받기 단추가 있는지만 시험이 본다).
-  - 웹은 권한이 없는 동작을 …: "읽을 수 없는 사용자", 섞인 판의 행 메뉴.
+  - 웹은 권한이 없는 동작을 …: "읽을 수 없는 사용자", 섞인 판의 행 메뉴. `KeyProvidersPage.test.tsx`의 운영자가 목록만 보는 시험은 화면만 따로 연 경우다. 공통 메뉴와 직접 주소의 권한 판정은 `nav.test.ts`에서 확인했다.
   - 웹은 틀린 입력을 …: "이름"(검사 함수만 시험이 있다), 파일 불러오기와 빈 복구 키.
   - 근거를 `코드`로 둔 요구사항 가운데 일부만 시험이 있는 것: "실패한 KMS에는 …"는 곧바로 다시 맞출 때만, "회전과 지우기는 …"은 회전 뒤 메모리의
     옛 KEK와 `kind.kmip.keys`의 옛 항목만 시험이 본다.

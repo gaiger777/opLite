@@ -1,6 +1,6 @@
 # energy
 
-> 기준 main `79184548` (2026-12-27) · 도메인 observe · 계보 계획 93, 94, 123 · 안내서 `docs/guide/energy.md#전력-읽기-원천과-차례`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 observe · 계보 계획 93, 94, 123, 201 · 안내서 `docs/guide/energy.md#전력-읽기-원천과-차례`
 
 ## Purpose
 
@@ -597,7 +597,12 @@ CLI는 `energy`, `energy history`, `node power`로 전력량을 kWh 소수 셋�
 ### Requirement: 웹은 전력을 읽는 클러스터에서만 전력 화면을 보인다
 
 웹 화면은 전력 원천이 있는 노드가 있고 사용자에게 루트 `cluster.read`가 있을 때만 홈의 에너지 위젯을, 원천이 있는 노드에만 개요의 전력
-구획을, 모든 노드가 `power-metrics`를 알릴 때만 설정의 탄소 카드를 보여야 한다(SHALL).
+구획을, 설정에 들어갈 수 있는 관리자에게 모든 노드가 `power-metrics`를 알릴 때만 탄소 카드를 보여야 한다(SHALL).
+
+#### Scenario: 탄소 값이 아직 집계되지 않았다
+
+- **WHEN** 강도를 설정했어도 해당 기간의 `co2_g`가 null이다
+- **THEN** 위젯은 강도 미설정과 구별하지 않고 관리자 권한에 따라 같은 안내를 표시한다(Q-1492)
 
 #### Scenario: 홈 위젯
 
@@ -609,7 +614,7 @@ CLI는 `energy`, `energy history`, `node power`로 전력량을 kWh 소수 셋�
 
 - **GIVEN** 전력을 읽는 노드가 있고 탄소 강도를 설정한 적이 없다
 - **WHEN** 홈을 연다
-- **THEN** 오늘과 이번 달에 탄소 대신 설정의 탄소 카드(`/settings#card-energy-carbon`)로 가는 고리를 보인다
+- **THEN** 탄소 값이 없는 기간에 관리자는 탄소 카드(`/settings#card-energy-carbon`) 링크를 보고 나머지 사용자는 설명만 본다
 
 #### Scenario: 노드 전력 구획
 
@@ -680,10 +685,12 @@ CLI는 `energy`, `energy history`, `node power`로 전력량을 kWh 소수 셋�
 | VM 전력은 노드 전력을 나눈 추정 몫이다 | `crates/orbivisor-types/src/power.rs::vm_shares` `crates/orbivisord/src/metrics/sampler.rs::apply_shares` `crates/orbivisord/src/metrics/sampler.rs::ShareBase` | `crates/orbivisor-types/src/power.rs::vm_shares_table` `crates/orbivisord/src/metrics/sampler.rs::vm_samples_carry_their_power_share` | 시험 |
 | Prometheus는 원천을 레이블로 전력을 낸다 | `crates/orbivisor-api/src/prometheus.rs::render` `crates/orbivisor-api/src/prometheus.rs::Snapshot` `crates/orbivisor-api/src/energy.rs::cluster_power_now` | `crates/orbivisor-api/src/prometheus.rs::renders_power_lines` `crates/orbivisor-api/src/prometheus.rs::renders_gpu_lines` | 시험 |
 | CLI는 합과 표시를 그대로 보인다 | `crates/orbivisorctl/src/energy.rs::energy` `crates/orbivisorctl/src/energy.rs::summary` `crates/orbivisorctl/src/energy.rs::totals_text` `crates/orbivisorctl/src/hardware.rs::node_power_show` `crates/orbivisorctl/src/hardware.rs::print_power` | `crates/orbivisorctl/src/energy.rs::summary_shows_power_totals_and_nodes` `crates/orbivisorctl/src/energy.rs::history_asks_with_the_range_node_and_recompute` `crates/orbivisorctl/src/energy.rs::carbon_set_patches_the_whole_carbon_settings` `crates/orbivisorctl/src/hardware.rs::power_shows_the_source_idle_and_ports` `crates/orbivisorctl/src/energy.rs::totals_without_data_do_not_ask_for_a_carbon_setting` | 시험 |
-| 웹은 전력을 읽는 클러스터에서만 전력 화면을 보인다 | `web/src/energy/gate.ts::hasPower` `web/src/pages/DashboardPage.tsx::DashboardPage` `web/src/dashboard/EnergyWidget.tsx::EnergyWidget` `web/src/nodes/power.tsx::NodePowerSection` `web/src/nodes/NodeOverview.tsx::NodeOverview` `web/src/vms/detail/OverviewTab.tsx::PowerLine` `web/src/settings/SettingsPage.tsx::EnergySlot` `web/src/energy/settings.ts::carbonErrors` | `web/src/dashboard/EnergyWidget.test.tsx` `web/src/nodes/power.test.tsx` `web/src/settings/EnergySection.test.tsx` | 시험 |
+| 웹은 전력을 읽는 클러스터에서만 전력 화면을 보인다 | `web/src/energy/gate.ts::hasPower` `web/src/pages/DashboardPage.tsx::DashboardPage` `web/src/dashboard/EnergyWidget.tsx::EnergyWidget` `web/src/nodes/power.tsx::NodePowerSection` `web/src/nodes/NodeOverview.tsx::NodeOverview` `web/src/vms/detail/OverviewTab.tsx::PowerLine` `web/src/settings/SettingsPage.tsx::EnergySlot` `web/src/energy/settings.ts::carbonErrors` `web/src/dashboard/EnergyWidget.tsx::Period` | `web/src/dashboard/EnergyWidget.test.tsx` `web/src/nodes/power.test.tsx` `web/src/settings/EnergySection.test.tsx` | 시험 |
 | 웹의 전력 원천 대화상자는 감시 설정의 `power`만 바꾼다 | `web/src/nodes/PowerMeterDialog.tsx::PowerMeterDialog` `web/src/nodes/PowerMeterDialog.tsx::meterErrors` `web/src/nodes/PowerMeterDialog.tsx::meterOf` `web/src/hardware/BmcDialog.tsx::specOf` `web/src/hardware/HardwareTab.tsx::HardwareTab` | — | 코드 |
 
 ## 확인 메모
+
+- **8c7a58b3 대조** — 탄소 값이 없는 경우 관리자 링크와 일반 사용자 설명을 분리했다. 집계 지연과 강도 미설정의 표시 차이는 여전히 없다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-12-07-energy-design.md` §4~§7과 계획 93(`docs/superpowers/plans/2026-12-07-plan93-energy.md`)이 원천 차례,

@@ -1,6 +1,6 @@
 # ceph-setup
 
-> 기준 main `419a61f6` (2026-12-30) · 도메인 storage · 계보 계획 56, 130, 194 · 안내서 `docs/guide/storage.md#ceph-자동-구성`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 storage · 계보 계획 56, 130, 194, 195 · 안내서 `docs/guide/storage.md#ceph-자동-구성`
 
 ## Purpose
 
@@ -323,10 +323,10 @@ orbivisord는 설정 파일의 `[ceph]`에 쓸 수 없는 값이나 모르는 �
 - **WHEN** `install_timeout_secs`가 0이거나, `client_dir`이 `etc/ceph`나 `/etc/a:b`이거나, 꾸러미 목록에 빈 이름·`--nogpgcheck`·빈칸이 든 이름이 있다
 - **THEN** 시작하지 않는다. `client_dir`은 절대 경로이고 `,` `:` `=`가 없어야 한다
 
-### Requirement: 데몬 Task는 public 망의 firewalld 영역만 연다
+### Requirement: 기본 데몬은 public 망에서, 게이트웨이는 S3 주소의 망에서 방화벽을 연다
 
 노드는 firewalld가 돌면 Ceph public 망 주소가 있는 인터페이스의 영역에 mon은 `ceph-mon`, mgr·OSD·MDS는 `ceph` 서비스를 영구와 실행 설정 모두에
-열고, 그런 인터페이스가 없으면 아무 영역도 열지 않아야 한다(SHALL).
+열고, 그런 인터페이스가 없으면 그 서비스의 영역을 열지 않아야 한다. S3 게이트웨이는 해당 주소를 맡을 인터페이스의 영역에 설정한 TCP 포트를 열어야 한다(SHALL).
 
 #### Scenario: 일부만 열려 있다
 
@@ -339,9 +339,14 @@ orbivisord는 설정 파일의 `[ceph]`에 쓸 수 없는 값이나 모르는 �
 - **WHEN** firewalld가 돌지 않거나 영역이 `trusted`이거나 영역의 target이 `ACCEPT`다
 - **THEN** 규칙을 바꾸지 않고 다음 단계로 간다
 
+#### Scenario: 게이트웨이 포트를 열 망
+
+- **WHEN** S3 주소가 Ceph public 망과 다른 서브넷에 있고 이 노드가 그 주소를 맡을 수 있다
+- **THEN** S3 주소가 붙을 인터페이스의 영역에 포트를 연다. S3 주소를 지정하지 않은 경우에는 public 망의 주소로 영역을 찾는다
+
 ### Requirement: 부트스트랩·mon·mgr Task는 클러스터에서 한 번에 하나다
 
-API는 끝나지 않은 부트스트랩·mon·mgr·MDS·파일 시스템 만들기·차례 재시작 Task가 있거나 다른 요청이 `pending` 자리를 잡고 있으면 부트스트랩 다시 하기와 mon·mgr 더하기를
+API는 끝나지 않은 부트스트랩·mon·mgr·MDS·게이트웨이 추가 및 제거·S3 켜기 및 변경과 끄기·파일 시스템 만들기·차례 재시작 Task가 있거나 다른 요청이 `pending` 자리를 잡고 있으면 부트스트랩 다시 하기와 mon·mgr 더하기를
 409 `ceph_busy`로 거절해야 한다(SHALL).
 
 #### Scenario: 파일 시스템을 만들고 있다
@@ -455,7 +460,7 @@ API는 mon을 더하기 전에 Ceph 상태를 새로 읽어, 더하려는 노드
 
 ### Requirement: 노드에는 그 데몬에 필요한 키만 쓴다
 
-노드는 `client.admin` 키링은 mon·mgr을 세우거나 MDS를 추가·제거할 때, `client.bootstrap-osd` 키링은 OSD를 만드는 Task에서만 권한 0600으로 써야 한다(SHALL).
+노드는 `client.admin` 키링은 mon·mgr을 세우거나 MDS 또는 게이트웨이를 추가·제거할 때, `client.bootstrap-osd` 키링은 OSD를 만드는 Task에서만 권한 0600으로 써야 한다(SHALL).
 
 #### Scenario: OSD만 있는 노드
 
@@ -474,6 +479,12 @@ API는 mon을 더하기 전에 Ceph 상태를 새로 읽어, 더하려는 노드
 - **WHEN** `ceph-mds-add`로 새 MDS를 설치한다
 - **THEN** 기본 데몬 꾸러미에 `ceph-mds`를 더해 설치 여부를 확인하고 MDS를 만들 때 admin 키링을 쓴다
 - **AND** mon도 mgr도 없는 노드에서는 Task 종료 시 admin 키링을 지운다
+
+#### Scenario: 게이트웨이만 설치하는 노드
+
+- **WHEN** `ceph-rgw-add`로 S3 게이트웨이를 더한다
+- **THEN** 데몬 꾸러미에 `radosgw`를 더해 설치를 확인한다. RHEL 계열에서는 `ceph-radosgw`로 바꾼다
+- **AND** 데몬 설정과 admin 키링을 쓴다. mon도 mgr도 없는 노드에서는 추가·제거 Task가 실패한 경우에도 admin 키링 정리를 시도한다
 
 #### Scenario: 모든 노드가 갖는 클라이언트 키
 
@@ -495,7 +506,7 @@ API는 mon을 더하기 전에 Ceph 상태를 새로 읽어, 더하려는 노드
 - **GIVEN** 클라이언트 설정의 `mon_host`에 `node0`만 있다
 - **WHEN** `node1`의 mon이 `mons`에 더해진다
 - **THEN** 노드의 `mon_host`에 두 mon의 주소가 이름 순으로 있다
-- **AND** MDS만 있는 노드도 포함해 데몬 노드면 Orbivisor가 쓴 `/etc/ceph/ceph.conf`도 같이 고친다
+- **AND** MDS나 게이트웨이만 있는 노드도 포함해 데몬 노드면 Orbivisor가 쓴 `/etc/ceph/ceph.conf`도 같이 고친다
 
 #### Scenario: 쓰지 않는 때
 
@@ -790,12 +801,12 @@ CLI는 `-o json`이 아니면 `ceph status`를 줄과 풀 표로, `ceph osd list
 | 꾸러미는 빠진 것만 배포판의 도구로 설치한다 | `crates/orbivisor-driver/src/ceph/host.rs::ensure_packages` `crates/orbivisor-driver/src/ceph/install.rs::dnf_install` `crates/orbivisor-driver/src/ceph/install.rs::rpm_name` `crates/orbivisor-driver/src/ceph/install.rs::ensure_repo` | `crates/orbivisor-driver/src/ceph/host.rs::ensure_packages_installs_only_the_missing_ones` `crates/orbivisor-driver/src/ceph/install.rs::rhel_adds_the_repository_then_installs_the_missing_packages` `crates/orbivisor-driver/src/ceph/install.rs::rhel_repository_file_and_repository_failures` `crates/orbivisor-driver/src/ceph/install.rs::other_distributions_are_refused` | 시험 |
 | 데몬 노드의 Ceph는 18 이상이고 클러스터와 주 판이 같다 | `crates/orbivisor-driver/src/ceph/host.rs::ensure_packages` `crates/orbivisor-driver/src/ceph/host.rs::check_release` `crates/orbivisor-types/src/ceph.rs::MIN_MAJOR` `crates/orbivisor-api/src/tasks/ceph.rs::install` `crates/orbivisor-api/src/tasks/ceph.rs::check_key_type` `crates/orbivisor-driver/src/ceph/host.rs::knows_key256` | `crates/orbivisor-driver/src/ceph/host.rs::ensure_packages_reports_apt_failures_and_old_releases` `crates/orbivisor-api/tests/ceph_tasks.rs::adding_osds` `crates/orbivisor-api/tests/ceph_tasks.rs::a_node_that_does_not_know_aes256k_cannot_join` | 시험 |
 | 쓸 수 없는 Ceph 설정이면 orbivisord가 시작하지 않는다 | `crates/orbivisord/src/config.rs::validate` `crates/orbivisor-driver/src/ceph/install.rs::check_repo` | `crates/orbivisord/src/config.rs::ceph_section_defaults_and_overrides` `crates/orbivisor-driver/src/ceph/install.rs::repository_settings_are_checked` | 시험 |
-| 데몬 Task는 public 망의 firewalld 영역만 연다 | `crates/orbivisor-driver/src/ceph/install.rs::open_firewall` `crates/orbivisor-api/src/tasks/ceph.rs::open_firewall` `crates/orbivisor-api/src/tasks/ceph/fs.rs::add_mds` | `crates/orbivisor-driver/src/ceph/install.rs::opens_ceph_services_in_firewalld` | 시험 |
+| 기본 데몬은 public 망에서, 게이트웨이는 S3 주소의 망에서 방화벽을 연다 | `crates/orbivisor-driver/src/ceph/install.rs::open_firewall` `crates/orbivisor-api/src/tasks/ceph.rs::open_firewall` `crates/orbivisor-api/src/tasks/ceph/fs.rs::add_mds` `crates/orbivisor-api/src/tasks/ceph/s3.rs::open_s3_port` `crates/orbivisor-driver/src/ceph/install.rs::open_zone` | `crates/orbivisor-driver/src/ceph/install.rs::opens_ceph_services_in_firewalld` | 시험 |
 | 부트스트랩·mon·mgr Task는 클러스터에서 한 번에 하나다 | `crates/orbivisor-api/src/ceph.rs::check_busy` `crates/orbivisor-api/src/ceph.rs::create_exclusive` `crates/orbivisor-api/src/ceph.rs::PENDING_GRACE` `crates/orbivisor-api/src/tasks/ceph.rs::finished` | `crates/orbivisor-api/tests/ceph.rs::adding_monitors_and_managers` `crates/orbivisor-api/tests/ceph_tasks.rs::a_finished_task_releases_its_pending_slot` `crates/orbivisor-api/tests/ceph.rs::file_system_routes` | 시험 |
 | 모니터는 다섯까지, 데몬은 노드마다 종류별로 하나다 | `crates/orbivisor-api/src/ceph.rs::add_mon` `crates/orbivisor-api/src/ceph.rs::add_mgr` `crates/orbivisor-types/src/ceph.rs::MAX_MONS` | `crates/orbivisor-api/tests/ceph.rs::adding_monitors_and_managers` | 시험 |
 | 모니터를 더하기 전에 Ceph의 monmap을 확인한다 | `crates/orbivisor-api/src/ceph.rs::check_monmap` | `crates/orbivisor-api/tests/ceph.rs::adding_monitors_and_managers` | 시험 |
 | 더한 mon과 mgr은 실제로 선 뒤에만 기록한다 | `crates/orbivisor-api/src/tasks/ceph.rs::start_mon` `crates/orbivisor-api/src/tasks/ceph.rs::start_mgr` `crates/orbivisor-driver/src/ceph/host.rs::create_manager` `crates/orbivisor-driver/src/ceph/host.rs::create_monitor` `crates/orbivisor-driver/src/ceph/host.rs::wait_quorum` | `crates/orbivisor-api/tests/ceph_tasks.rs::adding_a_monitor_updates_every_client_config` `crates/orbivisor-api/tests/ceph_tasks.rs::adding_a_manager` `crates/orbivisor-driver/src/ceph/host.rs::an_abandoned_bootstrap_store_does_not_join` `crates/orbivisor-driver/src/ceph/host.rs::a_joining_monitor_asks_the_existing_quorum` | 시험 |
-| 노드에는 그 데몬에 필요한 키만 쓴다 | `crates/orbivisor-driver/src/ceph/host.rs::write_admin_keyring` `crates/orbivisor-driver/src/ceph/host.rs::write_bootstrap_osd` `crates/orbivisor-driver/src/ceph/host.rs::CLIENT_CAPS` `crates/orbivisor-driver/src/ceph/host.rs::opened` `crates/orbivisor-api/src/tasks/ceph/fs.rs::add_mds` `crates/orbivisor-api/src/tasks/ceph/fs.rs::remove_mds` `crates/orbivisor-api/src/tasks/ceph.rs::finished` | `crates/orbivisor-api/tests/ceph_tasks.rs::adding_osds` `crates/orbivisor-api/tests/ceph_tasks.rs::adding_a_manager` `crates/orbivisor-driver/src/ceph/host.rs::bootstraps_a_monitor_and_a_manager` `crates/orbivisor-api/tests/ceph_tasks.rs::adding_and_removing_an_mds` | 시험 |
+| 노드에는 그 데몬에 필요한 키만 쓴다 | `crates/orbivisor-driver/src/ceph/host.rs::write_admin_keyring` `crates/orbivisor-driver/src/ceph/host.rs::write_bootstrap_osd` `crates/orbivisor-driver/src/ceph/host.rs::CLIENT_CAPS` `crates/orbivisor-driver/src/ceph/host.rs::opened` `crates/orbivisor-api/src/tasks/ceph/fs.rs::add_mds` `crates/orbivisor-api/src/tasks/ceph/fs.rs::remove_mds` `crates/orbivisor-api/src/tasks/ceph.rs::finished` `crates/orbivisor-api/src/tasks/ceph/s3.rs::add_rgw` `crates/orbivisor-api/src/tasks/ceph/s3.rs::remove_rgw` `crates/orbivisor-driver/src/ceph/install.rs::rpm_name` | `crates/orbivisor-api/tests/ceph_tasks.rs::adding_osds` `crates/orbivisor-api/tests/ceph_tasks.rs::adding_a_manager` `crates/orbivisor-driver/src/ceph/host.rs::bootstraps_a_monitor_and_a_manager` `crates/orbivisor-api/tests/ceph_tasks.rs::adding_and_removing_an_mds` `crates/orbivisor-api/tests/ceph_tasks.rs::the_admin_keyring_is_dropped_after_a_gateway_task` | 시험 |
 | 모든 비위트니스 노드가 클라이언트 설정을 갖는다 | `crates/orbivisor-api/src/ceph_agent.rs::sync` `crates/orbivisor-driver/src/ceph/host.rs::write_client` `crates/orbivisor-driver/src/ceph/conf.rs::render_client_conf` `crates/orbivisor-api/src/ceph_agent.rs::ceph_changed` | `crates/orbivisor-api/tests/ceph_tasks.rs::the_agent_writes_client_configs` `crates/orbivisor-api/tests/ceph_tasks.rs::adding_a_monitor_updates_every_client_config` | 시험 |
 | 클라이언트 꾸러미는 데몬 없는 노드에도 설치할 수 있다 | `crates/orbivisor-api/src/ceph.rs::install_client` `crates/orbivisor-api/src/tasks/ceph.rs::install_client` `crates/orbivisor-api/src/tasks/ceph.rs::check_key_type` | `crates/orbivisor-api/tests/ceph.rs::installing_client_packages` `crates/orbivisor-api/tests/ceph_tasks.rs::installing_client_packages` `crates/orbivisor-api/tests/ceph_tasks.rs::a_node_that_does_not_know_aes256k_cannot_join` | 시험 |
 | Ceph 상태는 모니터 노드에서 읽고 5초 동안 다시 쓴다 | `crates/orbivisor-api/src/ceph.rs::get_ceph_status` `crates/orbivisor-api/src/ceph.rs::status_view` `crates/orbivisor-api/src/ceph.rs::read_report` `crates/orbivisor-api/src/ceph.rs::osd_node_of` `crates/orbivisor-driver/src/ceph/host.rs::report` `crates/orbivisor-api/src/ceph.rs::get_ceph` `crates/orbivisor-api/src/ceph.rs::local_report` `crates/orbivisor-api/src/ceph_fs.rs::still_wide` `crates/orbivisor-types/src/ceph.rs::CephView` `crates/orbivisor-driver/src/ceph/fs.rs::fs_status` | `crates/orbivisor-api/tests/ceph.rs::the_status_is_read_from_a_monitor_and_cached` `crates/orbivisor-api/src/ceph.rs::osd_hosts_map_to_nodes` `crates/orbivisor-api/tests/ceph.rs::the_status_includes_the_file_system` `crates/orbivisor-api/tests/ceph_tasks.rs::the_agent_keeps_caps_and_the_file_system_state` | 시험 |
@@ -809,6 +820,7 @@ CLI는 `-o json`이 아니면 `ceph status`를 줄과 풀 표로, `ceph osd list
 
 ## 확인 메모
 
+- **계보** — 계획 195의 게이트웨이도 데몬 설정을 갱신하며 전용 꾸러미와 임시 키링을 쓴다. 방화벽 영역 선택, RHEL 꾸러미 이름과 다른 요청의 충돌은 코드 대조다. 게이트웨이 생성·정리 순서는 `s3-gateway`에서 다룬다.
 - **계보**:
   - 계획 56(설계 `docs/superpowers/specs/2026-11-11-availability-scale-design.md` §10)이 `ceph` 리소스, 부트스트랩, mon·mgr·OSD 더하기, 클라이언트
     설정, 상태 읽기, CLI·웹을 만들었다. 설계와 달리 바깥 Ceph를 넘겨받는 길은 두지 않았다.
@@ -843,7 +855,7 @@ CLI는 `-o json`이 아니면 `ceph status`를 줄과 풀 표로, `ceph osd list
   - 감사 로그의 설명 가운데 둘: 같은 노드로 다시 부른 `POST /ceph`의 `ceph init on node1 (public 127.0.0.0/8, retry)`(실패한 부트스트랩은 까닭을
     남기고 이어서 한다), `ceph mgr add node2`(모니터는 다섯까지, 데몬은 노드마다 종류별로 하나다).
   - 모니터를 더하기 전에 Ceph의 monmap을 확인한다: "상태를 지금 읽지 못한다", 정족수 밖의 mon.
-  - 데몬 Task는 public 망의 firewalld 영역만 연다: target이 `ACCEPT`인 영역.
+  - 기본 데몬은 public 망에서, 게이트웨이는 S3 주소의 망에서 방화벽을 연다: target이 `ACCEPT`인 영역.
   - 모든 비위트니스 노드가 클라이언트 설정을 갖는다: "옛 배치를 쓰는 노드가 섞여 있다", "쓰지 않는 때"의 Linux가 아닌 노드.
   - 클라이언트 꾸러미는 데몬 없는 노드에도 설치할 수 있다: "준비되지 않은 Ceph와 쓸 수 없는 노드".
   - Ceph 상태는 모니터 노드에서 읽고 5초 동안 다시 쓴다: 다른 mon 노드에 함께 묻는 길, "물을 모니터가 없다", 노드마다 따로인 캐시.

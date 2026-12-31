@@ -1,6 +1,6 @@
 # home-attention
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 web · 계보 계획 80, 82, 85, 110, 115, 117, 119, 120, 178 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`, `docs/guide/web-ui.md#활동-계획-110-8`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 web · 계보 계획 80, 82, 85, 110, 115, 117, 119, 120, 178, 201 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`, `docs/guide/web-ui.md#활동-계획-110-8`
 
 ## Purpose
 
@@ -456,13 +456,18 @@
 
 ### Requirement: 라이선스 안내는 상태에 맞는 급으로 적는다
 
-웹의 "지금 처리할 항목"은 라이선스 안내가 있으면 `/settings/license`로 가는 한 줄을 적고, 끝남·모자람·막힘은 위험, 앞으로 모자람은 주의, 나머지(키 없음·쓸 수
+웹의 "지금 처리할 항목"은 라이선스 안내가 있으면 한 줄로 적고 설정 쓰기 권한이 있을 때만 `/settings/license` 링크를 붙이며, 끝남·모자람·막힘은 위험, 앞으로 모자람은 주의, 나머지(키 없음·쓸 수
 없는 키·곧 끝남)는 알림으로 두어야 한다(SHALL).
+
+#### Scenario: 설정을 쓸 수 없는 사용자의 구독 안내
+
+- **WHEN** 관리 화면을 열 수 없는 사용자에게 구독 안내를 표시한다
+- **THEN** 안내의 등급과 본문은 유지하고 관리 동작을 생략한다
 
 #### Scenario: 키가 없다
 
 - **WHEN** `GET /license`의 `state`가 `none`이다
-- **THEN** 라이선스 키가 없다는 줄과 `/settings/license` 단추가 있다
+- **THEN** 라이선스 키가 없다는 줄이 있고 설정을 쓸 수 있는 사용자에게만 `/settings/license` 단추가 있다
 
 #### Scenario: 막혔다
 
@@ -728,6 +733,8 @@
 | 활동 화면은 어디까지의 실패를 봤는지 적는다 | `web/src/activity/ActivityPage.tsx::ActivityPage` `web/src/layout/badges.ts::markFailuresSeen` `web/src/lib/prefsSync.ts::applyPrefs` `web/src/lib/prefsSync.ts::flushPrefs` | — | 코드 |
 
 ## 확인 메모
+
+- **8c7a58b3 대조** — 설정 쓰기 권한에 따른 관리 링크를 대조했다. 관리자 단추는 웹 시험, 링크 생략은 코드 대조다.
 
 - **계보**:
   - 계획 110(설계 `docs/superpowers/specs/2026-12-16-ux-redesign-design.md` D1·D5)이 한 목록 "지금 볼 것"과 활동 화면을 만들었다. 계획 115(설계

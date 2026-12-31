@@ -1,6 +1,6 @@
 # manifest-export
 
-> 기준 main `1100a375` (2026-12-31) · 도메인 automation · 계보 계획 73, 77, 88, 91, 102, 178, 181, 184, 185, 193, 194, 200 · 안내서 `docs/guide/declarative.md#화면에서-적용하기` `docs/guide/declarative.md#적용비교계획내보내기`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 automation · 계보 계획 73, 77, 88, 91, 102, 178, 181, 184, 185, 193, 194, 195, 200 · 안내서 `docs/guide/declarative.md#화면에서-적용하기` `docs/guide/declarative.md#적용비교계획내보내기`
 
 ## Purpose
 
@@ -35,6 +35,13 @@ API는 `GET /manifests`에 요청한 주체가 읽을 수 있는 리소스의 �
 
 - **WHEN** 읽을 수 있는 공유 폴더를 매니페스트로 내보낸다
 - **THEN** `SharedFolder` 문서에 풀 이름을 넣고 실제 하위 볼륨 경로나 사용량은 넣지 않는다. `Volume`과 `Vm`도 함께 있으면 그 두 종류 사이에 온다
+- **AND** `/team` 안의 공유 폴더는 `metadata.folder`에 `/team`을 적고 `spec.folder`에 저장한 id는 내보내지 않는다
+
+#### Scenario: 키가 있는 버킷을 내보낸다
+
+- **WHEN** `/team`의 버킷 `logs`에 접근 키를 발급한 뒤 `GET /manifests?kinds=S3Bucket`을 부른다
+- **THEN** `metadata.name`은 `logs`, `metadata.folder`는 `/team`이다. `spec`에서 `folder`와 `keys`를 빼고 키 참조도 만들지 않는다
+- **AND** 여러 종류를 함께 내보내면 `SharedFolder` 다음, `Vm` 전에 `S3Bucket`을 둔다
 
 #### Scenario: 관리자가 묶음을 내보낸다
 
@@ -322,6 +329,11 @@ API는 `DELETE /manifests/{kind}/{key}`를 그 종류의 지우기 처리기로 
 - **WHEN** `DELETE /manifests/volume/data`를 부른다
 - **THEN** 200이고 `task`에 볼륨 지우기 Task의 id가 있다. 볼륨은 그 Task가 끝나야 없어진다
 
+#### Scenario: 버킷을 지운다
+
+- **WHEN** `DELETE /manifests/s3-bucket/logs`로 준비된 버킷 삭제를 요청한다
+- **THEN** 읽은 리비전과 `purge=false`를 버킷 처리기에 전달한다. 200이면 `task`에 `bucket-delete`의 id가 있다. 버킷에 객체가 남아 있으면 이 Task가 실패한다
+
 #### Scenario: 처리기가 거절한다
 
 - **GIVEN** VM이 쓰는 볼륨 `web01-root`
@@ -377,10 +389,10 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
 - **THEN** 디렉터리가 없으면 만들고 `10-folders.yaml`, `30-networks.yaml`, `70-volumes.yaml`, `80-vms.yaml`을 쓴다
 - **AND** 그 디렉터리로 `orbivisorctl diff -f ./exported --set web`을 부르면 끝 코드가 0이다
 
-#### Scenario: 공유 폴더와 VM이 함께 있다
+#### Scenario: 공유 폴더와 버킷과 VM이 함께 있다
 
-- **WHEN** `--dir`로 `SharedFolder`와 `Vm`을 내보낸다
-- **THEN** 각각 `320-shared-folders.yaml`과 `80-vms.yaml`에 쓴다. 파일 번호와 별개로 서버는 VM보다 공유 폴더를 먼저 적용한다
+- **WHEN** `--dir`로 `SharedFolder`와 `S3Bucket`과 `Vm`을 내보낸다
+- **THEN** 각각 `320-shared-folders.yaml`, `330-s3-buckets.yaml`, `80-vms.yaml`에 쓴다. 파일 번호와 별개로 서버는 VM보다 공유 폴더와 버킷을 먼저 적용한다
 
 #### Scenario: 표준 출력
 
@@ -478,7 +490,7 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 모든 노드가 기능을 알릴 때만 매니페스트를 읽고 지운다 | `crates/orbivisor-api/src/declarative/mod.rs::list_manifests` `crates/orbivisor-api/src/declarative/mod.rs::get_manifest` `crates/orbivisor-api/src/declarative/mod.rs::delete_manifest` | `crates/orbivisor-api/tests/declarative.rs::old_nodes_make_apply_wait_for_the_upgrade` | 시험 |
-| 내보내기는 볼 수 있는 리소스만 적용 차례로 준다 | `crates/orbivisor-api/src/declarative/export.rs::list` `crates/orbivisor-api/src/declarative/kinds/mod.rs::readable` `crates/orbivisor-api/src/declarative/kinds/mod.rs::ORDER` `crates/orbivisor-types/src/authz.rs::kind_privilege` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::to_manifest` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::lives` | `crates/orbivisor-api/tests/declarative.rs::hidden_folders_and_networks_read_as_missing` `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/shares.rs::shared_folders_are_declared` | 시험 |
+| 내보내기는 볼 수 있는 리소스만 적용 차례로 준다 | `crates/orbivisor-api/src/declarative/export.rs::list` `crates/orbivisor-api/src/declarative/kinds/mod.rs::readable` `crates/orbivisor-api/src/declarative/kinds/mod.rs::ORDER` `crates/orbivisor-types/src/authz.rs::kind_privilege` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::lives` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::lives` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::tree` `crates/orbivisor-api/src/declarative/kinds/mod.rs::manifest_of` `crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs::to_manifest` | `crates/orbivisor-api/tests/declarative.rs::hidden_folders_and_networks_read_as_missing` `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/shares.rs::shared_folders_are_declared` `crates/orbivisor-api/tests/buckets.rs::buckets_are_declared_without_their_keys` | 시험 |
 | 내보낸 문서는 id 대신 이름과 폴더 경로를 쓴다 | `crates/orbivisor-api/src/declarative/kinds/mod.rs::manifest_of` `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::PoolAdapter` `crates/orbivisor-api/src/declarative/kinds/load_balancer.rs::LbAdapter` `crates/orbivisor-api/src/declarative/kinds/group.rs::GroupAdapter` `crates/orbivisor-api/src/declarative/kinds/gpu_pool.rs::GpuPoolAdapter` `crates/orbivisor-api/src/declarative/kinds/grant.rs::export_name` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/declarative.rs::pools_terraform_labels_and_single_deletes` `crates/orbivisor-api/tests/declarative_kinds_b.rs::load_balancers_name_their_member_vms_and_keep_server_addresses` `crates/orbivisor-api/tests/declarative_kinds_b.rs::ha_and_access_kinds_apply_in_order_and_round_trip` `crates/orbivisor-api/tests/declarative_kinds_b.rs::gpu_kinds_apply_in_order_and_round_trip` | 시험 |
 | 서버가 정하는 칸은 내보내지 않는다 | `crates/orbivisor-api/src/declarative/kinds/acme_account.rs::AccountAdapter` `crates/orbivisor-api/src/declarative/kinds/vm.rs::VmAdapter` `crates/orbivisor-api/src/declarative/kinds/volume.rs::VolumeAdapter` `crates/orbivisor-api/src/declarative/kinds/load_balancer.rs::LbAdapter` `crates/orbivisor-api/src/declarative/kinds/remote.rs::RemoteAdapter` `crates/orbivisor-api/src/declarative/kinds/settings.rs::SERVER` `crates/orbivisor-api/src/declarative/kinds/ha_check.rs::HaCheckAdapter` `crates/orbivisor-types/src/ha_check.rs::AUTO_PREFIX` | `crates/orbivisor-api/tests/declarative_kinds_b.rs::acme_kinds_keep_secrets_out_and_round_trip` `crates/orbivisor-api/tests/declarative_kinds_a.rs::remotes_apply_and_keep_their_token` `crates/orbivisor-api/tests/declarative_kinds_b.rs::load_balancers_name_their_member_vms_and_keep_server_addresses` | 시험 |
 | 비밀 칸은 참조로 내보낸다 | `crates/orbivisor-api/src/declarative/kinds/mod.rs::manifest_of` `crates/orbivisor-types/src/manifest.rs::secret_fields` `crates/orbivisor-api/src/declarative/kinds/realm.rs::to_manifest` `crates/orbivisor-api/src/declarative/kinds/realm.rs::without_scim` | `crates/orbivisor-api/tests/declarative.rs::secrets_are_compared_without_being_shown_or_exported` `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` `crates/orbivisor-api/tests/declarative_kinds_b.rs::acme_kinds_keep_secrets_out_and_round_trip` `crates/orbivisor-api/tests/pools_nvme.rs::nvme_keys_are_write_only_and_can_be_replaced` `crates/orbivisor-api/tests/pools_nvme.rs::declarative_keeps_nvme_keys_by_reference` `crates/orbivisor-api/tests/declarative_kinds_a.rs::saml_realms_keep_their_scim_tokens` | 시험 |
@@ -488,7 +500,7 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
 | 종류와 폴더, 적용 묶음으로 거른다 | `crates/orbivisor-api/src/declarative/export.rs::list` `crates/orbivisor-api/src/declarative/export.rs::parse_kind` `crates/orbivisor-api/src/declarative/export.rs::ManifestQuery` | — | 코드 |
 | 하나 읽기는 id나 열쇠로 찾는다 | `crates/orbivisor-api/src/declarative/export.rs::one` `crates/orbivisor-api/src/declarative/export.rs::find` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` | 시험 |
 | 옛 폴더 열쇠로 물으면 물은 꼴로 답한다 | `crates/orbivisor-api/src/declarative/export.rs::legacy_key` `crates/orbivisor-api/src/declarative/export.rs::one` | `crates/orbivisor-api/tests/spaces_only.rs::old_folder_keys_in_manifests_find_the_workspace` | 시험 |
-| 하나 지우기는 그 종류의 지우기 권한을 요구한다 | `crates/orbivisor-api/src/declarative/mod.rs::delete_manifest` `crates/orbivisor-api/src/declarative/kinds/mod.rs::check_route` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/fence.rs::check_route` | — | 코드 |
+| 하나 지우기는 그 종류의 지우기 권한을 요구한다 | `crates/orbivisor-api/src/declarative/mod.rs::delete_manifest` `crates/orbivisor-api/src/declarative/kinds/mod.rs::check_route` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/fence.rs::check_route` `crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs::delete` `crates/orbivisor-api/src/buckets.rs::delete_bucket` `crates/orbivisor-api/src/tasks/bucket.rs::check_delete` | — | 코드 |
 | 하나 지우기는 그 종류의 처리기로 지운다 | `crates/orbivisor-api/src/declarative/mod.rs::delete_manifest` `crates/orbivisor-api/src/declarative/kinds/volume.rs::VolumeAdapter` `crates/orbivisor-api/src/declarative/kinds/router.rs::RouterAdapter` `crates/orbivisor-api/src/vms.rs::delete_vm` | `crates/orbivisor-api/tests/declarative.rs::pools_terraform_labels_and_single_deletes` `crates/orbivisor-api/tests/declarative_kinds_b.rs::acme_kinds_keep_secrets_out_and_round_trip` | 시험 |
 | 하나 지우기는 켜진 VM을 먼저 끈다 | `crates/orbivisor-api/src/declarative/kinds/vm.rs::VmAdapter` `crates/orbivisor-api/src/declarative/kinds/vm.rs::STOP_WAIT` | — | 코드 |
 | 설정은 지울 수 없다 | `crates/orbivisor-api/src/declarative/mod.rs::delete_manifest` `crates/orbivisor-api/src/declarative/kinds/settings.rs::SettingsAdapter` | `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` | 시험 |
@@ -498,6 +510,8 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
 | 부하 분산기와 인증서를 내보낼 때 공개 범위를 지킨다 | `crates/orbivisor-api/src/declarative/export.rs::document` `crates/orbivisor-api/src/declarative/kinds/vm.rs::lives` `crates/orbivisor-api/src/declarative/kinds/tls_certificate.rs::secret_paths` | `crates/orbivisor-api/tests/lb_tls.rs::manifests_name_the_certificates_and_keep_the_key` `crates/orbivisor-api/tests/lb_tls.rs::attaching_needs_the_right_on_each_new_certificate` `crates/orbivisor-api/tests/lb_proxy.rs::users_cannot_touch_the_proxies` | 시험 |
 
 ## 확인 메모
+
+- **8c7a58b3 대조** — 버킷과 공유 폴더를 경로로 내보내는 동작, 키 제외, 삭제 인자와 CLI 파일 번호를 대조했다.
 
 - `Q-2047`은 저장된 적용 묶음 및 Terraform 레이블이 최소 내보내기에서 사라지는 것을 두 풀로 확인했다. `Q-2046`은 예전 VM·네트워크 폴더가 공존하는 응답을 모의해 저장 함수의 YAML까지 확인했다. 모두 `spaces-only`를 알리는 클러스터에서 종류별 폴더 두 개를 새로 만들 수 있다는 뜻은 아니다. [재현 기록](../../reviews/1100a375/reproduction.md)
 
@@ -526,9 +540,10 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
     `NodeHardware` 줄에만 있다).
   - 같은 절 종류 표의 `Settings` 줄 — 매니페스트 밖은 구독 키와 이미지 카탈로그다 — 라이선스 키 목록(`licenses`)도 뺀다.
   - `docs/guide/web-ui.md` "⋯ 메뉴 두 줄" — 폴더 상세에 "YAML로 내보내기"가 있다 — 폴더 화면에는 이 메뉴가 없다. 거꾸로 유동 IP와 보안 그룹 목록의 줄에는 있는데 적혀 있지 않다.
-  - `docs/guide/declarative.md`의 `export --dir` 줄과 CLI `--dir`의 도움말 — 파일 번호는 적용 차례다 — `280-node-groups.yaml`·`290-gpu-pools.yaml`·`300-network-zones.yaml`·`310-tls-certificates.yaml`·`320-shared-folders.yaml`은 뒤 번호지만
-    올린 TLS 인증서는 부하 분산기보다, 네트워크 영역은 네트워크보다, 노드 그룹과 GPU 풀은 볼륨보다, 공유 폴더는 VM보다 먼저 적용한다. 차례는 서버가 다시 정하므로 적용에는 영향이 없다.
+  - `docs/guide/declarative.md`의 `export --dir` 줄과 CLI `--dir`의 도움말 — 파일 번호는 적용 차례다 — `280-node-groups.yaml`·`290-gpu-pools.yaml`·`300-network-zones.yaml`·`310-tls-certificates.yaml`·`320-shared-folders.yaml`·`330-s3-buckets.yaml`은 뒤 번호지만
+    올린 TLS 인증서는 부하 분산기보다, 네트워크 영역은 네트워크보다, 노드 그룹과 GPU 풀은 볼륨보다, 공유 폴더와 버킷은 VM보다 먼저 적용한다. 차례는 서버가 다시 정하므로 적용에는 영향이 없다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 버킷을 포함한 여러 종류의 내보내기 순서와 매니페스트 경유 버킷 삭제는 코드로 대조했다.
   - 모든 노드가 기능을 알릴 때만 매니페스트를 읽고 지운다: "하나 읽기와 하나 지우기".
   - 내보내기는 볼 수 있는 리소스만 적용 차례로 준다: "폴더를 따르지 않는 종류", 내보낸 `documents`의 차례(시험은 계획의 차례만 단언한다).
   - 내보낸 문서는 id 대신 이름과 폴더 경로를 쓴다: 유동 IP의 VM과 인증서의 노드, "이름이 없는 grant"의 이름 꼴, VM 문서에 `power`·`status`·`orbivisor.io/apply-set`이 없는 것.
@@ -540,14 +555,14 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
   - 옛 폴더 열쇠로 물으면 물은 꼴로 답한다: grant의 `metadata.name`, "옛 꼴로 지우는 폴더".
   - 하나 지우기는 그 종류의 처리기로 지운다: 감사 설명, "볼륨"의 `task`(시험은 있으면 기다린다), "처리기가 거절한다", "템플릿 VM", "인터페이스가 남은 라우터".
   - 설정은 지울 수 없다: 오류 코드 `invalid_request`(시험은 400만 본다).
-  - CLI는 YAML로 쓰거나 종류마다 파일로 나눈다: "공유 폴더와 VM이 함께 있다", "표준 출력", "이미 파일이 있는 디렉터리", "디렉터리와 JSON 출력을 함께 준다". `--dir`의 시험은 기능 `qemu-it`에서만 돈다.
+  - CLI는 YAML로 쓰거나 종류마다 파일로 나눈다: "공유 폴더와 버킷과 VM이 함께 있다", "표준 출력", "이미 파일이 있는 디렉터리", "디렉터리와 JSON 출력을 함께 준다". `--dir`의 시험은 기능 `qemu-it`에서만 돈다.
   - 웹은 서버의 매니페스트를 YAML로 보이고 내려받게 한다: "받지 못했다", "메뉴가 있는 자리와 파일 이름"에서 VM 머리와 HA 그룹 목록 말고의 자리와 파일 이름.
   - 웹 목록에서 직접 다운로드한 결과를 단언하는 시험은 찾지 못했다. `web/src/declarative/ApplyYamlDialog.test.tsx`는 같은 선택 창에서 검색한 VM 한 건을
     편집기로 불러올 때 관리 레이블이 빠지는 것만 본다. `web/src/declarative/toYaml.test.ts`는 여러 문서의 직렬화를 본다.
   - 근거가 `코드`인 "종류와 폴더, 적용 묶음으로 거른다"도 `kinds`와 `apply_set`의 정상 경로는 `crates/orbivisor-api/tests/declarative.rs`의 시험이 지난다. `folder`와 400·404를
     단언하는 시험은 찾지 못했다.
 - **다루지 않는 것**:
-  - 계획과 적용, Task `apply`, 기능 `declarative`의 뜻, 문서의 공통 꼴과 매니페스트 종류의 목록(안내서 종류 표에 `NodePower`·`TlsCertificate`·`SharedFolder`가 없는 것 포함) — `declarative-apply`
+  - 계획과 적용, Task `apply`, 기능 `declarative`의 뜻, 문서의 공통 꼴과 매니페스트 종류의 목록(안내서 종류 표에 `NodePower`·`TlsCertificate`·`SharedFolder`·`S3Bucket`이 없는 것 포함) — `declarative-apply`
   - 비교의 규칙, 적용할 때 `secretRef`와 줄인 URL을 저장한 값으로 푸는 것, `secretFrom`, 명령 `diff`·`plan` — `declarative-compare`
   - 묶음의 객체·드리프트·가지치기와 저장된 선언의 편집·복원 — `apply-sets`. 설정 이력의 비밀 가리기와 되돌리기 — `config-history`
   - 하위 명령이 있는 `export`(VM의 OVA) — `vm-export`

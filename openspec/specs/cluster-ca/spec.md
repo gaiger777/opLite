@@ -1,6 +1,6 @@
 # cluster-ca
 
-> 기준 main `439f0bb0` (2026-12-31) · 도메인 cluster · 계보 계획 171, 173, 199 · 안내서 `docs/guide/cluster.md#클러스터-ca와-복구-코드`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 cluster · 계보 계획 171, 173, 199, 195 · 안내서 `docs/guide/cluster.md#클러스터-ca와-복구-코드`
 
 ## Purpose
 
@@ -141,6 +141,34 @@ API는 `POST /cluster/join`에서 유효한 서명 토큰의 확인 값을 검�
 - **WHEN** 이름과 발급 CA가 같은 노드 인증서의 남은 기간이 59일이다
 - **THEN** `node` 용도로 갱신을 요청한다
 
+### Requirement: 클러스터 CA가 발급하는 S3 인증서는 게이트웨이별로 요청한다
+
+노드는 CA 서명이 필요할 때 자신이 관리 Ceph의 `status.rgw`에 있고 별도 인증서를 지정하지 않은 S3가 켜져 있으면 `s3` 용도의 서버 인증서를 따로 요청해야 한다(SHALL).
+
+#### Scenario: 게이트웨이 이름과 주소를 등록한다
+
+- **GIVEN** CA가 잠겨 있고 게이트웨이의 호스트는 `s3.example.com`, 주소는 `10.0.0.50/24`다
+- **WHEN** 이 노드에 S3 인증서가 없어 서명을 요청한다
+- **THEN** `GET /cluster/ca/requests`의 `s3_names`와 이 노드의 요청에는 호스트, `*.s3.example.com`, 접두 길이를 뺀 `10.0.0.50`이 들어간다
+- **AND** 관리자가 서명한 인증서가 발급 CA와 대기 키에 맞으면 노드가 저장한다. S3 게이트웨이 파일 반영은 `s3-gateway`에서 다룬다
+
+#### Scenario: 설정에서 주소나 게이트웨이를 뺀다
+
+- **WHEN** 주소 하나를 빼서 기존 인증서에만 그 주소가 남았다
+- **THEN** 발급 CA 변경이나 만료 임박 때처럼 새 인증서를 요청하고 받기 전에는 기존 것을 둔다
+- **AND** 노드를 게이트웨이 목록에서 빼거나 올린 인증서나 ACME 인증서를 지정하면 그 노드의 다음 동기화에서 S3 요청을 거둔다
+
+#### Scenario: CLI가 S3 이름을 대조한다
+
+- **WHEN** 관리자가 `cluster ca sign`으로 S3 요청을 확인한다
+- **THEN** 요청한 이름이 전부 `s3_names`에 있어야 한다. 있어도 루프백, 공용 API 이름, 요청자 자신을 포함한 노드의 등록 주소는 허용하지 않는다. 이전 판의 응답에 이 목록이 없으면 빈 목록으로 본다
+- **AND** S3 요청에는 맨 앞 레이블 하나를 대신하는 와일드카드를 허용한다. 유효한 S3 이름은 새 이름 확인 목록에 넣지 않으며 서명한 인증서는 노드 간 인증에 쓰지 못한다
+
+#### Scenario: CA 교체 중 다시 발급한다
+
+- **WHEN** 재발급 단계에서 새 CA로 서명한 S3 인증서를 받는다
+- **THEN** `s3-next.pem`에 두고 기존 것을 유지한다. 노드 인증서 교체를 확정할 때 대기 중인 S3 인증서도 채택하고, 되돌리면 대기 인증서와 대기 키를 지우고 기존 것을 유지한다
+
 ### Requirement: 노드는 자기 용도별로 한 건씩만 요청한다
 
 서버는 `SyncCerts`에서 호출 노드 자신의 서명이 유효한 요청만 용도별 한 건씩 받아야 한다(SHALL).
@@ -160,7 +188,7 @@ API는 `POST /cluster/join`에서 유효한 서명 토큰의 확인 값을 검�
 - **THEN** 옛 인증서를 돌려주지 않고 `GET /cluster/ca/requests`의 새 요청은 `signed=false`다
 - **AND** 이 노드가 빈 목록으로 동기화하면 남은 요청은 0건이다
 
-### Requirement: 관리자 서명은 루프백과 공용 API 이름을 제외하고 다른 노드의 주소를 거절한다
+### Requirement: 노드와 API의 관리자 서명은 루프백과 공용 API 이름을 제외하고 다른 노드의 주소를 거절한다
 
 CLI는 `cluster ca sign`에서 요청의 서명과 이름을 검사한 뒤 허용할 수 있는 미서명 요청만 관리자가 승인하거나 `--yes`를 준 경우에 서명해야 한다(SHALL).
 
@@ -410,9 +438,10 @@ CLI는 현장 확인 방식에서 `--node-key`가 해당 노드의 요청 키와
 | 서명한 조인 토큰은 지정한 노드만 쓴다 | `crates/orbivisor-api/src/cluster.rs::check_signed` `crates/orbivisor-api/src/cluster.rs::join` | `crates/orbivisor-api/tests/signed_join.rs::a_token_is_only_for_the_node_it_was_made_for` | 시험 |
 | 서명한 토큰의 묶음은 한 번만 내준다 | `crates/orbivisor-api/src/cluster.rs::join` `crates/orbivisor-api/src/cluster.rs::invalid_token` | `crates/orbivisor-api/tests/signed_join.rs::a_node_joins_with_a_presigned_bundle_once` `crates/orbivisor-api/tests/signed_join.rs::expired_signed_tokens_are_refused` `crates/orbivisor-api/tests/signed_join.rs::a_token_is_only_for_the_node_it_was_made_for` | 시험 |
 | 노드의 갱신 요청은 필요한 용도로 한정한다 | `crates/orbivisor-api/src/cert_keeper.rs::asks` `crates/orbivisor-api/src/cert_keeper.rs::wants` `crates/orbivisor-api/src/cert_keeper.rs::reason` `crates/orbivisor-pki/src/lib.rs::needs_renewal` | — | 코드 |
+| 클러스터 CA가 발급하는 S3 인증서는 게이트웨이별로 요청한다 | `crates/orbivisor-api/src/cert_keeper.rs::wants` `crates/orbivisor-api/src/cert_keeper.rs::install` `crates/orbivisor-api/src/s3_agent.rs::ca_names` `crates/orbivisor-api/src/ca_requests.rs::list_requests` `crates/orbivisor-api/src/ca_requests.rs::sync` `crates/orbivisorctl/src/ca.rs::Requests` `crates/orbivisor-pki/src/request.rs::check_names` `crates/orbivisor-pki/src/request.rs::new_names` `crates/orbivisor-pki/src/rotation.rs::settle` `crates/orbivisor-pki/src/rotation.rs::restore_old` | `crates/orbivisor-api/tests/ca_requests.rs::a_gateway_node_asks_for_the_s3_certificate` `crates/orbivisor-pki/src/request.rs::an_s3_request_may_only_name_the_s3_host_and_addresses` `crates/orbivisor-pki/src/rotation.rs::the_s3_certificate_changes_only_when_the_rotation_ends` | 시험 |
 | 노드는 자기 용도별로 한 건씩만 요청한다 | `crates/orbivisor-api/src/ca_requests.rs::sync` `crates/orbivisor-pki/src/request.rs::check` | `crates/orbivisor-api/tests/ca_requests.rs::a_node_cannot_ask_for_another_node` | 시험 |
 | 달라진 요청에 옛 답을 내주지 않는다 | `crates/orbivisor-api/src/ca_requests.rs::sync` `crates/orbivisor-api/src/ca_requests.rs::put` `crates/orbivisor-pki/src/request.rs::same_wish` | `crates/orbivisor-api/tests/ca_requests.rs::a_node_gets_the_certificate_an_admin_signed` | 시험 |
-| 관리자 서명은 루프백과 공용 API 이름을 제외하고 다른 노드의 주소를 거절한다 | `crates/orbivisorctl/src/ca.rs::sign` `crates/orbivisorctl/src/ca.rs::refusal` `crates/orbivisor-pki/src/request.rs::check_names` `crates/orbivisor-pki/src/request.rs::is_api_name` | `crates/orbivisorctl/src/ca.rs::another_nodes_address_is_never_signed` `crates/orbivisorctl/src/ca.rs::a_certificate_is_signed_only_after_it_is_shown_and_approved` | 시험 |
+| 노드와 API의 관리자 서명은 루프백과 공용 API 이름을 제외하고 다른 노드의 주소를 거절한다 | `crates/orbivisorctl/src/ca.rs::sign` `crates/orbivisorctl/src/ca.rs::refusal` `crates/orbivisor-pki/src/request.rs::check_names` `crates/orbivisor-pki/src/request.rs::is_api_name` | `crates/orbivisorctl/src/ca.rs::another_nodes_address_is_never_signed` `crates/orbivisorctl/src/ca.rs::a_certificate_is_signed_only_after_it_is_shown_and_approved` | 시험 |
 | 서명한 인증서는 요청과 일치해야 한다 | `crates/orbivisor-api/src/ca_requests.rs::list_requests` `crates/orbivisor-api/src/ca_requests.rs::answer_request` `crates/orbivisor-pki/src/request.rs::answers` | `crates/orbivisor-api/tests/ca_requests.rs::a_node_gets_the_certificate_an_admin_signed` `crates/orbivisor-pki/src/request.rs::a_request_is_signed_and_the_certificate_answers_it` | 시험 |
 | 서명 대기는 노드별 경보 조건이다 | `crates/orbivisor-api/src/alerts/engine.rs::ca_request_findings` | `crates/orbivisor-api/tests/alerts.rs::a_waiting_certificate_request_raises_an_alert` | 시험 |
 | 교체를 시작할 수 없는 이유를 알린다 | `crates/orbivisor-api/src/ca_rotation.rs::blockers` `crates/orbivisor-api/src/ca_rotation.rs::view` `crates/orbivisor-api/src/ca_rotation.rs::start_rotation` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/task.rs::is_node_upgrade` `crates/orbivisor-types/src/upgrade.rs::is_active` | `crates/orbivisor-api/tests/ca_rotation.rs::a_rotation_goes_on_only_when_every_node_is_done` `crates/orbivisor-api/tests/ca_rotation.rs::a_rotation_waits_for_the_ovn_certificates` | 시험 |
@@ -431,6 +460,7 @@ CLI는 현장 확인 방식에서 `--node-key`가 해당 노드의 요청 키와
 
 ## 확인 메모
 
+- **계보** — 계획 195에서 게이트웨이용 요청과 CA 교체 파일을 추가했다. 이전 판의 목록 생략과 외부 인증서 지정 시 철회는 코드로 확인했다. 실제 서비스의 인증서 전환 시간은 확인하지 않았다.
 - **439f0bb0 대조** — 시작 예약과 실행 중인 업그레이드를 구분했다. 예약만 있을 때의 동시 동작은 코드 대조다.
 
 - **계보**: `docs/superpowers/specs/2026-12-26-plan171-ca-key-design.md`와 `docs/superpowers/plans/2026-12-26-plan171-ca-key.md`의 키 잠금·합류·갱신·교체를 대조했다. 계획 173에서 노드가 보증하는 OVN 인증서가 완료 조건에 더해졌다.

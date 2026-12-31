@@ -1,6 +1,6 @@
 # home-dashboard
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 web · 계보 계획 61, 62, 75, 77, 80, 81, 85, 93, 94, 110, 115, 161 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 web · 계보 계획 61, 62, 75, 77, 80, 81, 85, 93, 94, 110, 115, 161, 201 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`
 
 ## Purpose
 
@@ -268,6 +268,11 @@
 
 웹은 홈의 "편집"을 누르면 주소에 `?edit=1`을 붙여 그 자리에서 편집을 열고, 바꿀 때마다 배치를 저장하며, "취소"는 편집에 들어올 때의 배치를 다시 저장하고
 "완료"는 바꾼 채로 편집을 닫아야 한다(SHALL).
+
+#### Scenario: 일반 화면에서 조절한 옆 칸 폭을 편집에도 쓴다
+
+- **WHEN** 창 너비가 1400px 이상이고 일반 홈의 왼쪽과 오른쪽 열이 모두 찬 행에서 경계를 끈 뒤 편집한다
+- **THEN** `side.dashboard`에 기억한 폭을 양쪽에 적용한다. 편집 화면은 별도의 폭 조절 손잡이를 제공하지 않는다
 
 #### Scenario: 위젯을 숨기고 완료한다
 
@@ -726,7 +731,7 @@
 | 섞인 판이면 노드별 현황 자리에 옛 위젯을 둔다 | `web/src/pages/DashboardPage.tsx::DashboardPage` `web/src/dashboard/NodeStripWidget.tsx::NodeStripWidget` `web/src/physical/api.ts::isUpgrading` | `web/src/pages/DashboardPage.test.tsx` `web/src/dashboard/widgets.test.tsx` `web/src/dashboard/NodesOverview.test.tsx` | 시험 |
 | 옛 용량 카드는 도는 VM의 몫만 센다 | `web/src/dashboard/CapacityWidget.tsx::usage` `web/src/dashboard/CapacityWidget.tsx::clusterCapacity` `web/src/physical/capacity.ts::LEGACY_CPU_WARN_RATIO` `web/src/components/UsageMeter.tsx::meterLevel` | `web/src/pages/DashboardPage.test.tsx` | 시험 |
 | 머리 줄은 클러스터의 이름과 크기를 한 줄로 말한다 | `web/src/pages/DashboardPage.tsx::DashboardPage` `web/src/dashboard/HealthStrip.tsx::useClusterHealth` | `web/src/pages/DashboardPage.test.tsx` | 시험 |
-| 편집은 홈 위에서 하고 바꾸는 즉시 저장한다 | `web/src/pages/DashboardPage.tsx::DashboardPage` `web/src/dashboard/edit/EditMode.tsx::EditToolbar` | `web/src/dashboard/Home.test.tsx` `web/src/pages/DashboardPage.test.tsx` | 시험 |
+| 편집은 홈 위에서 하고 바꾸는 즉시 저장한다 | `web/src/pages/DashboardPage.tsx::DashboardPage` `web/src/dashboard/edit/EditMode.tsx::EditToolbar` `web/src/pages/DashboardPage.tsx` `web/src/dashboard/edit/EditMode.tsx::Board` `web/src/components/resize.tsx::useSideColumn` | `web/src/dashboard/Home.test.tsx` `web/src/pages/DashboardPage.test.tsx` | 시험 |
 | 편집은 단추와 키보드로도 옮기고 옮긴 자리를 말한다 | `web/src/dashboard/edit/EditMode.tsx::EditCanvas` `web/src/dashboard/edit/ops.ts::stepSlot` `web/src/dnd/core.ts::step` | `web/src/dashboard/Home.test.tsx` `web/src/dashboard/edit/ops.test.ts` | 시험 |
 | 놓으면 모양이 바뀌는 자리만 받는다 | `web/src/dashboard/edit/ops.ts::canDrop` `web/src/dashboard/edit/ops.ts::settle` | `web/src/dashboard/edit/ops.test.ts` | 시험 |
 | 넓은 화면에서는 두 열 사이로도 옮긴다 | `web/src/dashboard/edit/ops.ts::applyDrop` `web/src/dashboard/edit/ops.ts::setColumn` `web/src/dashboard/edit/EditMode.tsx::EditCanvas` | `web/src/dashboard/Home.test.tsx` `web/src/dashboard/edit/ops.test.ts` | 시험 |
@@ -746,6 +751,10 @@
 | 클러스터 부하 카드는 합에 넣지 못한 노드를 적는다 | `web/src/dashboard/ClusterChartsWidget.tsx::ClusterChartsWidget` | `web/src/dashboard/widgets.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **Q-2076 간헐적 시험 실패** — `web/src/dashboard/Home.test.tsx`에서 위로 이동한 뒤 최근 작업 손잡이에 초점을 두고 Space를 누르면 이전 위젯의 이동 안내가 남는 경우가 있었다. 파일 전체와 단독 실행 결과가 달랐다. `web/src/dashboard/edit/EditMode.tsx::focusLater`가 다음 프레임에 초점을 되돌리지만 실패 원인과 실기 영향은 확정하지 않았다. [실행 순서와 대조](../../reviews/8c7a58b3/reproduction.md#q-2076)
+
+- **8c7a58b3 대조** — 일반·편집 화면의 옆 칸 폭을 확인했다. 실제 장치의 포인터 동작은 미확인이다.
 
 - **계보**:
   - 계획 61(설계 `docs/superpowers/specs/2026-11-18-ui-ux-redesign-design.md` §5.6·§5.7)이 첫 걸음과 즐겨찾기 카드를, 계획 62가 폴더 사용자의 홈을, 계획 75

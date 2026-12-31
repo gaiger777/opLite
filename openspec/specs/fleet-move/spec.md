@@ -1,6 +1,6 @@
 # fleet-move
 
-> 기준 main `1100a375` (2026-12-31) · 도메인 mobility · 계보 계획 90, 91, 94, 106, 194 · 안내서 `docs/guide/fleet.md#라이브로-옮기기`, `docs/guide/fleet.md#콜드-마이그레이션`, `docs/guide/fleet.md#모르는-확정-풀기in_doubt`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 mobility · 계보 계획 90, 91, 94, 106, 194, 201 · 안내서 `docs/guide/fleet.md#라이브로-옮기기`, `docs/guide/fleet.md#콜드-마이그레이션`, `docs/guide/fleet.md#모르는-확정-풀기in_doubt`
 
 ## Purpose
 
@@ -342,6 +342,12 @@ API는 옮기기를 받으면 VM의 `status.fleet_move`에 원격·대상 클러
 
 원본 노드는 통로 연결마다 예약이 준 대상 노드의 주소, 원격의 URL 차례로 3초씩 시도하고, 방향마다 요청의 `bandwidth_mib`(없거나 0이면 `[fleet] bandwidth_mib`)를 넘지 않게 보내야 한다(SHALL).
 
+#### Scenario: 대상 디스크 준비가 길어진다
+
+- **WHEN** 꺼진 VM의 대상 노드가 2초 내에 이미지 준비를 마치지 못해 `STILL_PREPARING` 문구로 응답한다
+- **THEN** 원본은 1초씩 기다려 다시 연결하며 2시간 한도에 이르면 중단한다
+- **AND** 같은 예약이 아직 넘겨받지 않은 새 이미지는 재사용한다
+
 #### Scenario: 주소의 차례
 
 - **GIVEN** 예약의 `endpoints`는 `https://10.0.0.2:8006`이고 원격의 URL은 `https://b.example/`이다
@@ -607,6 +613,17 @@ CLI는 `orbivisorctl vm fleet-migrate`에서 `--wait`를 줄 때만, `orbivisorc
 
 웹의 VM 옮기기 대화상자는 그 VM에 `vm.fleet_move`가 있고 모든 노드가 `fleet-migrate`를 알릴 때만 다른 클러스터를 고르게 하고, 대상의 미리 보기를 받은 뒤에만 보낼 수 있게 해야 한다(SHALL).
 
+#### Scenario: 새 이전 작성기에서 이동 대화상자를 닫은 뒤의 경로
+
+- **WHEN** 새 이전 작성기에서 같은 ID로 옮기는 대화상자를 닫고 결과 화면 열기를 선택한다
+- **THEN** 원격 원본을 선택하려면 원격 읽기와 루트 `cluster.admin`이 필요하므로 일반 진입에서는 `/fleet/moves`로 간다. 이름을 인코딩한 `/vms/{이름}` 분기는 비관리자용이지만 이 진입 경로에서는 실행되지 않는다
+- **AND** 설명의 원격 연결·이동 목록 링크는 각 화면에 진입할 수 있을 때만 보인다
+
+#### Scenario: 관리자 권한을 받지 않은 사용자의 VM 상세 이동
+
+- **WHEN** `vm.fleet_move`를 받은 사용자가 VM 상세에서 다른 클러스터를 고르는데 `GET /fleet`이 403을 반환한다
+- **THEN** 대화상자는 열려도 대상 목록을 채우지 못하고 미리 보기로 진행할 수 없다(Q-2075)
+
 #### Scenario: 원격의 공용으로 옮긴다
 
 - **WHEN** 원격의 대상 폴더로 공용을 고른다
@@ -670,7 +687,7 @@ CLI는 `orbivisorctl vm fleet-migrate`에서 `--wait`를 줄 때만, `orbivisorc
 | 꺼진 채 옮기기는 디스크와 펌웨어 파일을 보낸다 | `crates/orbivisor-api/src/tasks/fleet_move.rs::copy_disks` `crates/orbivisor-api/src/tasks/fleet_move.rs::send_firmware` `crates/orbivisor-types/src/fleet_move.rs::cold_disk_channel` | `crates/orbivisor-api/tests/fleet_move.rs::a_stopped_move_copies_the_disk_and_commits_on_another_qemu` `crates/orbivisor-api/tests/fleet_move.rs::uefi_variables_follow_or_are_dropped_with_a_warning` | 시험 |
 | 같은 저장소의 디스크는 복사하지 않고 이미지를 지우지 않는다 | `crates/orbivisor-api/src/tasks/fleet_migrate.rs::mode_of` `crates/orbivisor-api/src/tasks/fleet_migrate.rs::plan_copies` `crates/orbivisor-api/src/fleet_commit.rs::remove_records` | `crates/orbivisor-api/tests/fleet_migrate.rs::the_shared_storage_mode_never_deletes_the_image` `crates/orbivisor-api/tests/fleet_move.rs::the_same_storage_moves_without_copying_and_a_failed_start_warns` `crates/orbivisor-api/src/tasks/fleet_migrate.rs::disk_modes_default_to_copy` | 시험 |
 | 공유 LVM 디스크는 켜진 채 옮길 때 활성화를 넘긴다 | `crates/orbivisor-api/src/tasks/fleet_migrate.rs::set_volumes_shared` `crates/orbivisor-api/src/tasks/fleet_migrate.rs::finalize` `crates/orbivisor-api/src/tasks/fleet_migrate.rs::roll_back` | `crates/orbivisor-api/tests/fleet_migrate.rs::the_same_shared_vg_hands_over_activation_without_copying` `crates/orbivisor-api/tests/fleet_move.rs::a_stopped_vm_moves_on_the_same_shared_vg_without_handing_over_activation` | 시험 |
-| 통로는 대상 노드에 먼저 붙고 대역폭 상한을 지킨다 | `crates/orbivisor-api/src/fleet_tunnel.rs::tunnel_endpoints` `crates/orbivisor-api/src/fleet_tunnel.rs::CONNECT_EACH` `crates/orbivisor-api/src/fleet_tunnel.rs::Bucket` `crates/orbivisor-api/src/tasks/fleet_migrate.rs::bandwidth` | `crates/orbivisor-api/src/fleet_tunnel.rs::endpoints_put_the_target_node_first_once` `crates/orbivisor-api/src/fleet_tunnel.rs::bucket_limits_the_rate` `crates/orbivisor-api/tests/fleet_tunnel.rs::bandwidth_is_limited_by_the_token_bucket` | 시험 |
+| 통로는 대상 노드에 먼저 붙고 대역폭 상한을 지킨다 | `crates/orbivisor-api/src/fleet_tunnel.rs::tunnel_endpoints` `crates/orbivisor-api/src/fleet_tunnel.rs::CONNECT_EACH` `crates/orbivisor-api/src/fleet_tunnel.rs::Bucket` `crates/orbivisor-api/src/tasks/fleet_migrate.rs::bandwidth` `crates/orbivisor-api/src/fleet_tunnel.rs::try_connect` `crates/orbivisor-api/src/fleet_tunnel.rs::connect` `crates/orbivisor-api/src/tasks/fleet_receive.rs::open_disk` | `crates/orbivisor-api/src/fleet_tunnel.rs::endpoints_put_the_target_node_first_once` `crates/orbivisor-api/src/fleet_tunnel.rs::bucket_limits_the_rate` `crates/orbivisor-api/tests/fleet_tunnel.rs::bandwidth_is_limited_by_the_token_bucket` `crates/orbivisor-api/tests/fleet_move.rs::a_disk_that_takes_long_to_create_is_received` `crates/orbivisor-api/tests/fleet_move.rs::an_image_that_appears_after_a_timeout_does_not_block_the_next_move` | 시험 |
 | 옮기는 동안 예약의 임대를 늘린다 | `crates/orbivisor-api/src/fleet_commit.rs::Renewer` `crates/orbivisor-api/src/fleet_commit.rs::RENEW_EVERY` `crates/orbivisor-api/src/tasks.rs::execute` | — | 코드 |
 | 확정은 단계를 먼저 쓴 뒤 보내고 대상의 답으로 판정한다 | `crates/orbivisor-api/src/fleet_commit.rs::commit` `crates/orbivisor-types/src/fleet_move.rs::commit_verdict` `crates/orbivisor-api/src/tasks/fleet_migrate.rs::run` | `crates/orbivisor-types/src/fleet_move.rs::commit_verdicts` | 시험 (실기 미확인) |
 | 확정을 끝내 모르면 in-doubt로 남긴다 | `crates/orbivisor-api/src/tasks/fleet_move.rs::run` `crates/orbivisor-api/src/tasks/fleet_migrate.rs::run` | `crates/orbivisor-api/tests/fleet_move.rs::an_ambiguous_commit_is_in_doubt_until_resolved` | 시험 (실기 미확인) |
@@ -683,10 +700,12 @@ CLI는 `orbivisorctl vm fleet-migrate`에서 `--wait`를 줄 때만, `orbivisorc
 | 대상에 묻지 않고 원본을 지키는 것은 cluster.admin만 한다 | `crates/orbivisor-api/src/fleet_move.rs::resolve_fleet_migrate` `crates/orbivisor-types/src/fleet_move.rs::FORCE_KEEP_SOURCE` `crates/orbivisor-api/src/fleet_commit.rs::release` `crates/orbivisor-api/src/migration_disks.rs::clean_up` `crates/orbivisor-api/src/migration_disks.rs::decide` `crates/orbivisor-types/src/storage.rs::is_shared` | `crates/orbivisor-api/tests/fleet_migrate.rs::in_doubt_moves_are_resolved_by_asking_the_target` | 시험 (실기 미확인) |
 | 옮기기 목록은 진행 중인 것과 최근에 끝난 보내기를 보인다 | `crates/orbivisor-api/src/fleet.rs::fleet_moves` `crates/orbivisor-api/src/fleet.rs::MOVES_KEEP_MS` `crates/orbivisor-api/src/authz/index.rs::EffectiveIndex` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/fleet_migrate.rs::a_running_vm_moves_live_with_its_disk_copied` `crates/orbivisor-api/tests/fleet_move.rs::an_ambiguous_commit_is_in_doubt_until_resolved` | 시험 |
 | CLI는 같은 API로 옮기고 푼다 | `crates/orbivisorctl/src/fleet.rs::fleet_migrate` `crates/orbivisorctl/src/fleet.rs::fleet_resolve` `crates/orbivisorctl/src/fleet.rs::preview_lines` `crates/orbivisorctl/src/fleet_move.rs::vm_fleet_move` `crates/orbivisorctl/src/client.rs::MIGRATE_WAIT` | `crates/orbivisorctl/src/fleet.rs::fleet_migrate_waits_and_maps_in_doubt_to_exit_3` `crates/orbivisorctl/src/fleet_move.rs::moves_and_prints_warnings` | 시험 |
-| 웹은 기능과 권한이 있을 때만 다른 클러스터로 옮기기를 연다 | `web/src/vms/VmMigrateDialog.tsx::VmMigrateDialog` `web/src/fleet/FleetMoveForm.tsx::FleetMoveSheet` `web/src/fleet/MovesPage.tsx::MovesPage` `web/src/fleet/FleetMoveProgress.tsx::FleetMoveStatus` `web/src/fleet/model.ts::moveTargets` `web/src/fleet/model.ts::defaultMap` | `web/src/fleet/FleetMoveForm.test.tsx` `web/src/fleet/MovesPage.test.tsx` `web/src/fleet/FleetMoveProgress.test.tsx` `web/src/fleet/move.test.ts` | 시험 |
+| 웹은 기능과 권한이 있을 때만 다른 클러스터로 옮기기를 연다 | `web/src/vms/VmMigrateDialog.tsx::VmMigrateDialog` `web/src/fleet/FleetMoveForm.tsx::FleetMoveSheet` `web/src/fleet/MovesPage.tsx::MovesPage` `web/src/fleet/FleetMoveProgress.tsx::FleetMoveStatus` `web/src/fleet/model.ts::moveTargets` `web/src/fleet/model.ts::defaultMap` `web/src/migrate/create/remote.tsx::remoteSpec` `web/src/migrate/sources.ts` `web/src/migrate/NewMigrationPage.tsx` `web/src/vms/VmMigrateDialog.tsx::VmMigrateDialog` `web/src/fleet/FleetMoveForm.tsx` `web/src/fleet/FleetPage.tsx::useFleet` `web/src/migrate/create/MigrationCreate.tsx::RemoteCreate` `web/src/composer/Composer.tsx::Composer` | `web/src/fleet/FleetMoveForm.test.tsx` `web/src/fleet/MovesPage.test.tsx` `web/src/fleet/FleetMoveProgress.test.tsx` `web/src/fleet/move.test.ts` `web/src/migrate/NewMigrationPage.test.tsx` | 시험 |
 | 보내는 쪽 감사 | `crates/orbivisor-api/src/fleet_move.rs::fleet_migrate_vm` `crates/orbivisor-api/src/fleet_move.rs::fleet_move_vm` `crates/orbivisor-api/src/fleet_move.rs::resolve_fleet_migrate` `crates/orbivisor-api/src/tasks/fleet_migrate.rs::roll_back` `crates/orbivisor-api/src/tasks/fleet_move.rs::run` | — | 코드 |
 
 ## 확인 메모
+
+- **8c7a58b3 대조** — Q-2075는 위임된 권한과 403 응답을 모의해 선택지 누락을 확인했다. 새 이전 작성기의 종료 후 경로, 통로 재연결과 늦게 생성된 이미지 처리를 분리했다. 2시간 상한은 표 자체의 유효 시간을 연장하지 않는다.
 
 - **1100a375 대조** — 원격 대상이 공용이면 요청에서 folder가 빠지는 것을 확인했다. 미리 보기와 실행이 공유하는 본문을 대조했다. 실제 원격 이전은 미확인이다.
 

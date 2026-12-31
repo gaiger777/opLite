@@ -1,6 +1,6 @@
 # declarative-apply
 
-> 기준 main `1100a375` (2026-12-31) · 도메인 automation · 계보 계획 73, 77, 102, 178, 184, 185, 188, 192, 193, 194, 200 · 안내서 `docs/guide/declarative.md#화면에서-적용하기` `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 automation · 계보 계획 73, 77, 102, 178, 184, 185, 188, 192, 193, 194, 195, 200 · 안내서 `docs/guide/declarative.md#화면에서-적용하기` `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
 
 ## Purpose
 
@@ -107,6 +107,11 @@ API는 문서를 적은 차례와 관계없이 다른 문서가 참조한 문서
 - **WHEN** VM의 `shares[].share`가 같은 계획에서 만들 공유 폴더를 가리킨다
 - **THEN** 공유 폴더를 참조 관계에 넣고 VM에 앞서 적용한다. 공유 폴더 갱신은 `quota_bytes`와 `snapshots`를 대상으로 한다
 
+#### Scenario: 같은 묶음에서 버킷의 폴더를 만든다
+
+- **WHEN** `S3Bucket` 문서가 `metadata.folder`로 같은 묶음의 `/team`을 가리킨다
+- **THEN** 스토리지 폴더나 공간을 먼저 만든다. `SharedFolder`의 폴더도 같은 트리의 경로로 찾는다
+
 #### Scenario: 거꾸로 적은 문서
 
 - **WHEN** VM(폴더 `/prod`, 디스크 볼륨 `web01-root`), 볼륨 `web01-root`, 보안 그룹, 폴더 `prod` 차례로 적어 미리 보기를 부른다
@@ -116,7 +121,7 @@ API는 문서를 적은 차례와 관계없이 다른 문서가 참조한 문서
 #### Scenario: 서로 참조하지 않는 종류
 
 - **WHEN** 참조가 없는 문서를 여럿 적는다
-- **THEN** 폴더 → 스토리지 풀 → 네트워크 영역 → 네트워크 → 보안 그룹 → 라우터 → 노드 그룹 → GPU 풀 → HA 그룹 → 볼륨 → 공유 폴더 → VM → 유동 IP → 올린 TLS 인증서 → 부하 분산기 →
+- **THEN** 폴더 → 스토리지 풀 → 네트워크 영역 → 네트워크 → 보안 그룹 → 라우터 → 노드 그룹 → GPU 풀 → HA 그룹 → 볼륨 → 공유 폴더 → S3 버킷 → VM → 유동 IP → 올린 TLS 인증서 → 부하 분산기 →
   배치 규칙 → HA 검사 → 백업 저장소 → 원격 → 백업 작업 → 영역(`Realm`) → 역할 → 그룹 → grant → 알림 받을 곳 → 경보 규칙 → 설정 → ACME 계정 → ACME DNS →
   인증서 → 노드 하드웨어 → 노드 전원의 차례다
 
@@ -230,6 +235,11 @@ API는 문서가 가리키는 매니페스트 종류의 리소스나 폴더(`Gpu
 API는 만들거나 바꿀 것이 있는 단계에서 경로표나 그 종류의 어댑터가 정한 쓰기 권한을 보아 없으면 그 단계를 `forbidden`으로 막고 나머지 검사를 하지
 않으며, 그대로인 단계에는 쓰기 권한을 요구하지 않아야 한다(SHALL).
 
+#### Scenario: 버킷을 만들 권한을 확인한다
+
+- **WHEN** `S3Bucket` 문서로 `/team`에 새 버킷을 계획한다
+- **THEN** 해당 위치에 `storage.allocate`가 필요하다. 버킷의 접근 키를 관리할 권한은 요구하지 않는다
+
 #### Scenario: 읽기만 할 수 있는 VM
 
 - **GIVEN** 사용자가 VM `web01`을 볼 수 있지만 바꿀 수 없다
@@ -253,6 +263,12 @@ API는 만들거나 바꿀 것이 있는 단계에서 경로표나 그 종류의
 
 API는 문서가 바꿀 수 없는 칸을 지금과 다르게 적거나, 문서의 `metadata.folder`가 가리키는 이미 있는 폴더(적지 않으면 뿌리)가 리소스가 든 폴더와 다르면
 그 단계를 `immutable`로 막고 지웠다가 다시 만들지 않아야 한다(SHALL).
+
+#### Scenario: 기존 버킷의 설정을 바꾼다
+
+- **WHEN** 잠금이 켜진 버킷의 `lock_days`를 7에서 9로 늘리고 `quota_objects`를 5로 선언한다
+- **THEN** 폴더와 잠금 여부가 같으면 두 값을 함께 바꿀 수 있다. `quota_bytes`·`versioning`·`lifecycle`도 변경 대상이다
+- **AND** 다른 폴더를 지정하면 `immutable`로 막힌다. 기존 잠금을 해제하거나 새로 켜려 하면 `bucket_lock_at_creation`으로 막힌다
 
 #### Scenario: 이동을 마친 볼륨의 이전 풀을 선언한다
 
@@ -687,14 +703,14 @@ API는 `Settings`의 `cluster` 문서에서 바뀐 최상위 설정만 골라 `P
 | 한 요청은 8 MiB와 문서 1000개까지다 | `crates/orbivisor-api/src/declarative/mod.rs::read_request` `crates/orbivisor-api/src/declarative/plan.rs::check_documents` | — | 코드 |
 | 꼴이 틀린 문서는 요청 전체를 거절한다 | `crates/orbivisor-api/src/declarative/mod.rs::read_request` `crates/orbivisor-api/src/declarative/plan.rs::check_documents` `crates/orbivisor-api/src/declarative/plan.rs::invalid_doc` `crates/orbivisor-types/src/manifest.rs::validate` | `crates/orbivisor-api/tests/declarative.rs::bad_documents_are_refused_with_their_index` `crates/orbivisor-types/src/manifest.rs::validates_common_fields` | 시험 |
 | 한 요청에서 같은 리소스를 두 번 선언할 수 없다 | `crates/orbivisor-api/src/declarative/plan.rs::check_documents` `crates/orbivisor-api/src/declarative/kinds/mod.rs::key_of_doc` | `crates/orbivisor-api/tests/declarative.rs::bad_documents_are_refused_with_their_index` | 시험 |
-| 적용 차례는 서버가 정한다 | `crates/orbivisor-api/src/declarative/plan.rs::order` `crates/orbivisor-api/src/declarative/plan.rs::cycle` `crates/orbivisor-api/src/declarative/kinds/mod.rs::ORDER` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::updatable` `crates/orbivisor-api/src/declarative/kinds/vm.rs::refs` `crates/orbivisor-api/src/declarative/kinds/vm.rs::precheck` | `crates/orbivisor-api/src/declarative/plan.rs::documents_are_ordered_by_reference_then_kind` `crates/orbivisor-api/src/declarative/plan.rs::a_cycle_names_its_members` `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/shares.rs::shared_folders_are_declared` | 시험 |
+| 적용 차례는 서버가 정한다 | `crates/orbivisor-api/src/declarative/plan.rs::order` `crates/orbivisor-api/src/declarative/plan.rs::cycle` `crates/orbivisor-api/src/declarative/kinds/mod.rs::ORDER` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::updatable` `crates/orbivisor-api/src/declarative/kinds/vm.rs::refs` `crates/orbivisor-api/src/declarative/kinds/vm.rs::precheck` `crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs::tree` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::tree` | `crates/orbivisor-api/src/declarative/plan.rs::documents_are_ordered_by_reference_then_kind` `crates/orbivisor-api/src/declarative/plan.rs::a_cycle_names_its_members` `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/shares.rs::shared_folders_are_declared` | 시험 |
 | 미리 보기는 계획만 답하고 아무것도 쓰지 않는다 | `crates/orbivisor-api/src/declarative/mod.rs::apply` `crates/orbivisor-api/src/declarative/plan.rs::make_plan` `web/src/declarative/ApplyYamlDialog.tsx::ApplyYamlDialog` `web/src/declarative/api.ts::planApply` `web/src/declarative/PlanTable.tsx::PlanTable` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/audit.rs::a_dry_run_and_a_started_task_are_told_apart` `web/src/declarative/ApplyYamlDialog.test.tsx` | 시험 |
 | 함께 쓸 수 없는 인자는 거절한다 | `crates/orbivisor-api/src/declarative/mod.rs::read_request` `crates/orbivisor-api/src/declarative/mod.rs::apply` | — | 코드 |
 | 같은 계획이 먼저 만들 것은 있는 것으로 친다 | `crates/orbivisor-api/src/declarative/plan.rs::make_plan` `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/kinds/vm.rs::VmAdapter` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/declarative_kinds_b.rs::ha_and_access_kinds_apply_in_order_and_round_trip` | 시험 |
 | 막힌 단계가 하나라도 있으면 아무것도 적용하지 않는다 | `crates/orbivisor-api/src/declarative/mod.rs::start` `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/quota.rs::precheck_vm` | `crates/orbivisor-api/tests/declarative.rs::pruning_keeps_data_and_annotated_objects_unless_asked` | 시험 |
 | 볼 수 없는 참조는 없는 참조와 같게 막는다 | `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/kinds/mod.rs::readable` | `crates/orbivisor-api/tests/declarative.rs::hidden_folders_and_networks_read_as_missing` | 시험 |
-| 바꿀 것이 있는 단계만 쓰기 권한을 본다 | `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/kinds/mod.rs::check_route` `crates/orbivisor-api/src/declarative/kinds/mod.rs::nearest_folder` | — | 코드 |
-| 바꿀 수 없는 칸과 폴더는 막는다 | `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/plan.rs::compare` `crates/orbivisor-api/src/declarative/kinds/mod.rs::Update` `crates/orbivisor-api/src/declarative/kinds/settings.rs::PATCHABLE` `crates/orbivisor-api/src/declarative/kinds/settings.rs::SettingsAdapter` | `crates/orbivisor-api/tests/declarative.rs::pools_terraform_labels_and_single_deletes` `crates/orbivisor-api/tests/declarative.rs::a_moved_volume_tells_its_pool` | 시험 |
+| 바꿀 것이 있는 단계만 쓰기 권한을 본다 | `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/kinds/mod.rs::check_route` `crates/orbivisor-api/src/declarative/kinds/mod.rs::nearest_folder` `crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs::may_create` | — | 코드 |
+| 바꿀 수 없는 칸과 폴더는 막는다 | `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/plan.rs::compare` `crates/orbivisor-api/src/declarative/kinds/mod.rs::Update` `crates/orbivisor-api/src/declarative/kinds/settings.rs::PATCHABLE` `crates/orbivisor-api/src/declarative/kinds/settings.rs::SettingsAdapter` `crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs::updatable` `crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs::precheck` `crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs::update` `crates/orbivisor-api/src/buckets.rs::lock_is_fixed` | `crates/orbivisor-api/tests/declarative.rs::pools_terraform_labels_and_single_deletes` `crates/orbivisor-api/tests/declarative.rs::a_moved_volume_tells_its_pool` `crates/orbivisor-api/tests/buckets.rs::buckets_are_declared_without_their_keys` | 시험 |
 | 폴더 경로가 둘을 가리키면 막는다 | `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/kinds/mod.rs::ambiguous` | `crates/orbivisor-api/tests/workspaces.rs::top_level_workspaces_and_folders_do_not_share_names` | 시험 |
 | 공간만 쓰는 클러스터는 옛 폴더 종류를 공간으로 읽는다 | `crates/orbivisor-api/src/declarative/mod.rs::apply` `crates/orbivisor-api/src/folders.rs::spaces_only` | `crates/orbivisor-api/tests/spaces_only.rs::old_folder_keys_in_manifests_find_the_workspace` | 시험 |
 | 저장한 계획은 세운 노드에서 세운 자격만 쓴다 | `crates/orbivisor-api/src/declarative/mod.rs::Plans` `crates/orbivisor-api/src/declarative/mod.rs::apply` `web/src/declarative/ApplyYamlDialog.tsx::ApplyYamlDialog` `web/src/declarative/api.ts::applyPlan` | `crates/orbivisor-api/tests/declarative.rs::saved_plans_go_stale_and_belong_to_their_user` `web/src/declarative/ApplyYamlDialog.test.tsx` | 시험 |
@@ -702,7 +718,7 @@ API는 `Settings`의 `cluster` 문서에서 바뀐 최상위 설정만 골라 `P
 | 적용은 Task apply로 돌고 202로 답한다 | `crates/orbivisor-api/src/declarative/mod.rs::start` `crates/orbivisor-api/src/declarative/apply.rs::execute` `crates/orbivisor-api/src/declarative/apply.rs::progress` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/declarative.rs::the_apply_set_is_recorded_in_batches` `crates/orbivisor-api/tests/audit.rs::a_dry_run_and_a_started_task_are_told_apart` `crates/orbivisor-types/src/task.rs::declarative_and_acme_ops_are_tagged` | 시험 |
 | 적용은 받은 노드에서 대상마다 하나씩 돈다 | `crates/orbivisor-api/src/declarative/mod.rs::start` `crates/orbivisor-api/src/tasks.rs::queue` `crates/orbivisor-api/src/tasks.rs::execute` | — | 코드 |
 | 단계마다 권한과 설정을 다시 보고 쓴다 | `crates/orbivisor-api/src/declarative/apply.rs::run_step` `crates/orbivisor-api/src/declarative/apply.rs::seen_live` `crates/orbivisor-api/src/declarative/apply.rs::execute` `crates/orbivisor-api/src/declarative/kinds/realm.rs::request` `crates/orbivisor-api/src/declarative/kinds/realm.rs::update` `crates/orbivisor-api/src/declarative/kinds/realm.rs::without_scim` | — | 코드 |
-| 쓰기가 만든 Task가 끝난 뒤 다음 단계로 간다 | `crates/orbivisor-api/src/declarative/apply.rs::run_step` `crates/orbivisor-api/src/declarative/apply.rs::wait_task` | — | 코드 |
+| 쓰기가 만든 Task가 끝난 뒤 다음 단계로 간다 | `crates/orbivisor-api/src/declarative/apply.rs::run_step` `crates/orbivisor-api/src/declarative/apply.rs::wait_task` `crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs::create` `crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs::update` `crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs::delete` | — | 코드 |
 | 첫 실패에서 멈추고 끝난 단계는 되돌리지 않는다 | `crates/orbivisor-api/src/declarative/apply.rs::execute` | `crates/orbivisor-api/tests/declarative.rs::a_failed_step_stops_and_reapplying_does_the_rest` | 시험 |
 | 계획은 한 번만 적용하고 끊긴 적용은 잇지 않는다 | `crates/orbivisor-api/src/declarative/mod.rs::Plans` `crates/orbivisor-api/src/declarative/apply.rs::run` `crates/orbivisor-api/src/tasks.rs::start` | — | 코드 |
 | 지우는 켜진 VM은 먼저 끈다 | `crates/orbivisor-api/src/declarative/kinds/vm.rs::VmAdapter` `crates/orbivisor-api/src/declarative/kinds/vm.rs::STOP_WAIT` | — | 코드 |
@@ -714,6 +730,8 @@ API는 `Settings`의 `cluster` 문서에서 바뀐 최상위 설정만 골라 `P
 | 설정을 쓸 때 선택된 필드를 설정 패치로 옮긴다 | `crates/orbivisor-api/src/declarative/kinds/settings.rs::SettingsAdapter` `crates/orbivisor-api/src/declarative/kinds/settings.rs::patch_body` `crates/orbivisor-api/src/declarative/kinds/settings.rs::write` `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/apply.rs::run_step` `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | — | 코드 |
 
 ## 확인 메모
+
+- **8c7a58b3 대조** — 계획 195의 `S3Bucket`과 `SharedFolder`의 폴더 참조, 적용 차례와 실제 쓰기 경로를 확인했다.
 
 - `Q-2048`을 격리 API에서 재현했다. `role-menus`를 제외한 뒤 계획은 변경 1건과 차단 0건을 반환했다. 적용 작업은 `apply_step_failed`이고 원인은 `cluster_upgrading`이다. 같은 설정을 직접 쓰면 409다. [재현 기록](../../reviews/1100a375/reproduction.md)
 
@@ -734,7 +752,7 @@ API는 `Settings`의 `cluster` 문서에서 바뀐 최상위 설정만 골라 `P
 - **문서와 코드의 차이**:
   - `docs/guide/declarative.md` 매니페스트와 `POST /apply`의 API 설명 — 칸 이름이 틀리면 `manifest_invalid`에 문서 번호와 칸이 있다 — 종류의 `spec` 안이 틀리면 번호 없이
     종류와 이름으로 알린다(열쇠를 `spec`에서 정하는 `Folder`의 `kind`와 `Grant`는 번호가 있다, `crates/orbivisor-api/src/declarative/plan.rs::invalid_doc`).
-  - 같은 절의 종류 표에는 `NodePower`·`TlsCertificate`·`SharedFolder`가 빠졌다. 코드의 32종 중 `SharedFolder`는 볼륨 다음, `TlsCertificate`는 부하 분산기 앞, `NodePower`는 마지막이다
+  - 같은 절의 종류 표에는 `NodePower`·`TlsCertificate`·`SharedFolder`·`S3Bucket`이 빠졌다. 코드의 33종 중 `SharedFolder`와 `S3Bucket`은 차례로 볼륨 다음, `TlsCertificate`는 부하 분산기 앞, `NodePower`는 마지막이다
     (`crates/orbivisor-api/src/declarative/kinds/mod.rs::ORDER`).
   - 같은 문서 적용·비교·계획·내보내기 — 기능이 없으면 단계가 `cluster_upgrading`으로 막힌다(설계 §8.2도 같다) — 새 VM, 새 볼륨, 새 EVPN 네트워크, 노드 그룹, GPU 풀, 새 훅 디렉터리를 쓰는 ACME DNS 공급자의 미리 확인은 그렇게 막을 수 있지만, 종류의
     기능을 미리 보는 공통 검사는 없다. 적어도 `Q-1047`·`Q-1219`의 종류는 계획을 지나고 적용하는 도중에 실패한다(`crates/orbivisor-api/src/declarative/plan.rs::plan_doc`).
@@ -746,8 +764,9 @@ API는 `Settings`의 `cluster` 문서에서 바뀐 최상위 설정만 골라 `P
   - 설계 §8.3 — 본 객체의 revision이 바뀌면 `plan_stale`이고 같은 사용자면 된다 — 설정의 지문을 견주고 같은 자격까지 본다(안내서는 코드와 같다).
   - 설계 §13의 표와 `crates/orbivisor-api/src/authz_routes.rs`의 주석 — 루트 `system.read` — 어딘가의 `system.read`다(안내서는 코드와 같다).
   - 설계 §13 감사 — 단계의 감사 줄이 요청 id로 묶인다 — 계획 id로만 묶인다(`D-711`).
-  - `crates/orbivisor-api/src/declarative/kinds/mod.rs::adapter`의 주석 — 스물다섯 종류로 적었고 실제로는 32종이다.
+  - `crates/orbivisor-api/src/declarative/kinds/mod.rs::adapter`의 주석 — 스물다섯 종류로 적었고 실제로는 33종이다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - `S3Bucket`의 폴더 동시 생성, 33종의 상대 순서, 생성 권한, 폴더 이동과 잠금 여부 변경 거절은 코드 대조다. `buckets_are_declared_without_their_keys`는 잠금 일수 변경과 키 보존을 단언한다. 해제 계획의 `blocked <= 1`만으로는 차단을 입증하지 못한다.
   - 모든 노드가 선언형 적용을 알릴 때만 연다: 문구에 든 노드 이름.
   - 어딘가의 system.read가 있으면 계획을 세울 수 있다: "아무 권한도 없는 사용자".
   - 꼴이 틀린 문서는 요청 전체를 거절한다: "폴더를 따르지 않는 종류의 폴더", "참조에서 먼저 막힌 문서". 다른 시나리오도 시험은 오류 코드만 보고 문구는 보지 않으며, "공통 칸의 규칙"은 타입의 단위 시험이다.

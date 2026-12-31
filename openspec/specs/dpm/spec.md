@@ -1,6 +1,6 @@
 # dpm
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 placement · 계보 계획 93, 94, 143, 177 · 안내서 `docs/guide/energy.md#dpm-모드와-설정`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 placement · 계보 계획 93, 94, 143, 177, 194, 195 · 안내서 `docs/guide/energy.md#dpm-모드와-설정`
 
 ## Purpose
 
@@ -257,8 +257,14 @@ API는 `PATCH /settings`의 `energy.dpm`에서 준 칸만 지금 설정에 합�
 #### Scenario: 노드마다의 거절 코드
 
 - **WHEN** 후보에서 빠진 노드의 `skipped`를 본다
-- **THEN** OVN 중앙은 `sdn_central`, Ceph mon·mgr·OSD는 `ceph`, `dpm: exclude`는 `excluded`, 관리자 유지보수는 `maintenance`, 끝나지 않은 Task는
+- **THEN** OVN 중앙은 `sdn_central`, Ceph mon·mgr·OSD·MDS·S3 게이트웨이는 `ceph`, `dpm: exclude`는 `excluded`, 관리자 유지보수는 `maintenance`, 끝나지 않은 Task는
   `busy`, 로컬 디스크 복제의 대상은 `replica_target`이다
+
+#### Scenario: 파일 또는 객체 서비스만 맡은 노드
+
+- **GIVEN** 앞선 거절 사유가 없고 Ceph가 `node2`를 `mds`에, `node3`를 `rgw`에 기록하고 있다
+- **WHEN** 리더가 끌 노드를 고른다
+- **THEN** `node2`와 `node3`를 모두 `ceph`로 제외한다. 남은 서버 수나 게이트웨이 응답 여부를 조건으로 두지 않는다
 
 #### Scenario: 꺼진 VM의 로컬 디스크
 
@@ -711,6 +717,7 @@ CLI는 `dpm status`로 `GET /dpm`을, `dpm set`으로 준 칸만 담은 `PATCH /
 
 ## 확인 메모
 
+- **계보** — 계획 194·195에서 늘어난 Ceph 데몬 역할도 처음부터 끄기 후보에서 뺀다. `crates/orbivisor-api/tests/node_power.rs::power_management_keeps_gateway_and_mds_nodes_on`은 같은 입력을 쓰는 손 대기 미리보기를 확인한다. 자동 후보에서의 두 역할은 코드 대조다.
 - **이번 증분** — 계획 177의 이중화 VM은 노드가 돌아오는 업그레이드 비우기와 노드를 계속 끄는 DPM에서 다르게 취급한다. 전자는 `ha-simulation`에서 다룬다.
 
 - **계보**: 설계 `docs/superpowers/specs/2026-12-07-energy-design.md` §8~§10·§13·§16이 모드·판단·안전 규칙·기능을 정했고, 계획 93
