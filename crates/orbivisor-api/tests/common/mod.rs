@@ -886,6 +886,8 @@ pub struct FakeStorage {
     pub failing_shares: std::sync::atomic::AtomicBool,
     calls: std::sync::Mutex<Vec<(&'static str, Uuid)>>,
     sizes: std::sync::Mutex<std::collections::HashMap<Uuid, u64>>,
+    /// 같은 id의 새 사본을 만든 볼륨(디스크 이동) — 다음 지우기는 옛 사본이다.
+    moved: std::sync::Mutex<std::collections::HashSet<Uuid>>,
     paused: std::sync::atomic::AtomicBool,
     reached: tokio::sync::Notify,
     release: tokio::sync::Notify,
@@ -1324,6 +1326,9 @@ impl Storage for FakeStorage {
         let time = *self.create_time.lock().unwrap();
         tokio::time::sleep(time).await;
         let unit = (*self.create_unit.lock().unwrap()).max(1);
+        if self.sizes.lock().unwrap().contains_key(&id) {
+            self.moved.lock().unwrap().insert(id);
+        }
         self.set_size(id, size_bytes.div_ceil(unit) * unit);
         let mut late = self.late_creates.lock().unwrap();
         if *late > 0 {
@@ -1396,7 +1401,10 @@ impl Storage for FakeStorage {
         }
         self.files.lock().unwrap().remove(&id);
         self.contents.lock().unwrap().remove(&id);
-        self.sizes.lock().unwrap().remove(&id);
+        // 옮긴 볼륨은 id가 같은 새 사본이 다른 풀에 있다.
+        if !self.moved.lock().unwrap().remove(&id) {
+            self.sizes.lock().unwrap().remove(&id);
+        }
         self.deleted.lock().unwrap().push(id);
         (self.deleted_from.lock().unwrap()).push((id, pool.name.clone()));
         Ok(())
@@ -1883,6 +1891,9 @@ impl Storage for FakeStorage {
         let size = size.ok_or(DriverError::VolumeNotFound(src_id))?;
         let unit = (*self.copy_unit.lock().unwrap()).max(1);
         self.set_size(dst_id, size.div_ceil(unit) * unit);
+        if src_id == dst_id {
+            self.moved.lock().unwrap().insert(src_id);
+        }
         Ok(())
     }
     /// 호출을 `link`(복제 볼륨)로 적고 기반의 크기로 복제 파일을 둔다. 형식은 파일 풀이면 qcow2, 아니면 raw다.
