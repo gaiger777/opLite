@@ -630,3 +630,5 @@
 1 b16c8d0dd0bea990dbcc2024411df01f108769b751b8b6af32f757a6907c2816
 # 계획 195: S3 게이트웨이(CephSpec.s3, CephStatus의 rgw·rgw_down, 그 Task와 경보, 인증서의 쓰임 s3와 설치 자리 s3 — 모든 노드에 ceph-s3가 있을 때만 저장한다)와 버킷(종류 S3Bucket, 권한 bucket.keys, 그 Task와 경보 — 모든 노드에 s3-buckets가 있을 때만 저장한다) → 같은 번호
 1 771a8c330c40e3ff2b3d17fba056fe81c94f5846ed4081e237d318c4b757ebdf
+# CephView.fs_made(`GET /ceph` 응답의 칸) — 저장하지 않는다 → 같은 번호
+1 77205da26e13592e98d34e31f438b89d9f627e14540f37606e630ba35c86d987
