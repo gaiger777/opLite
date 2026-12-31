@@ -30,6 +30,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { stateHint } from "@/stateHints/stateHint";
 import { trackTask } from "@/tasks/tasks";
+import { useNow } from "@/lib/useNow";
 
 const TONE = {
   active: "success",
@@ -61,7 +62,7 @@ export function KeysTable({
   const [overlap, setOverlap] = useState(24);
   const [disabling, setDisabling] = useState<BucketKey | null>(null);
   const [deleting, setDeleting] = useState<BucketKey | null>(null);
-  const now = Date.now();
+  const now = useNow(60_000);
   const path = (k: BucketKey) => ({ key: bucket.id, name: k.name });
   const refresh = () => queryClient.invalidateQueries({ queryKey: BUCKETS_KEY });
   const patch = async (k: BucketKey, disabled: boolean) => {
@@ -111,11 +112,7 @@ export function KeysTable({
       header: t("buckets.expires"),
       value: (k) => k.expires_at ?? Infinity,
       cell: (k) =>
-        k.expires_at === undefined ? (
-          t("buckets.never")
-        ) : (
-          <Stamp time={new Date(k.expires_at)} />
-        ),
+        k.expires_at === undefined ? t("buckets.never") : <Stamp time={new Date(k.expires_at)} />,
     },
     {
       id: "sources",

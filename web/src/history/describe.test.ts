@@ -97,6 +97,7 @@ it("names every manifest kind", () => {
     NetworkZone: true,
     TlsCertificate: true,
     SharedFolder: true,
+    S3Bucket: true,
   };
   for (const kind of Object.keys(all)) expect(kindName(kind, ko), kind).toMatch(/[가-힣]/);
 });

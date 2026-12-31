@@ -8,7 +8,6 @@ import { Link } from "react-router";
 
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
-import type { CephView } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import {
   addressList,
@@ -49,17 +48,18 @@ const TONE = {
   offline: "neutral",
 } as const satisfies Record<S3GatewayState, string>;
 
-export function S3Section({ ceph, admin }: { ceph: CephView; admin: boolean }) {
+export function S3Section({ admin }: { admin: boolean }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const nodes = useList("node");
-  const on = !!ceph.s3;
-  const s3 = useS3(on);
+  // 모든 노드가 이 기능을 알아야 켤 수 있다.
+  const known = clusterHas(nodes.data, CEPH_S3_FEATURE);
+  const s3 = useS3(known);
+  const on = !!s3.data;
   const opener = useOpener();
   const [open, setOpen] = useState<Open>(null);
   const close = () => setOpen(null);
-  // 모든 노드가 이 기능을 알아야 켤 수 있다.
-  if (!on && !clusterHas(nodes.data, CEPH_S3_FEATURE)) {
+  if (!known) {
     return null;
   }
   const button = (what: Open, icon: React.ReactNode, label: string, primary = false) => (
@@ -89,20 +89,20 @@ export function S3Section({ ceph, admin }: { ceph: CephView; admin: boolean }) {
         ))
       }
     >
-      {!on ? (
+      {s3.data === undefined ? (
+        <ListPending error={s3.error} />
+      ) : s3.data === null ? (
         <p className="text-sm text-muted-foreground">
           {t(admin ? "buckets.s3.off" : "buckets.offUser")}
         </p>
-      ) : !s3.data ? (
-        <ListPending error={s3.error} />
       ) : (
         <Status view={s3.data} admin={admin} />
       )}
       {open === "settings" && (
-        <S3Sheet ceph={ceph} returnFocus={opener.ref} onClose={close} />
+        <S3Sheet view={s3.data ?? null} returnFocus={opener.ref} onClose={close} />
       )}
       {open === "gateway" && (
-        <GatewaySheet ceph={ceph} returnFocus={opener.ref} onClose={close} />
+        <GatewaySheet view={s3.data ?? null} returnFocus={opener.ref} onClose={close} />
       )}
       <ConfirmDialog
         open={open === "disable"}
@@ -111,7 +111,7 @@ export function S3Section({ ceph, admin }: { ceph: CephView; admin: boolean }) {
         title={t("buckets.s3.disableTitle")}
         description={t("buckets.s3.disableHint")}
         confirmLabel={t("buckets.s3.disable")}
-        typeToConfirm={ceph.s3?.host}
+        typeToConfirm={s3.data?.settings.host}
         onConfirm={async () => {
           trackTask(await call(api.DELETE("/ceph/s3")), t("tasks.op.ceph-s3-disable"));
           await queryClient.invalidateQueries({ queryKey: CEPH_KEY });
@@ -186,7 +186,11 @@ function Status({ view, admin }: { view: S3View; admin: boolean }) {
     <div className="flex flex-col gap-3">
       <FactsLine
         facts={[
-          { label: t("buckets.endpoint"), showLabel: true, value: `https://${settings.host}${port}` },
+          {
+            label: t("buckets.endpoint"),
+            showLabel: true,
+            value: `https://${settings.host}${port}`,
+          },
           {
             label: t("buckets.s3.addresses"),
             showLabel: true,
@@ -264,11 +268,11 @@ function useChoices() {
 
 /** 활성화, 또는 이미 켠 S3의 설정 수정 */
 function S3Sheet({
-  ceph,
+  view,
   returnFocus,
   onClose,
 }: {
-  ceph: CephView;
+  view: S3View | null;
   returnFocus?: RefObject<HTMLElement | null>;
   onClose(): void;
 }) {
@@ -279,7 +283,7 @@ function S3Sheet({
   const choices = useChoices();
   const uploaded = useTlsCertificates();
   const acme = useCertificates();
-  const now = ceph.s3 ?? undefined;
+  const now = view?.settings;
   const [tried, setTried] = useState(false);
   const [v, setV] = useState<S3Values>({
     host: now?.host ?? "",
@@ -339,7 +343,10 @@ function S3Sheet({
                 },
               }),
         );
-        trackTask(task, t(now ? "tasks.op.ceph-s3-set" : "tasks.op.ceph-s3-enable", { host: v.host }));
+        trackTask(
+          task,
+          t(now ? "tasks.op.ceph-s3-set" : "tasks.op.ceph-s3-enable", { name: v.host }),
+        );
         await queryClient.invalidateQueries({ queryKey: CEPH_KEY });
       }}
     >
@@ -400,11 +407,11 @@ function S3Sheet({
 }
 
 function GatewaySheet({
-  ceph,
+  view,
   returnFocus,
   onClose,
 }: {
-  ceph: CephView;
+  view: S3View | null;
   returnFocus?: RefObject<HTMLElement | null>;
   onClose(): void;
 }) {
@@ -412,7 +419,7 @@ function GatewaySheet({
   const id = useId();
   const queryClient = useQueryClient();
   // 답하지 않는 게이트웨이의 노드는 다시 추가해 이어서 할 수 있다.
-  const made = new Set(ceph.rgw?.filter((n) => !ceph.rgw_down?.includes(n)));
+  const made = new Set(view?.gateways.filter((g) => g.state !== "silent").map((g) => g.node));
   const choices = useChoices().filter((n) => !made.has(n.id));
   const [picked, setPicked] = useState("");
   const node = choices.find((n) => n.name === picked)?.name ?? choices[0]?.name;

@@ -36,7 +36,8 @@
       "node": "노드",
       "node-group": "노드 그룹",
       "security-group": "보안 그룹",
-      "shared-folder": "공유 폴더"
+      "shared-folder": "공유 폴더",
+      "s3-bucket": "버킷"
     },
     "chip": {
       "vm": "VM",
@@ -47,7 +48,8 @@
       "node": "노드",
       "node-group": "노드 그룹",
       "security-group": "보안 그룹",
-      "shared-folder": "공유 폴더"
+      "shared-folder": "공유 폴더",
+      "s3-bucket": "버킷"
     },
     "countOf": {
       "vm_one": "VM {{count}}",

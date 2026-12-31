@@ -31,6 +31,8 @@ export type Kind =
   | "tls-certificate"
   // 공유 폴더(계획 194): 스토리지 폴더에 든다.
   | "shared-folder"
+  // S3 버킷(계획 195): 스토리지 폴더에 든다.
+  | "s3-bucket"
   // 백업 저장소(계획 68, 루트 — 읽기 `system.read`, 쓰기 `storage.config`). watch로는 사건만 받아 목록을 다시 읽는다.
   | "backup-store"
   // VMware 이전(계획 72): 원본 연결(루트 — 읽기 `cluster.read`, 쓰기 `cluster.admin`), 이전 계획·VM 항목(루트 — 읽기
@@ -117,6 +119,8 @@ export const PRIVILEGES = [
   "usb.use",
   // VM에 공유 폴더 붙이기(계획 194, 공유 폴더의 스토리지 폴더). 내장 operator에 있다.
   "share.use",
+  // S3 버킷의 접근 키(계획 195, 버킷의 스토리지 폴더): 키를 만들면 버킷의 내용을 읽을 수 있다. 내장 operator에 있다.
+  "bucket.keys",
 ] as const;
 export type Privilege = (typeof PRIVILEGES)[number];
 
@@ -145,6 +149,7 @@ const FOLDER_KINDS: ReadonlySet<Kind> = new Set([
   "network-migration",
   "tls-certificate",
   "shared-folder",
+  "s3-bucket",
   // 계획 102-3: 보안 그룹도 공간·네트워크 폴더에 든다(루트면 공용).
   "security-group",
   "storage-pool",
@@ -184,6 +189,7 @@ export function kindPrivilege(action: Action, kind: Kind): Privilege {
           return "vm.create";
         case "volume":
         case "shared-folder":
+        case "s3-bucket":
           return "storage.allocate";
         case "backup":
           return "backup.create";
@@ -219,6 +225,7 @@ export function kindPrivilege(action: Action, kind: Kind): Privilege {
           return "vm.create";
         case "volume":
         case "shared-folder":
+        case "s3-bucket":
           return "storage.allocate";
         case "backup":
         case "recovery-check":
@@ -258,6 +265,7 @@ const OPERATOR: readonly Privilege[] = [
   "gpu.use",
   "node_group.assign",
   "share.use",
+  "bucket.keys",
 ];
 
 /** 내장 역할의 권한(서버 `builtin_privileges`). 전역 역할은 루트에 건 grant다. */
@@ -297,6 +305,7 @@ export type MemberKind =
   | "network-migration"
   | "tls-certificate"
   | "shared-folder"
+  | "s3-bucket"
   | "storage-pool"
   // 호스트 폴더(계획 101)
   | "node"

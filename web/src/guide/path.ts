@@ -80,6 +80,7 @@ export const CHAPTERS: readonly Chapter[] = [
       "/migrations",
       "/shares",
       "/ceph",
+      "/buckets",
       "/node-groups",
       "/gpu",
       "/kubernetes",

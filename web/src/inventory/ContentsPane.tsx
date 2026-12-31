@@ -2,13 +2,14 @@ import type { TFunction } from "i18next";
 import { cn } from "cn";
 import {
   ChevronRight,
+  Container,
   Copy,
   Database,
   Ellipsis,
   Folder as FolderIcon,
-  FolderSync,
   FolderOpen,
   FolderPlus,
+  FolderSync,
   Globe,
   LayoutGrid,
   ListFilter,
@@ -84,6 +85,7 @@ export const KIND_ICON = {
   "node-group": ServerCog,
   "security-group": ShieldCheck,
   "shared-folder": FolderSync,
+  "s3-bucket": Container,
 } satisfies Record<ItemKind, unknown>;
 
 /** 노드 상태(인벤토리 요약 `state`, 계획 101)의 칩 색 */
@@ -139,6 +141,7 @@ function Summary({ item, nodeName }: { item: InventoryItem; nodeName(id: string)
       }
       break;
     case "shared-folder":
+    case "s3-bucket":
       parts.push(
         ...[
           s.type,

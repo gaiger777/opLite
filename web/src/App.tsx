@@ -251,6 +251,27 @@ export const appRoutes: RouteObject[] = [
                   return { Component: m.SharesPage };
                 },
               },
+              // S3 버킷(계획 195)
+              {
+                path: "buckets",
+                lazy: async () => {
+                  const [m] = await Promise.all([
+                    import("@/buckets/BucketsPage"),
+                    import("@/buckets/strings").then((s) => s.loadBucketStrings()),
+                  ]);
+                  return { Component: m.BucketsPage };
+                },
+              },
+              {
+                path: "buckets/:name",
+                lazy: async () => {
+                  const [m] = await Promise.all([
+                    import("@/buckets/BucketPage"),
+                    import("@/buckets/strings").then((s) => s.loadBucketStrings()),
+                  ]);
+                  return { Component: m.BucketPage };
+                },
+              },
               { path: "volumes", lazy: page(() => import("@/storage/VolumesPage"), "VolumesPage") },
               {
                 path: "storage-pools",

@@ -141,6 +141,7 @@
       "node-group": "노드 그룹",
       "network-zone": "네트워크 영역",
       "shared-folder": "공유 폴더",
+      "s3-bucket": "버킷",
       "user": "사용자",
       "vmware-source": "VMware 원본",
       "apply-set": "YAML 세트"

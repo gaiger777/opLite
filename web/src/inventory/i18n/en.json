@@ -36,7 +36,8 @@
       "node": "Node",
       "node-group": "Node group",
       "security-group": "Security group",
-      "shared-folder": "Shared folder"
+      "shared-folder": "Shared folder",
+      "s3-bucket": "Bucket"
     },
     "chip": {
       "vm": "VMs",
@@ -47,7 +48,8 @@
       "node": "Nodes",
       "node-group": "Node groups",
       "security-group": "Security groups",
-      "shared-folder": "Shared folders"
+      "shared-folder": "Shared folders",
+      "s3-bucket": "Buckets"
     },
     "countOf": {
       "vm_one": "{{count}} VM",

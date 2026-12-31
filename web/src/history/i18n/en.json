@@ -141,6 +141,7 @@
       "node-group": "Node group",
       "network-zone": "Network zone",
       "shared-folder": "Shared folder",
+      "s3-bucket": "Bucket",
       "user": "User",
       "vmware-source": "VMware source",
       "apply-set": "YAML set"

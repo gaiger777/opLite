@@ -40,7 +40,8 @@ export function useBuckets(enabled: boolean) {
 export function useConnection(bucket: string) {
   return useQuery({
     queryKey: [...BUCKETS_KEY, bucket, "connection"],
-    queryFn: () => call(api.GET("/buckets/{key}/connection", { params: { path: { key: bucket } } })),
+    queryFn: () =>
+      call(api.GET("/buckets/{key}/connection", { params: { path: { key: bucket } } })),
   });
 }
 
@@ -172,7 +173,9 @@ export function keyErrors(v: KeyValues) {
   const sources = sourceList(v.sources);
   return {
     // 교체하면 옛 키의 이름 뒤에 `-old`가 붙어 63자가 되므로 59자까지다.
-    name: !/^[a-z0-9]([a-z0-9-]{0,57}[a-z0-9])?$/.test(v.name) ? "buckets.errors.keyName" : undefined,
+    name: !/^[a-z0-9]([a-z0-9-]{0,57}[a-z0-9])?$/.test(v.name)
+      ? "buckets.errors.keyName"
+      : undefined,
     sources:
       sources.length > MAX_SOURCES || !sources.every(looksLikeCidr)
         ? "buckets.errors.sources"

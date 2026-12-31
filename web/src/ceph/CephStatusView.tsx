@@ -57,6 +57,12 @@ const TONE_BADGE = {
   unknown: "outline",
 } as const satisfies Record<HealthTone, string>;
 
+const S3Section = lazy(() =>
+  Promise.all([
+    import("@/buckets/S3Section"),
+    import("@/buckets/strings").then((s) => s.loadBucketStrings()),
+  ]).then(([m]) => ({ default: m.S3Section })),
+);
 const cards = () => import("@/ceph/create/load").then((m) => m.loadCephCards());
 const MonCard = lazy(() => cards().then((m) => ({ default: m.MonCard })));
 const OsdCard = lazy(() => cards().then((m) => ({ default: m.OsdCard })));
@@ -267,6 +273,11 @@ export function CephStatusView({ ceph }: { ceph: CephView }) {
             admin={admin && ready}
             nodeName={nodeName}
           />
+          {ready && (
+            <Suspense fallback={null}>
+              <S3Section admin={admin} />
+            </Suspense>
+          )}
           <Report report={report} admin={admin && ready} />
         </>
       )}

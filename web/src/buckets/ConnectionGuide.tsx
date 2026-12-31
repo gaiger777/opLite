@@ -30,7 +30,11 @@ export function ConnectionGuide({ bucket, created }: { bucket: string; created?:
       card={!created}
       actions={
         data?.ca_pem && (
-          <Button variant="outline" size="sm" onClick={() => saveText(CA_FILE, data.ca_pem!, "application/x-pem-file")}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => saveText(CA_FILE, data.ca_pem!, "application/x-pem-file")}
+          >
             {t("buckets.downloadCa")}
           </Button>
         )
@@ -51,7 +55,9 @@ export function ConnectionGuide({ bucket, created }: { bucket: string; created?:
             </dl>
           )}
           {data.ca_pem && (
-            <p className="text-sm text-muted-foreground">{t("buckets.caHint", { file: CA_FILE })}</p>
+            <p className="text-sm text-muted-foreground">
+              {t("buckets.caHint", { file: CA_FILE })}
+            </p>
           )}
           <div className="flex items-center justify-between gap-2">
             <div role="group" aria-label={t("buckets.tool")} className="flex gap-1">

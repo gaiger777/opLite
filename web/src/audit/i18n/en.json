@@ -124,6 +124,13 @@
       "DELETE /shares/{key}": "Delete shared folder {{key}}",
       "POST /shares/{key}/snapshots": "Take a snapshot of shared folder {{key}}",
       "DELETE /shares/{key}/snapshots/{name}": "Delete snapshot {{name}} of shared folder {{key}}",
+      "POST /buckets": "Create a bucket",
+      "PATCH /buckets/{key}": "Change bucket {{key}}",
+      "DELETE /buckets/{key}": "Delete bucket {{key}}",
+      "POST /buckets/{key}/keys": "Add an access key to bucket {{key}}",
+      "PATCH /buckets/{key}/keys/{name}": "Change access key {{name}} of bucket {{key}}",
+      "POST /buckets/{key}/keys/{name}/rotate": "Rotate access key {{name}} of bucket {{key}}",
+      "DELETE /buckets/{key}/keys/{name}": "Delete access key {{name}} of bucket {{key}}",
       "POST /nodes/{key}/os-patches/check": "Check node {{key}} for OS security updates",
       "POST /os-patches/vms": "Install guest OS patches",
       "POST /vms/{key}/os-patches/check": "Check the guest OS of VM {{key}} for security updates",
@@ -450,6 +457,10 @@
         "logs": {
           "read": "Viewed logs of VM {{key}}"
         }
+      },
+      "bucket": {
+        "put-back": "Bucket {{key}} put back to its saved settings (changed outside)",
+        "key-removed": "Finished access key of bucket {{key}} deleted automatically"
       },
       "alert-rule": {
         "fold": "Removed duplicate alert rule {{key}} — a default rule covers it"

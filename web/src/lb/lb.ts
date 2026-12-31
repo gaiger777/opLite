@@ -237,7 +237,7 @@ export function certKey(ref: LbCertRef): string {
   return "uploaded" in ref ? `uploaded:${ref.uploaded}` : `acme:${ref.acme}`;
 }
 
-function certRef(key: string): LbCertRef {
+export function certRef(key: string): LbCertRef {
   const id = key.slice(key.indexOf(":") + 1);
   return key.startsWith("acme:") ? { acme: id } : { uploaded: id };
 }

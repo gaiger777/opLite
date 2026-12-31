@@ -11,7 +11,7 @@ import { BucketSheet } from "@/buckets/BucketForm";
 import { type Bucket, BUCKETS_FEATURE, bucketState, useBuckets } from "@/buckets/buckets";
 import { BucketStateChip } from "@/buckets/BucketStateChip";
 import { DeleteBucketDialog } from "@/buckets/DeleteBucket";
-import { useCeph } from "@/ceph/ceph";
+import { useS3 } from "@/buckets/s3";
 import { ConfigRowActions } from "@/components/ConfigRowActions";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
@@ -28,8 +28,7 @@ export function BucketsPage() {
   const old = useClusterFeature(BUCKETS_FEATURE) === "no";
   const buckets = useBuckets(!old);
   // S3를 켰는지는 Ceph를 볼 수 있는 사람만 안다. 볼 수 없으면 서버가 만들 때 답한다.
-  const ceph = useCeph(perms.can("read", "ceph"));
-  const off = ceph.data !== undefined && !ceph.data?.s3;
+  const off = useS3(!old && perms.can("read", "ceph")).data === null;
   const state = useTableState("buckets");
   const opener = useOpener();
   const [creating, setCreating] = useState(false);
@@ -183,11 +182,7 @@ export function BucketsPage() {
       )}
       {creating && <BucketSheet onClose={() => setCreating(false)} />}
       {editing && (
-        <BucketSheet
-          bucket={editing}
-          returnFocus={opener.ref}
-          onClose={() => setEditing(null)}
-        />
+        <BucketSheet bucket={editing} returnFocus={opener.ref} onClose={() => setEditing(null)} />
       )}
       <DeleteBucketDialog
         bucket={deleting}

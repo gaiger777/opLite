@@ -322,6 +322,19 @@
         "vm2": "web-2",
         "note": "A file one VM saves is there for the others. A volume, by contrast, normally belongs to one VM."
       },
+      "s3Bucket": {
+        "alt": "S3 bucket diagram: programs and backup tools use access keys to reach the S3 gateway and store files in a bucket; Ceph keeps replicated copies of the data.",
+        "app": "Program",
+        "appSub": "Web, apps",
+        "backup": "Backup tool",
+        "key": "Access key",
+        "gateway": "S3 gateway",
+        "gatewaySub": "HTTPS",
+        "bucket": "Bucket",
+        "ceph": "Ceph",
+        "cephSub": "Keeps copies",
+        "note": "Programs outside VMs can store and read files with just HTTPS and an access key. There is no disk to attach or mount."
+      },
       "auditTrail": {
         "alt": "Audit diagram: the cluster handles change requests from users and API tokens and records who did what and when.",
         "user": "User",
@@ -1855,6 +1868,16 @@
         "when": "When several web servers serve the same files, or several VMs store their results in one place.",
         "caution": "VM backups do not include shared folders. VMs attached to the same folder can change each other's files. Size limits and snapshots need a CephFS pool that Orbivisor created.",
         "diagram": "sharedFolder"
+      }
+    },
+    "buckets": {
+      "page": {
+        "what": "A bucket is storage where programs store and read files (objects) over HTTPS. It works like Amazon S3, so tools that support S3, such as the AWS CLI, rclone and backup software, work as they are. It is not attached to a VM like a disk, and many VMs and outside servers can use it at once.",
+        "how": "1. An administrator enables S3 under Storage › Ceph.\n2. Create a bucket on this page. You can change the size limit and versioning later.\n3. Open the bucket and add an access key. The secret key is shown only once, at this moment.\n4. Copy the connection settings on the bucket page into your program.\nEach access key works for its own bucket only.",
+        "when": "When applications store photos, documents or logs, as a target for backup software, or when servers exchange files. If several VMs need to open files as a folder, use a shared folder instead.",
+        "example": "Shop images → create the bucket shop-images → give the web server a read-write key and the image converter a read-only key → stop only the converter’s key at any time",
+        "caution": "Do not store backups of this cluster in its own buckets. If Ceph fails you lose the VMs and the backups together. Buckets are fine for backups of another cluster. Object lock can only be chosen when creating the bucket, and not even an administrator can delete the objects until the period ends.",
+        "diagram": "s3Bucket"
       }
     },
     "patches": {

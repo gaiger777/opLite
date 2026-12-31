@@ -54,7 +54,8 @@ export function SecretDialog({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
         showCloseButton={false}
-        className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl"
+        size="lg"
+        className="max-h-[90dvh] overflow-y-auto"
         onEscapeKeyDown={(e) => e.preventDefault()}
         onInteractOutside={(e) => e.preventDefault()}
         onCloseAutoFocus={(e) => focusBack(e, returnFocus)}

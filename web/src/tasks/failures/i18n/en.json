@@ -583,6 +583,14 @@
       "cause": "The service on the node that serves a shared folder of a running VM stopped. The VM keeps running, but access to files in that folder hangs or fails in the guest.",
       "fix": "Find the stopped shared folder on the Hardware tab of the VM, then power the VM off and on. A restart inside the guest does not help. If it happens again, check the opl-fs service errors in the node logs."
     },
+    "bucket_nearly_full": {
+      "cause": "The bucket uses more than 90% of its size or object limit. New objects cannot be stored once the limit is reached.",
+      "fix": "Raise the limit under Storage › Buckets or delete objects you no longer need. With versioning, old versions take space too, so set how long to keep them."
+    },
+    "bucket_key_expiring": {
+      "cause": "An access key of the bucket expires within 7 days or has already expired. Programs using it are refused after that.",
+      "fix": "Open the bucket under Storage › Buckets, rotate the access key and update the program. Delete keys that are no longer used."
+    },
     "s3_down": {
       "cause": "No S3 gateway answers, so reads and writes of every bucket have stopped. The data is still in Ceph.",
       "fix": "Check the power and network of the nodes in the alert. If a node is on, check the ceph-radosgw service errors in the node logs. If Ceph itself is down, recover Ceph first. If there is no gateway, add one under Storage › Ceph."

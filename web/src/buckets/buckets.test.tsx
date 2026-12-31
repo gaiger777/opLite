@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
-import type { CephView, Principal } from "@/api/types";
+import type { Principal } from "@/api/types";
 import { BucketPage } from "@/buckets/BucketPage";
 import {
   type Bucket,
@@ -38,7 +38,15 @@ const CONNECTION: Connection = {
   region: "default",
   ca_pem: "-----BEGIN CERTIFICATE-----\nCA\n",
 };
-const CEPH = { phase: "ready", mons: [], s3: { host: "s3.example.com" }, rgw: [] };
+const S3: S3View = {
+  settings: { host: "s3.example.com", addresses: ["10.0.0.50/24", "10.0.0.51/24"], port: 443 },
+  gateways: [
+    { node: NODE.id, name: "node1", state: "ok" },
+    { node: "019a0f3c-0000-7000-8000-000000000999", name: "node2", state: "silent" },
+  ],
+  addresses: [{ address: "10.0.0.50/24", node: "node1" }, { address: "10.0.0.51/24" }],
+  certificate: { names: ["s3.example.com"] },
+};
 const SECRET = "s3cr3t-value-shown-once";
 
 function key(name: string, more: Partial<BucketKey> = {}): BucketKey {
@@ -61,8 +69,8 @@ function bucket(
 }
 
 /** 목록을 주고, 보낸 요청(경로·If-Match·본문)을 모은다 */
-function serve(items: Bucket[], ceph: unknown = CEPH) {
-  mockLists({ node: [NODE], folder: [], "tls-certificate": [], certificate: [] });
+function serve(items: Bucket[], s3: S3View | null = S3) {
+  mockLists({ node: [NODE], folder: [] });
   const sent: { call: string; match: string | null; body: unknown }[] = [];
   const note = async (request: Request) => {
     const url = new URL(request.url);
@@ -85,7 +93,11 @@ function serve(items: Bucket[], ceph: unknown = CEPH) {
     );
   };
   server.use(
-    http.get(apiUrl("/ceph"), () => HttpResponse.json(ceph)),
+    http.get(apiUrl("/ceph/s3"), () =>
+      s3
+        ? HttpResponse.json(s3)
+        : HttpResponse.json({ code: "not_found", message: "S3 is not enabled" }, { status: 404 }),
+    ),
     http.get(apiUrl("/buckets"), () => HttpResponse.json({ revision: 9, items })),
     http.get(apiUrl("/buckets/:key/connection"), () => HttpResponse.json(CONNECTION)),
     http.post(apiUrl("/buckets"), record),
@@ -102,8 +114,8 @@ function serve(items: Bucket[], ceph: unknown = CEPH) {
 const show = (b: Bucket, principal: Principal = ADMIN) =>
   renderPage(<BucketPage />, {
     path: "/buckets/:name",
-    entry: `/buckets/${b.name}`,
-    principal,
+    url: `/buckets/${b.name}`,
+    as: principal,
   });
 
 it("checks names, limits and days before sending, like the server", () => {
@@ -200,10 +212,14 @@ it("checks the gateway settings", () => {
 it("lists buckets with their usage, why one failed, and creates one", async () => {
   const user = userEvent.setup();
   const sent = serve([
-    bucket("logs", { quota_bytes: 10 * GIB, keys: [key("app")] }, { used_bytes: GIB, objects: 1234 }),
+    bucket(
+      "logs",
+      { quota_bytes: 10 * GIB, keys: [key("app")] },
+      { used_bytes: GIB, objects: 1234 },
+    ),
     bucket("broken", { lock_days: 30, versioning: true }, { ready: false, error: "no gateway" }),
   ]);
-  const { container } = renderPage(<BucketsPage />, { entry: "/buckets" });
+  const { container } = renderPage(<BucketsPage />, { path: "/buckets" });
   const logs = (await screen.findByRole("link", { name: "logs" })).closest("tr")!;
   expect(within(logs).getByText("1 GiB / 10 GiB")).toBeVisible();
   expect(within(logs).getByText("1,234")).toBeVisible();
@@ -235,8 +251,8 @@ it("lists buckets with their usage, why one failed, and creates one", async () =
 });
 
 it("says how to enable S3 when it is off", async () => {
-  serve([], { ...CEPH, s3: undefined });
-  renderPage(<BucketsPage />, { entry: "/buckets" });
+  serve([], null);
+  renderPage(<BucketsPage />, { path: "/buckets" });
   expect(await screen.findByText("S3 is disabled")).toBeVisible();
   expect(screen.getByRole("link", { name: "Open the Ceph page" })).toHaveAttribute("href", "/ceph");
   expect(screen.queryByRole("button", { name: "Create bucket" })).toBeNull();
@@ -314,17 +330,7 @@ it("shows the gateways, what to do about a silent one, and changes the settings"
   const user = userEvent.setup();
   const sent: unknown[] = [];
   serve([]);
-  const view: S3View = {
-    settings: { host: "s3.example.com", addresses: ["10.0.0.50/24", "10.0.0.51/24"], port: 443 },
-    gateways: [
-      { node: NODE.id, name: "node1", state: "ok" },
-      { node: "019a0f3c-0000-7000-8000-000000000999", name: "node2", state: "silent" },
-    ],
-    addresses: [{ address: "10.0.0.50/24", node: "node1" }, { address: "10.0.0.51/24" }],
-    certificate: { names: ["s3.example.com"] },
-  };
   server.use(
-    http.get(apiUrl("/ceph/s3"), () => HttpResponse.json(view)),
     http.get(apiUrl("/tls-certificates"), () => HttpResponse.json({ revision: 1, items: [] })),
     http.get(apiUrl("/certificates"), () => HttpResponse.json({ revision: 1, items: [] })),
     http.patch(apiUrl("/ceph/s3"), async ({ request }) => {
@@ -332,10 +338,7 @@ it("shows the gateways, what to do about a silent one, and changes the settings"
       return HttpResponse.json(task("t1", "ceph-s3-set", "x"), { status: 202 });
     }),
   );
-  const ceph = { ...CEPH, s3: view.settings, rgw: view.gateways.map((g) => g.node) };
-  const { container } = renderPage(<S3Section ceph={ceph as unknown as CephView} admin />, {
-    entry: "/ceph",
-  });
+  const { container } = renderPage(<S3Section admin />, { path: "/ceph" });
   expect(await screen.findByText("https://s3.example.com")).toBeVisible();
   expect(screen.getByText(/No gateway answers on these addresses: 10.0.0.51\/24/)).toBeVisible();
   expect(screen.getByText("Not responding")).toBeVisible();

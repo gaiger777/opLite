@@ -30,6 +30,7 @@ export const DIAGRAM_IDS = [
   "folderTree",
   "vmBasics",
   "sharedFolder",
+  "s3Bucket",
   "auditTrail",
   "taskLife",
   "historyRestore",

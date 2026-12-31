@@ -620,6 +620,9 @@ export function subjectOf(kind: LeafKind): Subject {
       return "vm";
     case "share_nearly_full":
       return "shared_folder";
+    case "bucket_nearly_full":
+    case "bucket_key_expiring":
+      return "s3_bucket";
     case "pool_usage":
     case "pool_lock_host_conflict":
     case "pool_path_down":
@@ -764,6 +767,8 @@ const OTHER_KINDS: Record<Exclude<LeafKind, (typeof TREE_KINDS)[number]>, true> 
   ft_seed_failed: true,
   usb_disconnected: true,
   share_nearly_full: true,
+  bucket_nearly_full: true,
+  bucket_key_expiring: true,
   s3_down: true,
   s3_gateway_down: true,
   share_failed: true,

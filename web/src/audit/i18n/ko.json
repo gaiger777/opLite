@@ -124,6 +124,13 @@
       "DELETE /shares/{key}": "공유 폴더 {{key}} 삭제",
       "POST /shares/{key}/snapshots": "공유 폴더 {{key}} 스냅샷 생성",
       "DELETE /shares/{key}/snapshots/{name}": "공유 폴더 {{key}} 스냅샷 {{name}} 삭제",
+      "POST /buckets": "버킷 생성",
+      "PATCH /buckets/{key}": "버킷 {{key}} 수정",
+      "DELETE /buckets/{key}": "버킷 {{key}} 삭제",
+      "POST /buckets/{key}/keys": "버킷 {{key}} 접근 키 추가",
+      "PATCH /buckets/{key}/keys/{name}": "버킷 {{key}} 접근 키 {{name}} 수정",
+      "POST /buckets/{key}/keys/{name}/rotate": "버킷 {{key}} 접근 키 {{name}} 교체",
+      "DELETE /buckets/{key}/keys/{name}": "버킷 {{key}} 접근 키 {{name}} 삭제",
       "POST /nodes/{key}/os-patches/check": "노드 {{key}} OS 보안 업데이트 확인",
       "POST /os-patches/vms": "게스트 OS 패치 설치",
       "POST /vms/{key}/os-patches/check": "VM {{key}} 게스트 OS 보안 업데이트 확인",
@@ -450,6 +457,10 @@
         "logs": {
           "read": "VM {{key}} 로그 보기"
         }
+      },
+      "bucket": {
+        "put-back": "버킷 {{key}}의 설정을 저장된 값으로 되돌림(외부에서 변경됨)",
+        "key-removed": "버킷 {{key}}에서 사용이 끝난 접근 키 자동 삭제"
       },
       "alert-rule": {
         "fold": "중복 경보 규칙 {{key}} 제거 — 기본 규칙에 포함됨"

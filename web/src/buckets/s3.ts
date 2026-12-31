@@ -1,7 +1,7 @@
 // S3 게이트웨이(계획 195)의 질의와 폼 셈. 설정과 게이트웨이의 상태는 `GET /ceph/s3`가 준다(껐으면 404).
 import { useQuery } from "@tanstack/react-query";
 
-import { api, call } from "@/api/client";
+import { ApiError, call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 import { CEPH_KEY } from "@/ceph/ceph";
 
@@ -12,10 +12,21 @@ export type S3GatewayState = Schemas["S3GatewayState"];
 /** 서버 `node::CEPH_S3` */
 export const CEPH_S3_FEATURE = "ceph-s3";
 
-export function useS3(enabled: boolean) {
+/** 켜지 않았으면(404) `null` */
+export function useS3(enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: [...CEPH_KEY, "s3"],
-    queryFn: () => call(api.GET("/ceph/s3")),
+    queryFn: async (): Promise<S3View | null> => {
+      try {
+        return await call(api.GET("/ceph/s3"));
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) {
+          return null;
+        }
+        throw err;
+      }
+    },
     enabled,
     refetchInterval: 5_000,
   });

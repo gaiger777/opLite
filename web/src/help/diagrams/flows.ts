@@ -2,6 +2,7 @@
 // `help/i18n`의 `helpInfo.diagram.<그림>`에 칸 이름으로 적는다(`<칸>`, 있으면 `<칸>Sub`, `alt`, `note`).
 import {
   Activity,
+  AppWindow,
   Archive,
   BadgeCheck,
   Bell,
@@ -16,6 +17,7 @@ import {
   CircleX,
   ClipboardCheck,
   Cloud,
+  Container,
   Copy,
   Cpu,
   Database,
@@ -42,6 +44,7 @@ import {
   Loader,
   Lock,
   LogIn,
+  type LucideIcon,
   Mail,
   MessageSquare,
   Monitor,
@@ -79,7 +82,6 @@ import {
   Vault,
   Webhook,
   Wrench,
-  type LucideIcon,
 } from "lucide-react";
 
 export type FlowTone = "plain" | "brand" | "ok" | "warn" | "bad";
@@ -187,6 +189,16 @@ export const FLOWS = {
       ["vm1", Monitor],
       ["vm2", Monitor],
     ],
+  ],
+  s3Bucket: [
+    [
+      ["app", AppWindow],
+      ["backup", Archive],
+    ],
+    "key",
+    [["gateway", Globe]],
+    [["bucket", Container, "brand"]],
+    [["ceph", Database]],
   ],
   auditTrail: [
     [

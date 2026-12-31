@@ -174,11 +174,7 @@ export function BucketSheet({
           {v.locked && input("lockDays", t("buckets.lockDays"), t("buckets.lockDaysHint"))}
         </div>
       </Section>
-      <Section
-        level={3}
-        title={t("buckets.lifecycle")}
-        description={t("buckets.lifecycleHint")}
-      >
+      <Section level={3} title={t("buckets.lifecycle")} description={t("buckets.lifecycleHint")}>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {input("expire", t("buckets.expireDays"))}
           {input("oldVersions", t("buckets.oldVersionsDays"))}

@@ -89,6 +89,8 @@ import gpuEn from "@/gpu/i18n/en.json";
 import gpuKo from "@/gpu/i18n/ko.json";
 import sharesEn from "@/shares/i18n/en.json";
 import sharesKo from "@/shares/i18n/ko.json";
+import bucketsEn from "@/buckets/i18n/en.json";
+import bucketsKo from "@/buckets/i18n/ko.json";
 import nodeGroupsEn from "@/nodeGroups/i18n/en.json";
 import nodeGroupsKo from "@/nodeGroups/i18n/ko.json";
 import keyProvidersEn from "@/encryption/i18n/en.json";
@@ -198,6 +200,8 @@ it("has the same keys in every language", () => {
     [nodeGroupsEn, nodeGroupsKo, "nodeGroups"],
     // 공유 폴더(계획 194 — `shares/strings.ts`)
     [sharesEn, sharesKo, "shares"],
+    // S3 버킷(계획 195 — `buckets/strings.ts`)
+    [bucketsEn, bucketsKo, "buckets"],
     // 키 공급자 화면(계획 103 — `encryption/strings.ts`)
     [keyProvidersEn, keyProvidersKo, "keyProviders"],
     // 보안 기준 점검 화면(계획 104 — `security/strings.ts`)
@@ -300,6 +304,8 @@ const ALERT_KINDS: Record<Exclude<AlertCondition["kind"], "all" | "any" | "not">
   s3_down: true,
   s3_gateway_down: true,
   share_failed: true,
+  bucket_nearly_full: true,
+  bucket_key_expiring: true,
   node_fc_port_down: true,
   node_link_down: true,
   node_lockdown_overridden: true,

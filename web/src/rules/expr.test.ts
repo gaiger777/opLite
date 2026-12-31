@@ -65,6 +65,8 @@ it.each([
   "s3_down",
   "s3_gateway_down",
   "share_failed",
+  "bucket_nearly_full",
+  "bucket_key_expiring",
   "node_untrusted",
   "ft_unprotected",
 ] as const)("reads the condition %s back (Q-1506)", (kind) => {

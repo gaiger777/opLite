@@ -282,6 +282,21 @@
     "share": {
       "failed": "The shared folder could not be prepared, so it cannot be attached to VMs. Check the reason below and the storage pool."
     },
+    "bucket": {
+      "failed": "The bucket could not be created, so it cannot be used. Check the reason below and the S3 gateways on the Ceph page. It is retried automatically once fixed.",
+      "notApplied": "The latest settings could not be applied to the gateway. Existing objects keep working. They are retried automatically once the reason below is fixed."
+    },
+    "bucketKey": {
+      "creating": "The key is being created on the gateway. If this lasts more than a minute, check the bucket state.",
+      "expiring": "Expires within 7 days. Use ‘Rotate’ to issue a new key and update your program.",
+      "expired": "Expired, so access is refused. Edit the expiry or use ‘Rotate’ to issue a new key.",
+      "disabled": "Disabled, so access is refused. Select ‘Enable’ in the menu to use it again.",
+      "replaced": "Replaced by a new key. It works until it expires and is then deleted. Make sure your program uses the new key."
+    },
+    "s3Gateway": {
+      "silent": "The node is online but the gateway does not respond. Its addresses moved to other gateways. If this continues, check the ceph-radosgw service in this node’s logs.",
+      "offline": "The node is offline. The gateway starts again when the node is back."
+    },
     "pool": {
       "partial": "Some nodes cannot use this pool, so VMs on it cannot run there: {{nodes}}. Check that they are online and that the path, mount and storage connection work.",
       "notReady": "No node can use this pool: {{nodes}}. Check the path, the mount and the connection to the storage server.",

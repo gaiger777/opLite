@@ -43,6 +43,7 @@
       "gpu": "GPU",
       "usb": "USB",
       "share": "Shared folders",
+      "bucket": "Buckets",
       "node_group": "Node groups",
       "node": "Nodes",
       "audit": "Audit"
@@ -220,6 +221,12 @@
         "use": {
           "name": "Attach shared folders",
           "detail": "Attach shared folders to VMs. An attached VM can read every file in the folder, and change them unless it is attached read-only."
+        }
+      },
+      "bucket": {
+        "keys": {
+          "name": "Bucket access keys",
+          "detail": "Add, rotate, disable and delete access keys of buckets. Whoever adds a key can read and change the bucket’s content."
         }
       },
       "node_group": {

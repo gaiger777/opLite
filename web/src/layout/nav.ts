@@ -275,6 +275,14 @@ export const GROUPS: NavGroup[] = [
             kind: "shared-folder",
             keywords: "nav.sharedFoldersKeywords",
           },
+          // 프로그램이 HTTP로 쓰는 S3 버킷(계획 195)
+          {
+            to: "/buckets",
+            help: "buckets",
+            key: "nav.buckets",
+            kind: "s3-bucket",
+            keywords: "nav.bucketsKeywords",
+          },
           { to: "/ceph", help: "ceph", key: "nav.ceph", kind: "ceph" },
         ],
         folder: { to: "/inventory?kind=storage", key: "nav.storageFolders" },
