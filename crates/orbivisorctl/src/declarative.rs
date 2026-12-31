@@ -278,9 +278,11 @@ fn resolve(v: &mut Value, source: &Path, at: &mut SecretAt) -> anyhow::Result<()
                     continue;
                 }
                 if let Value::String(s) = child {
-                    if k.ends_with("_bytes") {
+                    // 레이블처럼 사용자가 이름을 짓는 칸은 크기가 아니다.
+                    let sized = at.path[0] == "spec";
+                    if sized && k.ends_with("_bytes") {
                         *child = json!(parse_size(s).with_context(|| k.clone())?);
-                    } else if k.ends_with("_mib") {
+                    } else if sized && k.ends_with("_mib") {
                         // 단위가 없으면 이미 MiB다.
                         let mib = if s.trim().chars().all(|c| c.is_ascii_digit()) {
                             parse_size(s).with_context(|| k.clone())?
@@ -867,7 +869,7 @@ mod tests {
         let yaml = dir.path().join("web.yaml");
         std::fs::write(
             &yaml,
-            "apiVersion: orbivisor.io/v1\nkind: Volume\nmetadata: { name: d }\nspec: { pool: local, size_bytes: 40Gi }\n---\n\
+            "apiVersion: orbivisor.io/v1\nkind: Volume\nmetadata: { name: d, labels: { note_bytes: example } }\nspec: { pool: local, size_bytes: 40Gi }\n---\n\
              apiVersion: orbivisor.io/v1\nkind: Vm\nmetadata: { name: v }\nspec:\n  memory_mib: 2Gi\n  cpu: { cores: 1 }\n\
              \x20 cloud_init: { password: { secretFrom: { file: pw.txt } }, user_data: plain }\n---\n\
              apiVersion: orbivisor.io/v1\nkind: NotificationTarget\nmetadata: { name: hook }\nspec:\n\
@@ -877,6 +879,7 @@ mod tests {
         let docs = read_documents(&files(&[&yaml])).unwrap();
         assert_eq!(docs.len(), 3);
         assert_eq!(docs[0]["spec"]["size_bytes"], json!(40u64 << 30));
+        assert_eq!(docs[0]["metadata"]["labels"]["note_bytes"], "example");
         assert_eq!(docs[1]["spec"]["memory_mib"], json!(2048));
         assert_eq!(docs[1]["spec"]["cloud_init"]["password"], "s3cret");
         assert_eq!(

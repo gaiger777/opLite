@@ -278,8 +278,9 @@ function ShareSheet({ share, onClose }: { share?: SharedFolder; onClose(): void 
   const [tried, setTried] = useState(false);
   const quota = share?.spec.quota_bytes;
   const plan = share?.spec.snapshots;
+  const shownLimit = quota ? String(+(quota / GIB).toFixed(3)) : "";
   const [v, setV] = useState<ShareValues>({
-    limit: quota ? String(+(quota / GIB).toFixed(3)) : "",
+    limit: shownLimit,
     scheduled: !!plan,
     hours: String(plan?.every_hours ?? 24),
     keep: String(plan?.keep ?? 7),
@@ -322,10 +323,13 @@ function ShareSheet({ share, onClose }: { share?: SharedFolder; onClose(): void 
         }
         const limits = shareLimits(v);
         if (share) {
+          // 보인 값은 반올림한 것이다. 고치지 않았으면 보내지 않는다.
+          const body: Partial<typeof limits> = { ...limits };
+          if (v.limit === shownLimit) delete body.quota_bytes;
           const task = await call(
             api.PATCH("/shares/{key}", {
               params: { path: { key: share.id }, header: { "If-Match": share.revision } },
-              body: limits,
+              body,
             }),
           );
           trackTask(task, t("tasks.op.share-update", { target: share.name }));

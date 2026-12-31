@@ -6597,6 +6597,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/nodes/{key}/os-patches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 노드의 OS에 설치하지 않은 보안 공지의 목록. 노드의 `status.os_patches`와 같고 CVE마다의 설명(`flaws`)이 더 있다: 설명은 그 노드가 지난 확인에서
+         *     읽어 메모리에만 둔다. 그 노드에 닿지 못하거나 켜고 아직 확인하지 않았거나 옛 버전이면 `flaws` 없이 준다. 확인한 적이 없으면 `checked_at`이 없다.
+         */
+        get: operations["get_node_os_patches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/nodes/{key}/os-patches/check": {
         parameters: {
             query?: never;
@@ -27150,6 +27170,15 @@ export interface components {
              *     않는다. 옛 노드는 없다.
              */
             ids?: string[];
+            /**
+             * @description 적용 묶음이나 Terraform이 관리하는 리소스의 id → 그 표시 레이블. 문서에는 넣지 않는다(파일에 남으면 다른 묶음에서
+             *     어긋남으로 보인다). 옛 노드는 없다.
+             */
+            owners?: {
+                [key: string]: {
+                    [key: string]: string;
+                };
+            };
             /** Format: int64 */
             revision: number;
         };
@@ -30349,6 +30378,8 @@ export interface components {
              * @description CVE 수(자르기 전)
              */
             cves_total?: number;
+            /** @description CVE마다의 설명. 커서 노드·VM의 상태에는 없고 `GET /nodes/{key}/os-patches`·`GET /vms/{key}/os-patches`에만 있다. */
+            flaws?: components["schemas"]["OsFlaw"][];
             /** @description 배포판의 공지 id(`RLSA-2026:105695`). apt는 패키지 이름이다. */
             id: string;
             /** @description 공지가 나온 날(`2026-12-17`) */
@@ -30362,6 +30393,13 @@ export interface components {
             /** @description 심각도. apt는 알려 주지 않는다. */
             severity?: components["schemas"]["AdvisorySeverity"];
             title?: string;
+        };
+        /** @description 공지가 고치는 취약점 하나 */
+        OsFlaw: {
+            /** @description `CVE-2025-21737` */
+            cve: string;
+            /** @description 배포판 공지에 적힌 한 줄 설명(`kernel: ceph: fix memory leak in ceph_mds_auth_match()`). 공지가 설명하지 않은 CVE는 비어 있다. */
+            summary?: string;
         };
         /**
          * @description 확인하지 못한 까닭
@@ -58726,6 +58764,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_node_os_patches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description node id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OsPatchReport"];
                 };
             };
             "4XX": {

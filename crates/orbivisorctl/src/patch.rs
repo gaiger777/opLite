@@ -41,9 +41,9 @@ impl Scope {
 pub(crate) enum PatchCmd {
     /// 노드와 VM의 보안 공지 요약, 사용 중인 패치 원본, 다음에 할 일
     Status,
-    /// 노드별 보안 공지 수. 노드를 지정하면 공지 목록(심각도, CVE, 패키지)
+    /// 노드별 보안 공지 수. 노드를 지정하면 공지 목록(심각도, 패키지)과 CVE별 설명
     Nodes { node: Option<String> },
-    /// VM별 게스트 OS의 보안 공지 수. VM을 지정하면 공지 목록
+    /// VM별 게스트 OS의 보안 공지 수. VM을 지정하면 공지 목록과 CVE별 설명
     Vms { vm: Option<String> },
     /// 지금 다시 확인한다(평소에는 하루에 한 번 자동으로 확인한다).
     Check(CheckArgs),
@@ -236,6 +236,18 @@ fn detail(out: &mut (dyn Write + Send), name: &Value, r: &Value) -> anyhow::Resu
     if r["truncated"] == true {
         writeln!(out, "(the list is not complete)")?;
     }
+    // 취약점마다 한 줄: CVE 번호로 찾기(grep) 쉽게 한다.
+    let advisories = r["advisories"].as_array().into_iter().flatten();
+    let flaws: Vec<_> = advisories
+        .flat_map(|a| {
+            let of = a["flaws"].as_array().into_iter().flatten();
+            of.map(|f| vec![cell(&f["cve"]), cell(&a["id"]), cell(&f["summary"])])
+        })
+        .collect();
+    if !flaws.is_empty() {
+        writeln!(out)?;
+        table(out, &["CVE", "ADVISORY", "DESCRIPTION"], &flaws)?;
+    }
     Ok(())
 }
 
@@ -342,11 +354,12 @@ pub(crate) async fn patch(
     match cmd {
         PatchCmd::Status => status(client, json_out, out).await?,
         PatchCmd::Nodes { node: Some(node) } => {
-            let n = client.get(&format!("/nodes/{}", seg(&node))).await?;
-            let r = &n["status"]["os_patches"];
+            let r = client
+                .get(&format!("/nodes/{}/os-patches", seg(&node)))
+                .await?;
             match json_out {
-                true => print_json(out, r)?,
-                false => detail(out, &n["name"], r)?,
+                true => print_json(out, &r)?,
+                false => detail(out, &json!(node), &r)?,
             }
         }
         PatchCmd::Vms { vm: Some(vm) } => {
@@ -473,6 +486,8 @@ mod tests {
             "updates": 9, "security_packages": 1, "reboot_required": false,
             "advisories": [{ "id": "RLSA-2026:1", "severity": "critical", "issued": "2026-12-17",
                 "cves": ["CVE-2026-1"], "cves_total": 3,
+                "flaws": [{ "cve": "CVE-2026-1", "summary": "kernel: ceph: fix memory leak" },
+                    { "cve": "CVE-2026-2" }],
                 "packages": [{ "name": "kernel", "fixed": "6.12-2" }], "packages_total": 1 }] })
     }
 
@@ -488,7 +503,7 @@ mod tests {
         match (method, path.trim_start_matches("/api/v1")) {
             ("GET", "/nodes") => ok(json!({ "items": [node,
                 { "name": "w", "spec": { "witness": true }, "status": {} }] })),
-            ("GET", "/nodes/n1") => ok(node),
+            ("GET", "/nodes/n1/os-patches") => ok(report()),
             ("GET", "/vms") => ok(json!({ "items": [
                 { "name": "web", "spec": {}, "status": { "os_patches": blocked } },
                 { "name": "box", "spec": { "container": {} }, "status": {} }] })),
@@ -553,6 +568,13 @@ mod tests {
         let (out, _) = ran(&["nodes", "n1"]).await;
         assert!(out.contains("RLSA-2026:1") && out.contains("CVE-2026-1 (+2)"));
         assert!(out.contains("kernel 6.12-2"), "{out}");
+        let line = |cve: &str| {
+            let last = out.lines().rfind(|l| l.starts_with(cve)).unwrap();
+            last.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let flaw = "CVE-2026-1 RLSA-2026:1 kernel: ceph: fix memory leak";
+        assert_eq!(line("CVE-2026-1"), flaw, "{out}");
+        assert_eq!(line("CVE-2026-2"), "CVE-2026-2 RLSA-2026:1 -", "{out}");
     }
 
     #[tokio::test]

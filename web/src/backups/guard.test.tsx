@@ -61,20 +61,20 @@ it("shows a padlock and a red shield, and filters locked or suspicious backups",
   // 끝난 잠금은 자물쇠가 없다.
   expect(row("web-0").querySelector("[data-lock]")).toBeNull();
   const shield = row("web-2").querySelector("[data-suspect]")!;
-  expect(shield).toHaveTextContent("Suspicious");
+  expect(shield).toHaveTextContent("Possible ransomware");
   expect(shield.getAttribute("title")).toBe(
     "62% of the disk changed (usual 3%) and the new data barely compresses (size left after compression 99%, usual 41%).",
   );
   await expectNoAxeViolations(container);
 
-  await user.selectOptions(screen.getByRole("combobox", { name: "Lock / suspicion" }), "locked");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Protection" }), "locked");
   await waitFor(() => expect(within(table).queryByText("web-2")).not.toBeInTheDocument());
   expect(within(table).getByText("web-1")).toBeVisible();
   expect(within(table).queryByText("web-0")).not.toBeInTheDocument();
-  await user.selectOptions(
-    screen.getByRole("combobox", { name: "Lock / suspicion" }),
-    "suspicious",
-  );
+  // 고른 상태가 무엇인지 표 위에 글로 보인다
+  expect(screen.getByText(/^Nobody, administrators included, can delete/)).toBeVisible();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Protection" }), "suspicious");
+  expect(screen.getByText(/after ransomware in the VM encrypted its files/)).toBeVisible();
   await waitFor(() => expect(within(table).queryByText("web-1")).not.toBeInTheDocument());
   expect(within(table).getByText("web-2")).toBeVisible();
 });

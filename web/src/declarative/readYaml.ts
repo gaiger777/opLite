@@ -171,7 +171,10 @@ export function readYaml(
         if (value instanceof YamlBool) {
           return value.value;
         }
-        return typeof value === "string" && (key.endsWith("_bytes") || key.endsWith("_mib"))
+        // 레이블처럼 사용자가 이름을 짓는 칸은 크기가 아니다.
+        return typeof value === "string" &&
+          path.startsWith("spec.") &&
+          (key.endsWith("_bytes") || key.endsWith("_mib"))
           ? sizeValue(key, value, path)
           : value;
       };

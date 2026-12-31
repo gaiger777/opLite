@@ -1,12 +1,11 @@
 # manifest-export
 
-> 기준 main `369fe894` (2026-12-30) · 도메인 automation · 계보 계획 73, 77, 88, 91, 102, 181, 178, 184, 185, 193 · 안내서 `docs/guide/declarative.md#적용비교계획내보내기`
+> 기준 main `1100a375` (2026-12-31) · 도메인 automation · 계보 계획 73, 77, 88, 91, 102, 178, 181, 184, 185, 193, 194, 200 · 안내서 `docs/guide/declarative.md#화면에서-적용하기` `docs/guide/declarative.md#적용비교계획내보내기`
 
 ## Purpose
 
 매니페스트 내보내기는 지금 클러스터의 설정을 선언형 적용이 읽는 것과 같은 문서로 돌려준다. 손으로 만든 클러스터를 YAML로 옮기려는 운영자가
-API·CLI·웹으로 쓰고, Terraform 공급자는 같은 API로 리소스를 하나씩 읽고 지운다. 비밀은 값 대신 참조로 나가므로 내보낸 파일을 그대로 다시
-적용할 수 있다.
+API·CLI·웹으로 쓰고, Terraform 공급자는 같은 API로 리소스를 하나씩 읽고 지운다. 비밀 칸에는 저장한 값을 유지하는 참조를 넣는다. 웹은 상세의 전체 문서와 목록에서 고른 간략한 문서를 구분해 내려받는다.
 
 ## Requirements
 
@@ -31,6 +30,11 @@ API는 `declarative`를 알리지 않은 노드가 하나라도 있으면 `GET /
 
 API는 `GET /manifests`에 요청한 주체가 읽을 수 있는 리소스의 문서만 종류의 적용 차례로 `documents`에 담고, 같은 차례의 리소스 id를 `ids`에, 그때의
 클러스터 revision을 `revision`에 담아 200으로 답해야 한다(SHALL).
+
+#### Scenario: 공유 폴더 선언 내보내기
+
+- **WHEN** 읽을 수 있는 공유 폴더를 매니페스트로 내보낸다
+- **THEN** `SharedFolder` 문서에 풀 이름을 넣고 실제 하위 볼륨 경로나 사용량은 넣지 않는다. `Volume`과 `Vm`도 함께 있으면 그 두 종류 사이에 온다
 
 #### Scenario: 관리자가 묶음을 내보낸다
 
@@ -167,21 +171,27 @@ API는 `minimal` 없이 내보낸 문서를(되지 않는 종류와 폴더는 �
 - **WHEN** 그 5개를 그대로 적용한다
 - **THEN** 계획은 `unchanged` 5이고, 적용한 뒤에도 저장한 비밀번호·토큰·webhook URL·헤더 값이 그대로다
 
-### Requirement: minimal은 빈 칸과 서버가 만든 주소를 뺀다
+### Requirement: minimal은 지정된 주소 필드와 빼도 뜻이 같은 빈값을 생략한다
 
-API는 `minimal=true`이면 문서의 `spec`에서 객체의 칸 가운데 값이 `null`·`false`·빈 목록·빈 객체인 것과 VM NIC의 `mac`·`ips`, 유동 IP의 `address`를 빼고, 목록에
-든 항목의 다른 칸은 그대로 두어야 한다(SHALL).
+API는 `minimal=true`이면 VM NIC의 `mac`·`ips`와 유동 IP의 `address`를 먼저 뺀 뒤, `spec` 객체에서 `null`·`false`·빈 목록·빈 객체인 칸 중 제거해도 정규화한 저장 값에 차이가 없는 칸만 빼야 한다(SHALL).
 
 #### Scenario: 빈 칸
 
 - **WHEN** `spec`에 `null`, `false`, 빈 목록, 빈 객체인 칸과 숫자 `0`인 칸이 있는 리소스를 `minimal=true`로 내보낸다
-- **THEN** 앞의 넷은 빠지고 `0`은 남는다. 안을 비워 빈 객체가 된 칸도 빠진다
+- **THEN** 앞의 넷과 비게 된 부모 객체를 모두 제거한 뒤 저장 형태로 변환하고 정규화한 결과에 차이가 없으면 함께 뺀다. `0`과 빈 문자열은 제거 후보가 아니다
+- **AND** 한꺼번에 빼면 달라질 때는 안쪽 칸부터 하나씩 빼 보고, 원래 값이나 후보를 저장 형태로 변환·정규화할 수 없으면 해당 칸을 보존한다
+
+#### Scenario: 끈 설정과 기본 설정으로 켠 기능
+
+- **WHEN** `guest_agent: {}`인 VM과 `guest_agent: {freeze_fs: false}`인 VM, `external.snat`이 거짓인 라우터를 `GET /manifests?minimal=true`로 내보낸다
+- **THEN** 두 VM의 `guest_agent`와 라우터의 `snat: false`는 남고, 생략해도 같은 VM의 빈 `disks`는 빠진다
+- **AND** 두 VM 문서만 다시 미리 보면 `summary.unchanged`가 2다
 
 #### Scenario: 목록 항목 안의 빈 칸
 
 - **GIVEN** 부팅 차례를 정하지 않은 디스크가 붙은 VM
 - **WHEN** `minimal=true`로 내보낸다
-- **THEN** `spec.disks[0].boot_order`는 `null`로 남는다. 목록 항목 안에서 빼는 것은 VM NIC의 `mac`과 `ips`뿐이다
+- **THEN** `spec.disks[0].boot_order`는 `null`로 남는다. 일반적인 빈값 검사는 목록 항목 안으로 내려가지 않는다
 
 #### Scenario: 다른 이름으로 다시 만들 파일
 
@@ -367,6 +377,11 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
 - **THEN** 디렉터리가 없으면 만들고 `10-folders.yaml`, `30-networks.yaml`, `70-volumes.yaml`, `80-vms.yaml`을 쓴다
 - **AND** 그 디렉터리로 `orbivisorctl diff -f ./exported --set web`을 부르면 끝 코드가 0이다
 
+#### Scenario: 공유 폴더와 VM이 함께 있다
+
+- **WHEN** `--dir`로 `SharedFolder`와 `Vm`을 내보낸다
+- **THEN** 각각 `320-shared-folders.yaml`과 `80-vms.yaml`에 쓴다. 파일 번호와 별개로 서버는 VM보다 공유 폴더를 먼저 적용한다
+
 #### Scenario: 표준 출력
 
 - **WHEN** `orbivisorctl export --kind vm --kind Volume --folder /demo/web --minimal`을 부른다
@@ -391,7 +406,7 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
 
 ### Requirement: 웹은 서버의 매니페스트를 YAML로 보이고 내려받게 한다
 
-웹 화면은 "YAML로 내보내기"를 고르면 서버에서 받은 매니페스트를 YAML로 바꿔 대화상자에 보이고, 문서를 받은 뒤에만 복사와 내려받기 단추를 두어야 한다(SHALL).
+웹 화면은 리소스 메뉴나 세트 상세에서 "YAML로 내보내기"를 고르면 서버에서 받은 매니페스트를 YAML로 바꿔 대화상자에 보이고, 문서를 받은 뒤에만 복사와 내려받기 단추를 두어야 한다(SHALL).
 
 #### Scenario: VM 메뉴에서
 
@@ -401,7 +416,7 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
 #### Scenario: 적용 묶음 화면에서
 
 - **WHEN** 묶음 `web-prod`의 화면에서 "YAML로 내보내기"를 고른다
-- **THEN** `GET /manifests?apply_set=web-prod`를 부르고, 비밀은 `secretRef`로 보이며 복사와 내려받기 단추가 있다
+- **THEN** `GET /manifests?apply_set=web-prod`로 세트가 기억하는 리소스 중 지금 읽을 수 있는 것의 현재 설정을 받는다. `minimal`은 요청하지 않으며 비밀은 `secretRef`로 보이고 복사와 내려받기 단추가 있다
 
 #### Scenario: 받지 못했다
 
@@ -419,6 +434,35 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
 - **WHEN** 웹이 YAML로 바꾼 글을 `orbivisorctl apply -f`가 읽는다
 - **THEN** 웹이 그런 글을 큰따옴표로 써서 원래 문서와 같은 값이 된다
 
+### Requirement: 웹 목록은 선택한 열쇠와 일치하는 문서를 내보낸다
+
+웹 화면은 `/apply-sets` 목록의 내보내기와 YAML 적용의 현재 설정 불러오기에서 `GET /manifests?minimal=true`로 받은 문서 중 선택한 열쇠와 일치하는 것을 응답 순서대로 사용해야 한다(SHALL).
+
+#### Scenario: 서로 다른 트리에 같은 경로의 폴더가 있다
+
+- **WHEN** VM과 네트워크 트리의 `/prod` 중 한 폴더를 고른다
+- **THEN** 웹의 `docKey`는 폴더 종류와 부모 경로 및 이름만 사용하고 `spec.kind`를 넣지 않는다. 선택 수는 1이지만 내보내기 필터는 두 문서를 모두 통과시킨다
+- **AND** 서버가 트리까지 포함해 비교하는 방식과 다르다
+
+#### Scenario: 종류와 이름·폴더로 찾는다
+
+- **WHEN** `Vm`을 선택하고 검색어 `WEB prod`를 입력한다
+- **THEN** 이름과 폴더를 합쳐 두 낱말이 모두 들어 있는 VM을 대소문자 구별 없이 보인다. 모두 선택은 현재 보이고 고를 수 있는 문서에만 적용한다
+- **AND** 문서를 고른 뒤 필터를 바꿔도 이미 고른 다른 항목은 유지된다. 선택이 없으면 추가나 내려받기 단추를 비활성화한다
+
+#### Scenario: 목록에서 여러 리소스를 한 파일로 저장한다
+
+- **GIVEN** 응답에 볼륨과 VM이 차례로 있다
+- **WHEN** VM을 먼저 고르고 볼륨을 고른 뒤 내려받는다
+- **THEN** `orbivisor.yaml` 한 파일에 볼륨과 VM 순서로 문서마다 `---`를 붙여 저장한다. 응답의 `revision`과 `ids`는 쓰지 않는다
+- **AND** 다운로드는 브라우저가 `application/yaml`로 만든다. 세트 상세의 복사·미리 보기 창을 거치지 않는다
+
+#### Scenario: 현재 설정을 작성 중인 YAML에 추가한다
+
+- **WHEN** 편집기에 VM `web`이 이미 있고 현재 설정에서 다른 리소스를 골라 추가한다
+- **THEN** `Vm/web`은 이미 추가된 것으로 표시해 고르지 못하게 한다. 폴더 문서는 부모 경로와 이름으로 구분한다
+- **AND** 고른 문서의 `orbivisor.io/apply-set`·`orbivisor.io/managed-by` 표시를 제거하고 편집 중인 글 뒤에 붙인다. 이 단계에서는 적용 요청을 보내지 않는다
+
 ### Requirement: 부하 분산기와 인증서를 내보낼 때 공개 범위를 지킨다
 
 내보내기는 올린 인증서의 개인 키를 숨기고 부하 분산기의 참조를 호출자가 읽을 수 있는 인증서에 한해 이름으로 적어야 한다(SHALL).
@@ -434,13 +478,13 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 모든 노드가 기능을 알릴 때만 매니페스트를 읽고 지운다 | `crates/orbivisor-api/src/declarative/mod.rs::list_manifests` `crates/orbivisor-api/src/declarative/mod.rs::get_manifest` `crates/orbivisor-api/src/declarative/mod.rs::delete_manifest` | `crates/orbivisor-api/tests/declarative.rs::old_nodes_make_apply_wait_for_the_upgrade` | 시험 |
-| 내보내기는 볼 수 있는 리소스만 적용 차례로 준다 | `crates/orbivisor-api/src/declarative/export.rs::list` `crates/orbivisor-api/src/declarative/kinds/mod.rs::readable` `crates/orbivisor-api/src/declarative/kinds/mod.rs::ORDER` `crates/orbivisor-types/src/authz.rs::kind_privilege` | `crates/orbivisor-api/tests/declarative.rs::hidden_folders_and_networks_read_as_missing` `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` | 시험 |
+| 내보내기는 볼 수 있는 리소스만 적용 차례로 준다 | `crates/orbivisor-api/src/declarative/export.rs::list` `crates/orbivisor-api/src/declarative/kinds/mod.rs::readable` `crates/orbivisor-api/src/declarative/kinds/mod.rs::ORDER` `crates/orbivisor-types/src/authz.rs::kind_privilege` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::to_manifest` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::lives` | `crates/orbivisor-api/tests/declarative.rs::hidden_folders_and_networks_read_as_missing` `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/shares.rs::shared_folders_are_declared` | 시험 |
 | 내보낸 문서는 id 대신 이름과 폴더 경로를 쓴다 | `crates/orbivisor-api/src/declarative/kinds/mod.rs::manifest_of` `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::PoolAdapter` `crates/orbivisor-api/src/declarative/kinds/load_balancer.rs::LbAdapter` `crates/orbivisor-api/src/declarative/kinds/group.rs::GroupAdapter` `crates/orbivisor-api/src/declarative/kinds/gpu_pool.rs::GpuPoolAdapter` `crates/orbivisor-api/src/declarative/kinds/grant.rs::export_name` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/declarative.rs::pools_terraform_labels_and_single_deletes` `crates/orbivisor-api/tests/declarative_kinds_b.rs::load_balancers_name_their_member_vms_and_keep_server_addresses` `crates/orbivisor-api/tests/declarative_kinds_b.rs::ha_and_access_kinds_apply_in_order_and_round_trip` `crates/orbivisor-api/tests/declarative_kinds_b.rs::gpu_kinds_apply_in_order_and_round_trip` | 시험 |
 | 서버가 정하는 칸은 내보내지 않는다 | `crates/orbivisor-api/src/declarative/kinds/acme_account.rs::AccountAdapter` `crates/orbivisor-api/src/declarative/kinds/vm.rs::VmAdapter` `crates/orbivisor-api/src/declarative/kinds/volume.rs::VolumeAdapter` `crates/orbivisor-api/src/declarative/kinds/load_balancer.rs::LbAdapter` `crates/orbivisor-api/src/declarative/kinds/remote.rs::RemoteAdapter` `crates/orbivisor-api/src/declarative/kinds/settings.rs::SERVER` `crates/orbivisor-api/src/declarative/kinds/ha_check.rs::HaCheckAdapter` `crates/orbivisor-types/src/ha_check.rs::AUTO_PREFIX` | `crates/orbivisor-api/tests/declarative_kinds_b.rs::acme_kinds_keep_secrets_out_and_round_trip` `crates/orbivisor-api/tests/declarative_kinds_a.rs::remotes_apply_and_keep_their_token` `crates/orbivisor-api/tests/declarative_kinds_b.rs::load_balancers_name_their_member_vms_and_keep_server_addresses` | 시험 |
 | 비밀 칸은 참조로 내보낸다 | `crates/orbivisor-api/src/declarative/kinds/mod.rs::manifest_of` `crates/orbivisor-types/src/manifest.rs::secret_fields` `crates/orbivisor-api/src/declarative/kinds/realm.rs::to_manifest` `crates/orbivisor-api/src/declarative/kinds/realm.rs::without_scim` | `crates/orbivisor-api/tests/declarative.rs::secrets_are_compared_without_being_shown_or_exported` `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` `crates/orbivisor-api/tests/declarative_kinds_b.rs::acme_kinds_keep_secrets_out_and_round_trip` `crates/orbivisor-api/tests/pools_nvme.rs::nvme_keys_are_write_only_and_can_be_replaced` `crates/orbivisor-api/tests/pools_nvme.rs::declarative_keeps_nvme_keys_by_reference` `crates/orbivisor-api/tests/declarative_kinds_a.rs::saml_realms_keep_their_scim_tokens` | 시험 |
 | webhook의 URL과 헤더 값은 줄여서 내보낸다 | `crates/orbivisor-api/src/declarative/kinds/notification_target.rs::export` `crates/orbivisor-types/src/alert.rs::redact_url` | `crates/orbivisor-api/src/declarative/kinds/notification_target.rs::exported_webhooks_keep_the_stored_url_headers_and_token` `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` | 시험 |
 | 내보낸 문서를 같은 클러스터에 적용하면 바뀌는 것이 없다 | `crates/orbivisor-api/src/declarative/export.rs::document` `crates/orbivisor-api/src/declarative/kinds/mod.rs::manifest_of` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` `crates/orbivisor-api/tests/declarative_kinds_b.rs::acme_kinds_keep_secrets_out_and_round_trip` | 시험 |
-| minimal은 빈 칸과 서버가 만든 주소를 뺀다 | `crates/orbivisor-api/src/declarative/export.rs::document` `crates/orbivisor-api/src/declarative/diff.rs::strip_empty` | `crates/orbivisor-api/src/declarative/diff.rs::minimal_drops_empty_values` `crates/orbivisord/tests/declarative.rs::manifests_apply_drift_restore_export_and_prune_on_two_nodes` | 시험 |
+| minimal은 지정된 주소 필드와 빼도 뜻이 같은 빈값을 생략한다 | `crates/orbivisor-api/src/declarative/export.rs::document` `crates/orbivisor-api/src/declarative/diff.rs::strip_empty` `crates/orbivisor-api/src/declarative/diff.rs::leaf_paths` `crates/orbivisor-api/src/declarative/diff.rs::diff` | `crates/orbivisor-api/tests/declarative.rs::a_minimal_export_means_the_same` `crates/orbivisor-api/src/declarative/diff.rs::minimal_drops_empty_values` `crates/orbivisord/tests/declarative.rs::manifests_apply_drift_restore_export_and_prune_on_two_nodes` | 시험 |
 | 종류와 폴더, 적용 묶음으로 거른다 | `crates/orbivisor-api/src/declarative/export.rs::list` `crates/orbivisor-api/src/declarative/export.rs::parse_kind` `crates/orbivisor-api/src/declarative/export.rs::ManifestQuery` | — | 코드 |
 | 하나 읽기는 id나 열쇠로 찾는다 | `crates/orbivisor-api/src/declarative/export.rs::one` `crates/orbivisor-api/src/declarative/export.rs::find` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` | 시험 |
 | 옛 폴더 열쇠로 물으면 물은 꼴로 답한다 | `crates/orbivisor-api/src/declarative/export.rs::legacy_key` `crates/orbivisor-api/src/declarative/export.rs::one` | `crates/orbivisor-api/tests/spaces_only.rs::old_folder_keys_in_manifests_find_the_workspace` | 시험 |
@@ -449,10 +493,20 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
 | 하나 지우기는 켜진 VM을 먼저 끈다 | `crates/orbivisor-api/src/declarative/kinds/vm.rs::VmAdapter` `crates/orbivisor-api/src/declarative/kinds/vm.rs::STOP_WAIT` | — | 코드 |
 | 설정은 지울 수 없다 | `crates/orbivisor-api/src/declarative/mod.rs::delete_manifest` `crates/orbivisor-api/src/declarative/kinds/settings.rs::SettingsAdapter` | `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` | 시험 |
 | CLI는 YAML로 쓰거나 종류마다 파일로 나눈다 | `crates/orbivisorctl/src/declarative.rs::export` `crates/orbivisorctl/src/declarative.rs::export_file` `crates/orbivisorctl/src/declarative.rs::to_yaml` | `crates/orbivisord/tests/declarative.rs::manifests_apply_drift_restore_export_and_prune_on_two_nodes` `crates/orbivisorctl/src/declarative.rs::yaml_written_for_export_reads_back_the_same` `crates/orbivisorctl/src/cli.rs::parses_vm_export_and_export_commands` | 시험 |
-| 웹은 서버의 매니페스트를 YAML로 보이고 내려받게 한다 | `web/src/declarative/ExportYamlDialog.tsx::ExportYamlDialog` `web/src/declarative/toYaml.ts::toYaml` `web/src/declarative/ConfigMenu.tsx::useConfigMenu` `web/src/declarative/configPanel.tsx::ConfigPanel` | `web/src/declarative/ConfigMenu.test.tsx` `web/src/declarative/ApplySetPage.test.tsx` `web/src/declarative/toYaml.test.ts` `crates/orbivisorctl/src/web_cross.rs::web_yaml_export_reads_back_as_the_same_documents` | 시험 |
+| 웹은 서버의 매니페스트를 YAML로 보이고 내려받게 한다 | `web/src/declarative/ExportYamlDialog.tsx::ExportYamlDialog` `web/src/declarative/api.ts::fetchSetManifests` `web/src/declarative/toYaml.ts::toYaml` `web/src/declarative/ConfigMenu.tsx::useConfigMenu` `web/src/declarative/configPanel.tsx::ConfigPanel` | `web/src/declarative/ConfigMenu.test.tsx` `web/src/declarative/ApplySetPage.test.tsx` `web/src/declarative/toYaml.test.ts` `crates/orbivisorctl/src/web_cross.rs::web_yaml_export_reads_back_as_the_same_documents` | 시험 |
+| 웹 목록은 선택한 열쇠와 일치하는 문서를 내보낸다 | `web/src/declarative/ApplySetsPage.tsx::ApplySetsPage` `web/src/declarative/ExportLiveDialog.tsx::ExportLiveDialog` `web/src/declarative/LivePicker.tsx::LivePicker` `web/src/declarative/api.ts::fetchAllManifests` `web/src/declarative/api.ts::saveText` `web/src/declarative/documents.ts::docKey` `web/src/declarative/documents.ts::withoutOwner` `web/src/declarative/ApplyYamlDialog.tsx::ApplyYamlDialog` `web/src/declarative/toYaml.ts::toYaml` | — | 코드 |
 | 부하 분산기와 인증서를 내보낼 때 공개 범위를 지킨다 | `crates/orbivisor-api/src/declarative/export.rs::document` `crates/orbivisor-api/src/declarative/kinds/vm.rs::lives` `crates/orbivisor-api/src/declarative/kinds/tls_certificate.rs::secret_paths` | `crates/orbivisor-api/tests/lb_tls.rs::manifests_name_the_certificates_and_keep_the_key` `crates/orbivisor-api/tests/lb_tls.rs::attaching_needs_the_right_on_each_new_certificate` `crates/orbivisor-api/tests/lb_proxy.rs::users_cannot_touch_the_proxies` | 시험 |
 
 ## 확인 메모
+
+- `Q-2047`은 저장된 적용 묶음 및 Terraform 레이블이 최소 내보내기에서 사라지는 것을 두 풀로 확인했다. `Q-2046`은 예전 VM·네트워크 폴더가 공존하는 응답을 모의해 저장 함수의 YAML까지 확인했다. 모두 `spaces-only`를 알리는 클러스터에서 종류별 폴더 두 개를 새로 만들 수 있다는 뜻은 아니다. [재현 기록](../../reviews/1100a375/reproduction.md)
+
+- **1100a375 대조** — 계획 200의 `docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md`와 `minimal`, 웹의 선택 및 파일 만들기를 대조했다.
+  `Q-1655`·`Q-1656`의 일괄 생략은 저장 형태를 비교하는 방식으로 수정됐다. `crates/orbivisor-api/tests/declarative.rs::a_minimal_export_means_the_same`는
+  VM 두 종류의 에이전트 설정과 라우터 `snat` 보존을 단언하며 재적용 계획은 VM 두 건만 본다. 종전 의문에 포함된 grant·GPU 풀 등 전 종류의 재생성은 확인하지 않았다.
+  `crates/orbivisor-api/src/declarative/export.rs::document`의 주소 생략은 저장 형태 비교 전에 하며 주소가 자동 할당인지 별도로 판별하지 않는다.
+
+- **439f0bb0 대조** — 공유 폴더 선언 내보내기 조건을 반영했다. 내보내기 필드는 어댑터와 선언 API 시험을 대조했다.
 
 - **369fe894 대조** — `Realm` 어댑터에서 SCIM 필드를 제거한다. 매니페스트를 다른 클러스터에 적용하면 별도 토큰 발급이 필요하다.
 
@@ -461,8 +515,9 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
 - **문서와 코드의 차이**:
   - `docs/guide/declarative.md` 적용·비교·계획·내보내기 — `--folder /p`는 "그 아래 모두"를 거른다 — 폴더 칸이 없는 종류는 `/`에 있는 것으로 쳐서, 그
     폴더에 든 VM의 볼륨은 나오지 않는다.
-  - 설계 §8.4, `ManifestQuery`의 API 설명, CLI `--minimal`의 도움말 — `minimal`은 기본값과 같은 칸을 뺀다 — 기본값과 견주지 않고 `null`·`false`·빈 칸을 뺀다. 안내서와
-    설계 §18은 코드와 같다.
+  - 설계 §8.4 및 CLI `--minimal`의 도움말은 기본값과 같은 필드를 제거한다고 한다(`D-1196`). 코드는 주소를 별도로 빼고, 빈값 후보만 정규화 후 비교한다.
+    `docs/guide/declarative.md`의 “없어도 뜻이 같은 것”은 이 조건을 반영한다. `0`처럼 기본값일 수 있는 모든 값을 검사하지는 않는다.
+  - `docs/guide/web-ui.md`의 한계에는 여러 줄의 YAML 내보내기가 없다고 적혀 있지만, 현재 세트 목록 상단의 별도 선택 창에서 여러 리소스를 골라 한 파일로 받는다.
   - 설계 §8.4 — 답은 `{ revision, documents }`이고 id를 내지 않는다(§18 스테이지 5) — `ids`가 더 있다.
   - 설계 §8.4와 §13 — 읽을 수 있는 것만이고 목록 권한과 같다 — 네 종류가 다르다. `GET /grants`는 자기 grant와 맡은 폴더의 grant를, `GET /network-zones`는 공간
     구성원에게도, `GET /access-roles`는 로그인한 누구에게나 보이고 `GET /node-groups/{key}`는 그 그룹의 읽기 권한을 보지만, 내보내기는 `Grant`에 루트의 `cluster.admin`을,
@@ -471,8 +526,8 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
     `NodeHardware` 줄에만 있다).
   - 같은 절 종류 표의 `Settings` 줄 — 매니페스트 밖은 구독 키와 이미지 카탈로그다 — 라이선스 키 목록(`licenses`)도 뺀다.
   - `docs/guide/web-ui.md` "⋯ 메뉴 두 줄" — 폴더 상세에 "YAML로 내보내기"가 있다 — 폴더 화면에는 이 메뉴가 없다. 거꾸로 유동 IP와 보안 그룹 목록의 줄에는 있는데 적혀 있지 않다.
-  - `docs/guide/declarative.md`의 `export --dir` 줄과 CLI `--dir`의 도움말 — 파일 번호는 적용 차례다 — `280-node-groups.yaml`·`290-gpu-pools.yaml`·`300-network-zones.yaml`·`310-tls-certificates.yaml`은 뒤 번호지만
-    올린 TLS 인증서는 부하 분산기보다, 네트워크 영역은 네트워크보다, 노드 그룹과 GPU 풀은 볼륨보다 먼저 적용한다. 차례는 서버가 다시 정하므로 적용에는 영향이 없다.
+  - `docs/guide/declarative.md`의 `export --dir` 줄과 CLI `--dir`의 도움말 — 파일 번호는 적용 차례다 — `280-node-groups.yaml`·`290-gpu-pools.yaml`·`300-network-zones.yaml`·`310-tls-certificates.yaml`·`320-shared-folders.yaml`은 뒤 번호지만
+    올린 TLS 인증서는 부하 분산기보다, 네트워크 영역은 네트워크보다, 노드 그룹과 GPU 풀은 볼륨보다, 공유 폴더는 VM보다 먼저 적용한다. 차례는 서버가 다시 정하므로 적용에는 영향이 없다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
   - 모든 노드가 기능을 알릴 때만 매니페스트를 읽고 지운다: "하나 읽기와 하나 지우기".
   - 내보내기는 볼 수 있는 리소스만 적용 차례로 준다: "폴더를 따르지 않는 종류", 내보낸 `documents`의 차례(시험은 계획의 차례만 단언한다).
@@ -480,19 +535,21 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
   - 서버가 정하는 칸은 내보내지 않는다: VM의 `node`, 볼륨의 `base`, 설정의 세 칸(`subscription`은 시험이 보지만 저장한 값이 없는 상태다), "클러스터가 스스로 만든 HA 검사".
   - 비밀 칸은 참조로 내보낸다: "종류마다의 비밀 칸" 가운데 `BackupStore`·`NodeHardware`의 값과 `Remote` 참조의 꼴(원격의 토큰이 문서에 없고 다시 적용해도 그대로인 것은
     `remotes_apply_and_keep_their_token`이, CHAP은 `crates/orbivisor-api/tests/pools_chap.rs`가 본다). 칸 목록이 어댑터와 같은 것은 `kinds/mod.rs`의 단위 시험이 본다.
-  - minimal은 빈 칸과 서버가 만든 주소를 뺀다: "목록 항목 안의 빈 칸", "유동 IP", VM NIC의 `ips`.
+  - minimal의 빈값 생략 — “목록 항목 안의 빈 칸”, “유동 IP”, VM NIC의 `ips`와 변환 실패 시 보존은 코드로 확인했다.
   - 하나 읽기는 id나 열쇠로 찾는다: "볼 수 없는 리소스"(목록에서 빠지는 것만 시험이 있다).
   - 옛 폴더 열쇠로 물으면 물은 꼴로 답한다: grant의 `metadata.name`, "옛 꼴로 지우는 폴더".
   - 하나 지우기는 그 종류의 처리기로 지운다: 감사 설명, "볼륨"의 `task`(시험은 있으면 기다린다), "처리기가 거절한다", "템플릿 VM", "인터페이스가 남은 라우터".
   - 설정은 지울 수 없다: 오류 코드 `invalid_request`(시험은 400만 본다).
-  - CLI는 YAML로 쓰거나 종류마다 파일로 나눈다: "표준 출력", "이미 파일이 있는 디렉터리", "디렉터리와 JSON 출력을 함께 준다". `--dir`의 시험은 기능 `qemu-it`에서만 돈다.
+  - CLI는 YAML로 쓰거나 종류마다 파일로 나눈다: "공유 폴더와 VM이 함께 있다", "표준 출력", "이미 파일이 있는 디렉터리", "디렉터리와 JSON 출력을 함께 준다". `--dir`의 시험은 기능 `qemu-it`에서만 돈다.
   - 웹은 서버의 매니페스트를 YAML로 보이고 내려받게 한다: "받지 못했다", "메뉴가 있는 자리와 파일 이름"에서 VM 머리와 HA 그룹 목록 말고의 자리와 파일 이름.
+  - 웹 목록에서 직접 다운로드한 결과를 단언하는 시험은 찾지 못했다. `web/src/declarative/ApplyYamlDialog.test.tsx`는 같은 선택 창에서 검색한 VM 한 건을
+    편집기로 불러올 때 관리 레이블이 빠지는 것만 본다. `web/src/declarative/toYaml.test.ts`는 여러 문서의 직렬화를 본다.
   - 근거가 `코드`인 "종류와 폴더, 적용 묶음으로 거른다"도 `kinds`와 `apply_set`의 정상 경로는 `crates/orbivisor-api/tests/declarative.rs`의 시험이 지난다. `folder`와 400·404를
     단언하는 시험은 찾지 못했다.
 - **다루지 않는 것**:
-  - 계획과 적용, Task `apply`, 기능 `declarative`의 뜻, 문서의 공통 꼴과 매니페스트 종류의 목록(안내서 종류 표에 `NodePower`가 없는 것 포함) — `declarative-apply`
+  - 계획과 적용, Task `apply`, 기능 `declarative`의 뜻, 문서의 공통 꼴과 매니페스트 종류의 목록(안내서 종류 표에 `NodePower`·`TlsCertificate`·`SharedFolder`가 없는 것 포함) — `declarative-apply`
   - 비교의 규칙, 적용할 때 `secretRef`와 줄인 URL을 저장한 값으로 푸는 것, `secretFrom`, 명령 `diff`·`plan` — `declarative-compare`
-  - 적용 묶음의 객체 목록과 드리프트, 가지치기 — `apply-sets`, 설정 이력에서 비밀을 가리는 것과 되돌리기 — `config-history`
+  - 묶음의 객체·드리프트·가지치기와 저장된 선언의 편집·복원 — `apply-sets`. 설정 이력의 비밀 가리기와 되돌리기 — `config-history`
   - 하위 명령이 있는 `export`(VM의 OVA) — `vm-export`
   - 라우터 지우기의 나머지 규칙 — `sdn-routers`, 스스로 만드는 HA 검사 — `ha-checks`
   - 레이블 울타리의 규칙 — `api-tokens`, 권한의 계산 — `permissions`·`effective-permissions`, 종류마다의 지우기 규칙 — 그 종류의 스펙(`vm-config`·`volumes`·
@@ -507,13 +564,9 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
   - 결함 의심: 내보내기가 VM의 `vendor_data`를 읽기 권한만 있는 사람에게도 준다. 지금 동작 — `cloud_init.vendor_data`가 원문으로 나온다. 의심하는 까닭 — `GET /vms`는 그 VM의
     `vm.config`가 없으면 비밀이 들 수 있다며 같은 칸을 가린다. 앵커 — `crates/orbivisor-api/src/declarative/kinds/vm.rs::VmAdapter`,
     `crates/orbivisor-api/src/vms.rs::mask_data`.
-  - 결함 의심: `minimal`이 기본값이 `true`인 칸의 `false`도 뺀다. 지금 동작 — grant의 `propagate`, 경보 규칙·백업 작업·HA 검사·배치 규칙·GPU 풀의 `enabled`, 노드 하드웨어의
-    `smart`·`inband_ipmi`, 인증서의 `precheck`가 `false`이면 문서에서 사라진다. 의심하는 까닭 — `false`를 빼는 것 자체는 안내서와 설계 §18이 적었지만, 그 문서로 새로 만들면 `true`가 되어
-    내려가지 않던 grant는 아래로 내려가고 꺼 둔 규칙과 작업은 켜진 채 만들어진다. grant는 내용이 열쇠라 같은 클러스터에 적용해도 새 grant로 계획된다. 이 결과를 적은 문서는 찾지
-    못했다. 앵커 — `crates/orbivisor-api/src/declarative/diff.rs::strip_empty`, `crates/orbivisor-api/src/declarative/kinds/grant.rs::GrantAdapter`, `crates/orbivisor-types/src/backup_job.rs::BackupJobSpec`.
-  - 결함 의심: `minimal`이 뜻이 있는 빈 객체도 뺀다(위와 같은 함수다). 지금 동작 — 게스트 에이전트를 기본값으로 켠 VM은 `guest_agent: {}`로 저장되는데 그 칸이 빠진다. 의심하는
-    까닭 — 이 칸은 있는 것만으로 에이전트 채널을 달므로, 그 문서로 만든 VM에는 HA 게스트 감시가 없으면 채널이 없다. 앵커 — `crates/orbivisor-api/src/declarative/diff.rs::strip_empty`,
-    `crates/orbivisor-types/src/vm.rs::GuestAgentSpec`.
+  - 결함 의심 — 현재 설정을 고르는 창은 `web/src/declarative/documents.ts::managedBy`에서 관리 레이블을 읽어 기존 세트·Terraform 관리 여부를 표시한다.
+    그런데 `crates/orbivisor-api/src/declarative/kinds/mod.rs::World::manifest_of`가 `orbivisor.io/`로 시작하는 모든 레이블을 제거하므로 일반 응답에는 두 표시에 필요한 값이 없다.
+    `web/src/test/declarative.ts::LIVE_MANIFESTS`의 VM은 실제 응답과 달리 세트 레이블을 담아 이 차이가 드러나지 않는다. 소유권 충돌 판정은 서버에서 별도로 한다.
   - 결함 의심(확신 중간): 켜진 VM을 지울 때 끄는 권한을 보지 않는다. 지금 동작 — 지우기 경로의 `vm.delete`만 보고 VM 바꾸기 처리기를 바로 불러 끈다. `vm.config`·`vm.power`가 없는 사용자도 켜진 VM을
     끄고 지우게 된다. 끄고 지우는 것 자체는 설계 §18과 안내서가 적은 의도다. 의심하는 까닭 — `DELETE /vms/{key}`는 켜진 VM을 409로 거절하고 `PUT /vms/{key}`는 경로표에서 `vm.config`를
     요구하는데, 그 확인은 처리기 안이 아니라 경로표에 있다. 선언형 적용의 지우기 단계(`declarative-apply`)도 같은 코드다. `vm.power` 없이 켜고 끄는 다른 길은 `Q-237`이다. 앵커 —

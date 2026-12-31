@@ -1,6 +1,6 @@
 # network-topology
 
-> 기준 main `a4202cbb` (2026-12-30) · 도메인 network · 계보 계획 67, 132 · 안내서 `docs/guide/network.md#토폴로지`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 network · 계보 계획 67, 132 · 안내서 `docs/guide/network.md#토폴로지`
 
 ## Purpose
 
@@ -375,6 +375,11 @@ CLI는 `orbivisorctl network topology`에서 라우터마다 게이트웨이와 
 - **WHEN** 네트워크 이름·CIDR, 라우터 이름, 부하 분산기 이름·VIP·외부 주소가 맞는다
 - **THEN** 그 네트워크나 라우터의 내부 네트워크와 거기에 붙은 VM을 남긴다. 부하 분산기와 유동 IP는 남긴 네트워크 기준으로 거른다
 
+#### Scenario: 다른 네트워크에 있는 대상을 찾는다
+
+- **WHEN** `t1`의 부하 분산기 이름으로 검색하고 그 대상 VM은 `t2`에 있다
+- **THEN** 대상 VM과 그 NIC의 네트워크도 남긴다. 반대로 대상 VM을 검색해도 그 VM으로 보내는 부하 분산기의 네트워크를 남긴다
+
 #### Scenario: 노드나 전원 상태로 거른다
 
 - **WHEN** 실행 중인 VM이 없는 노드에서 실행 중 상태로 거른다
@@ -405,6 +410,13 @@ CLI는 `orbivisorctl network topology`에서 라우터마다 게이트웨이와 
 - **THEN** 한 네트워크 안에서 VM을 중복 표시하지 않고, 다른 네트워크에도 붙어 있으면 거기에도 표시한다
 - **AND** 대상은 VM id, 없으면 주소로 합치며 둘 다 없으면 항목마다 남긴다. `offline`·`error`·`missing`이 있으면 그 상태를 우선한다
 
+#### Scenario: 부하 분산기가 라우터를 거쳐 보낸다
+
+- **WHEN** `t1`의 `web-lb`가 `r1`을 거쳐 `t2`의 `api`에 보낸다
+- **THEN** `t1`에는 `t2` 대상 묶음을, `t2`에는 출발 부하 분산기와 대상 VM을 보인다. 부하 분산기를 선택하면 두 네트워크와 경유 라우터, 대상 VM을 함께 확인할 수 있다
+- **AND** 대상 주소가 있는 NIC의 망을 먼저 택한다. 맞는 주소가 없으면 VIP와 같은 망, 보이는 라우터로 이어진 망, 첫 NIC의 망, VIP의 망 순으로 찾는다
+- **AND** 대상 VM이나 그 망을 현재 그림에서 찾지 못하면 VIP 쪽에 멤버 정보만 둔다
+
 #### Scenario: 대상마다 확인한 건강 상태가 다르다
 
 - **WHEN** 화면에 VIP와 리스너 포트, 대상 상태를 표시한다
@@ -412,18 +424,24 @@ CLI는 `orbivisorctl network topology`에서 라우터마다 게이트웨이와 
 
 ### Requirement: 규모가 크면 네트워크마다 한 줄로 줄인다
 
-통신 경로는 필터를 적용한 뒤 네트워크가 8개를 넘거나 VM이 24대를 넘으면 기본적으로 네트워크마다 한 줄로 줄여야 한다(SHALL).
+통신 경로는 필터를 적용한 뒤 네트워크가 8개를 넘으면 기본적으로 네트워크마다 한 줄로 줄여야 한다(SHALL).
 
 #### Scenario: 경계와 펼치기
 
-- **WHEN** 네트워크가 8개, VM이 24대일 때 VM 한 대가 추가된다
+- **WHEN** 네트워크가 8개에서 9개가 된다
 - **THEN** 한 줄 표시로 바뀐다. 실패한 VM부터 최대 40개의 칸을 그리며 장애가 있는 대상을 구별한다
 - **AND** 직접 펼치거나 그 안의 VM 또는 부하 분산기를 선택하면 해당 네트워크를 펼친다
 
 #### Scenario: 펼친 묶음에 VM이 많다
 
-- **WHEN** 묶음 안에 VM이 일곱 대 이상 있다
+- **WHEN** 묶음 안에 VM이 7~12대 있다
 - **THEN** 처음 여섯 대와 그 밖의 선택된 VM을 보여 주고 전체 목록을 펼치거나 줄일 수 있다
+
+#### Scenario: VM 수만 많다
+
+- **WHEN** 네트워크 하나에서 VM 150대가 한 묶음에 속한다
+- **THEN** 네트워크는 한 줄로 줄이지 않는다. 12대가 넘는 묶음은 상태별 수와 노드별 막대를 보이고 실패·응답 없는 대상 중 처음 6대와 거기에 없는 선택 VM을 카드로 보인다
+- **AND** 노드는 처음 8개를 보이고 더 펼칠 수 있다. 50대인 노드를 고르면 24대씩 나누고 마지막 쪽에는 49~50번째가 보인다
 
 ### Requirement: 선택은 주소에 남으며 연결된 항목을 강조한다
 
@@ -507,7 +525,7 @@ CLI는 `orbivisorctl network topology`에서 라우터마다 게이트웨이와 
 #### Scenario: 노드가 표시되지 않는 VM도 있다
 
 - **WHEN** 현재 필터에 노드 이름이 없는 VM이 있다
-- **THEN** 이름 있는 노드 열에 더해 별도 열을 둔다. 한 칸에는 VM 이름 네 개까지 직접 보인다
+- **THEN** 이름 있는 노드 열에 더해 별도 열을 둔다. 한 칸에는 고른 VM, 실패한 VM, 나머지 순으로 처음 네 대를 보인다. 더 보기를 누를 때마다 최대 20대씩 늘리고 모두 보이면 다시 네 대로 접을 수 있다
 - **AND** 같은 네트워크에 NIC가 둘인 VM은 그 칸에 한 번만 넣는다
 
 #### Scenario: 경로를 고른 채 장애 영향을 살핀다
@@ -554,12 +572,12 @@ CLI는 `orbivisorctl network topology`에서 라우터마다 게이트웨이와 
 | 웹은 통신 경로와 노드 배치 중 고른 보기를 기억한다 | `web/src/topology/TopologyPage.tsx::TopologyPage` `web/src/topology/model.ts::filterGraph` | `web/src/topology/TopologyPage.test.tsx` | 시험 |
 | 네트워크와 VM을 찾으면 바깥까지의 경로를 남긴다 | `web/src/topology/model.ts::filterGraph` `web/src/topology/model.ts::powerGroup` `web/src/topology/TopologyPage.tsx::TopologyPage` | `web/src/topology/model.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
 | 통신 경로는 외부와 라우터를 거쳐 네트워크로 이어진다 | `web/src/topology/model.ts::pathBands` `web/src/topology/PathView.tsx::PathView` | `web/src/topology/model.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
-| 대상을 부하 분산기 조합에 따라 묶고 나머지는 직접 연결로 보인다 | `web/src/topology/model.ts::membersOf` `web/src/topology/model.ts::isDown` `web/src/topology/model.ts::insides` `web/src/topology/model.ts::vmsByNetwork` `web/src/topology/parts.tsx::healthText` `web/src/topology/parts.tsx::vipText` `web/src/topology/PathView.tsx::PathView` | `web/src/topology/model.test.ts` | 시험 |
-| 규모가 크면 네트워크마다 한 줄로 줄인다 | `web/src/topology/model.ts::isMany` `web/src/topology/PathView.tsx::PathView` `web/src/topology/PathView.tsx::NetworkLine` `web/src/topology/PathView.tsx::VmList` | `web/src/topology/model.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
+| 대상을 부하 분산기 조합에 따라 묶고 나머지는 직접 연결로 보인다 | `web/src/topology/model.ts::membersOf` `web/src/topology/model.ts::isDown` `web/src/topology/model.ts::insides` `web/src/topology/model.ts::vmsByNetwork` `web/src/topology/parts.tsx::healthText` `web/src/topology/parts.tsx::vipText` `web/src/topology/PathView.tsx::PathView` `web/src/topology/model.ts::targetNetwork` `web/src/topology/model.ts::routerBetween` `web/src/topology/PathView.tsx::NetworkBlock` | `web/src/topology/model.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
+| 규모가 크면 네트워크마다 한 줄로 줄인다 | `web/src/topology/model.ts::isMany` `web/src/topology/PathView.tsx::PathView` `web/src/topology/PathView.tsx::NetworkLine` `web/src/topology/PathView.tsx::VmList` `web/src/topology/PathView.tsx::VmSummary` `web/src/topology/model.ts::byNode` | `web/src/topology/model.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
 | 선택은 주소에 남으며 연결된 항목을 강조한다 | `web/src/topology/model.ts::parseSelection` `web/src/topology/model.ts::relatedTo` `web/src/topology/model.ts::pathBands` `web/src/topology/TopologyPage.tsx::TopologyPage` `web/src/topology/PathView.tsx::PathView` `web/src/topology/PathView.tsx::OutsideBox` `web/src/topology/PathView.tsx::NetworkBlock` `web/src/topology/PathView.tsx::NetworkLine` `web/src/topology/PathView.tsx::Wires` `web/src/topology/parts.tsx::Card` | `web/src/topology/model.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
 | 선택 패널에서 경로 단계와 상세 화면을 연다 | `web/src/topology/TopologyPage.tsx::TopologyPage` `web/src/topology/SelectionPanel.tsx::SelectionPanel` `web/src/topology/model.ts::relatedTo` `web/src/i18n/ko.json` `web/src/topology/model.ts::pathBands` | `web/src/topology/TopologyPage.test.tsx` | 시험 |
 | 문제 요약은 전체 응답에서 세 항목까지 이름을 보인다 | `web/src/topology/model.ts::problemsOf` `web/src/topology/model.ts::isDown` `web/src/topology/TopologyPage.tsx::TopologyPage` | `web/src/topology/model.test.ts` | 시험 |
-| 노드 배치는 네트워크별로 VM을 나눠 보인다 | `web/src/topology/NodeView.tsx::NodeView` `web/src/topology/model.ts::vmsByNetwork` `web/src/topology/TopologyPage.tsx::TopologyPage` `web/src/topology/parts.tsx::VmCard` `web/src/topology/parts.tsx::Card` | `web/src/topology/TopologyPage.test.tsx` | 시험 |
+| 노드 배치는 네트워크별로 VM을 나눠 보인다 | `web/src/topology/NodeView.tsx::NodeView` `web/src/topology/model.ts::vmsByNetwork` `web/src/topology/TopologyPage.tsx::TopologyPage` `web/src/topology/parts.tsx::VmCard` `web/src/topology/parts.tsx::Card` `web/src/topology/NodeView.tsx::CellVms` | `web/src/topology/TopologyPage.test.tsx` | 시험 |
 | 노드를 고르면 그 노드가 멈출 때의 영향을 계산한다 | `web/src/topology/model.ts::impactOf` `web/src/topology/model.ts::membersOf` `web/src/topology/NodeView.tsx::NodeView` `web/src/topology/NodeView.tsx::ImpactPanel` `web/src/topology/TopologyPage.tsx::TopologyPage` | `web/src/topology/model.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
 
 ## 확인 메모
@@ -568,9 +586,10 @@ CLI는 `orbivisorctl network topology`에서 라우터마다 게이트웨이와 
   `470d77ca`에서 외부 묶음도 고를 수 있게 하고 관련 항목만 강조하며 패널을 그림 아래에 놓았다.
 - **문서 대조** — `D-968`~`D-974`·`D-976`·`D-977`. 안내서의 예전 크기 경고와 새 보기의 접기 경계를 구분한다(`D-1430`).
   `docs/guide/web-ui.md`에는 옆 칸과 관련 항목만 남는다는 설명이 남아 있다(`D-1448`). `docs/guide/network.md`의 선택 종류와 상세 열기 설명에는 `outside` 예외가 빠졌다(`D-1449`).
+  `docs/guide/network.md`의 한계 절은 네트워크마다 약 24장이라고 하나 `web/src/topology/PathView.tsx::VmSummary`의 24대는 펼친 노드의 한 쪽 기준이다.
 - **시험이 없는 시나리오** — `ports`의 정렬·중복 제거, 이름 없는 멤버의 키, 칸·단계별 최대 표시 수, 필터 밖 선택과 상세 이동의 모든 조합은 코드로 대조했다.
   `web/src/topology/TopologyPage.test.tsx`는 브리지 선택·VM 강조·상세 단추 생략과 부하 분산기 선택 시 비대상 VM의 표시를 단언한다.
-  외부 종류별 주소, 상자의 빈 곳 클릭 범위, 선 굵기·생략, 패널 배치, 노드 선택 시 강조 우선순위는 코드로 확인했다.
+  NIC 선택 순위, 12대·8개 경계와 접은 뒤의 수, 외부 종류별 주소, 상자의 빈 곳 클릭 범위, 선 굵기·생략, 패널 배치, 노드 선택 시 강조 우선순위는 코드로 확인했다.
   `web/src/topology/model.test.ts`의 `hidden`은 외부 id를 남기고 공급자 네트워크만 뺀 모의 자료다.
 - **다루지 않는 것** — 물리 포트·네트워크 레일은 `infra-map-layers`, 네트워크 변경은 `networks`와 `sdn-routers`, 실제 접속 통계는 `lb-metrics`가 맡는다.
 - **기존 의문** — `Q-1342`~`Q-1345`·`Q-1350`·`Q-1351`·`Q-1355`의 API·CLI 범위는 유지한다. `Q-1346`~`Q-1349`·`Q-1352`~`Q-1354`·`Q-1356`은 대장에서 새 화면과 구분했다.

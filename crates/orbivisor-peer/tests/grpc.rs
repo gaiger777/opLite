@@ -2591,6 +2591,49 @@ async fn the_live_topology_is_read_from_another_node() {
     assert_eq!(none, None);
 }
 
+/// 정해 둔 보안 공지를 돌려주는 노드
+struct FakePatches(orbivisor_types::os_patch::OsPatchReport);
+
+#[async_trait::async_trait]
+impl orbivisor_peer::OsPackagesSource for FakePatches {
+    async fn names(&self, _: &str) -> Result<orbivisor_peer::OsPackagesReply, String> {
+        Ok(Default::default())
+    }
+
+    async fn patches(&self) -> Option<orbivisor_types::os_patch::OsPatchReport> {
+        Some(self.0.clone())
+    }
+}
+
+/// 상태에 없는 CVE의 설명을 그 노드에서 읽는다. 모르는 노드는 `unimplemented`다.
+#[tokio::test]
+async fn the_cve_descriptions_are_read_from_another_node() {
+    use orbivisor_types::os_patch::{OsPatchReport, PackageManager, parse_dnf};
+    let info = include_str!("../../orbivisor-types/tests/fixtures/os-patch/dnf-info.txt");
+    let list = include_str!("../../orbivisor-types/tests/fixtures/os-patch/dnf-list.txt");
+    let report = OsPatchReport::found(PackageManager::Dnf, parse_dnf(info, list).0, 7);
+    let (ca, root, nodes) = start(1).await;
+    let source = Arc::new(FakePatches(report.clone()));
+    let target = Node::start_serving(&ca, &root, move |s| s.with_os_packages(source)).await;
+    let (id, addr) = (target.id(), target.addr.clone());
+    let add = LeaderRequest::AddLearner {
+        id,
+        addr: addr.clone(),
+        addrs: vec![],
+    };
+    nodes[0].cluster.request(add).await.unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !target.cluster.members().contains(nodes[0].id()) {
+        assert!(Instant::now() < deadline, "membership never arrived");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let got = nodes[0].peers.os_patches(id, &addr, WAIT).await.unwrap();
+    assert_eq!(got, Some(report));
+    let old = &nodes[0];
+    let err = target.peers.os_patches(old.id(), &old.addr, WAIT).await;
+    assert_eq!(err.unwrap_err().code(), tonic::Code::Unimplemented);
+}
+
 /// 정해 둔 값을 돌려주는 하드웨어 소스(계획 82)
 struct FakeHardware(orbivisor_types::hardware::HardwareLive);
 

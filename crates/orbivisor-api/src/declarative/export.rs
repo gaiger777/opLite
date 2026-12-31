@@ -2,10 +2,12 @@
 //! status는 뺀다. 차례는 적용 차례이고 볼 수 있는 것만이다. 내보낸 것을 그대로 같은 클러스터에 적용하면 모든 단계가
 //! `unchanged`다(서버가 채운 MAC·주소도 내보낸다 — `minimal`이면 뺀다).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use orbivisor_types::apply_set::ApplySetSpec;
-use orbivisor_types::manifest::{Manifest, ManifestKind, folder_path};
+use orbivisor_types::manifest::{
+    APPLY_SET_LABEL, MANAGED_BY_LABEL, Manifest, ManifestKind, folder_path,
+};
 use orbivisor_types::resource::Kind;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -43,6 +45,10 @@ pub struct ManifestList {
     /// 않는다. 옛 노드는 없다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ids: Vec<Uuid>,
+    /// 적용 묶음이나 Terraform이 관리하는 리소스의 id → 그 표시 레이블. 문서에는 넣지 않는다(파일에 남으면 다른 묶음에서
+    /// 어긋남으로 보인다). 옛 노드는 없다.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub owners: BTreeMap<Uuid, BTreeMap<String, String>>,
 }
 
 /// 종류 이름(`vm`·`floating-ip` 또는 `Vm`·`FloatingIp`)
@@ -150,6 +156,7 @@ pub(crate) fn list(
     let world = World::load(&state.cluster)?;
     let mut documents = Vec::new();
     let mut ids = Vec::new();
+    let mut owners = BTreeMap::new();
     for kind in ORDER.into_iter().filter(|k| kinds.contains(k)) {
         for ((k, _), live) in world.objects.iter().filter(|((k, _), _)| *k == kind) {
             if members
@@ -178,12 +185,20 @@ pub(crate) fn list(
             }
             documents.push(m);
             ids.push(live.id);
+            let owner: BTreeMap<String, String> = [APPLY_SET_LABEL, MANAGED_BY_LABEL]
+                .iter()
+                .filter_map(|k| Some((k.to_string(), live.labels.get(*k)?.clone())))
+                .collect();
+            if !owner.is_empty() {
+                owners.insert(live.id, owner);
+            }
         }
     }
     Ok(ManifestList {
         revision: world.revision,
         documents,
         ids,
+        owners,
     })
 }
 

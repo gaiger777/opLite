@@ -1,0 +1,494 @@
+변경 파일	커밋	변경 스펙의 경로 참조	그 밖의 스펙 경로 참조 수	변경 성격
+Cargo.lock	f6ddd8de	—	1	구현 · 의존성 및 빌드 설정
+crates/orbivisor-agent/src/agent.rs	3085a403, bb85b213	guest-agent, guest-agent-update, guest-patches	1	구현
+crates/orbivisor-agent/src/exec.rs	bb85b213	guest-agent	0	구현
+crates/orbivisor-agent/src/lib.rs	bb85b213	—	0	구현 · 모듈 등록 및 연결
+crates/orbivisor-agent/src/main.rs	3085a403	guest-agent, vm-hotplug	0	구현
+crates/orbivisor-agent/src/patch.rs	2336a58d, 3085a403, bb85b213	guest-agent, guest-patches, patch-files	0	구현
+crates/orbivisor-api/assets/patch-iso.sh	01199a5d, 3085a403, bb85b213, f6ddd8de	patch-files	0	구현
+crates/orbivisor-api/src/alerts/engine.rs	873270c7, 4a845a9b, 92e83692	acme-certificates, alert-defaults, alert-rules, api-tokens, cluster-ca, dr-runs, ha-simulation, host-trust, physical-network, recovery-checks, san-connect, storage-pools, tasks, vm-ft	43	구현
+crates/orbivisor-api/src/alerts/mod.rs	4a845a9b, 92e83692	acme-certificates, alert-defaults, alert-rules, api-tokens, diagnose, ha-simulation, host-trust, physical-network, recovery-checks, san-connect, version-compat, vm-ft	22	구현
+crates/orbivisor-api/src/alerts/trees.rs	4a845a9b, 92e83692	alert-rule-builder, alert-rules, tasks	7	구현
+crates/orbivisor-api/src/auth.rs	b539c4dd, 92e83692	alert-defaults, api-tokens, effective-permissions	15	구현
+crates/orbivisor-api/src/authz/mod.rs	92e83692	api-tokens, backup-restore, declarative-apply, diagnose, effective-permissions, folder-members, folder-spaces, guest-patches, lb-autoscale, load-balancers, local-disk-migration, permissions, recovery-checks, tasks, templates-clones, vm-config, vm-ft, volumes	38	구현
+crates/orbivisor-api/src/authz/owners.rs	3085a403, 92e83692	backup-copies, declarative-apply, effective-permissions, folder-members, guest-agent-update, permissions, storage-balance, tasks, templates-clones, volumes	15	구현
+crates/orbivisor-api/src/authz_routes.rs	3085a403, bb85b213, f6ddd8de, 24bc29a9, 92e83692	acme-certificates, alert-defaults, alert-rules, api-tokens, backup-copies, backup-restore, ceph-fs, cluster-ca, cluster-upgrade, declarative-apply, effective-permissions, fleet-move, folder-members, folder-quotas, folders, guest-agent, guest-agent-update, guest-patches, ha-checks, ha-simulation, host-trust, inventory-view, lb-proxy, load-balancers, manifest-export, network-topology, node-maintenance, node-updates, nodes, os-patches, patch-files, permissions, placement-rules, recovery-checks, san-connect, sdn-lockdown, shared-folders, state-backup, storage-balance, storage-pools, tasks, templates-clones, update-bundles, version-compat, vm-config, vm-ft, vm-hotplug, vm-snapshots, volumes	98	구현
+crates/orbivisor-api/src/backup_jobs.rs	92e83692	backup-copies, state-backup	9	구현
+crates/orbivisor-api/src/backup_receive.rs	92e83692	backup-copies, hardened-vm, vm-hotplug	5	구현
+crates/orbivisor-api/src/backups.rs	92e83692	backup-copies, backup-restore, confidential-vm, folder-quotas, host-trust, node-updates, os-patches, recovery-checks, san-connect, storage-pools	17	구현
+crates/orbivisor-api/src/balance.rs	92e83692	fleet-move, host-trust, node-maintenance, placement-rules	5	구현
+crates/orbivisor-api/src/ca_rotation.rs	24bc29a9	cluster-ca, cluster-upgrade, node-updates	0	구현
+crates/orbivisor-api/src/ceph_fs.rs	92e83692	alert-rules, ceph-fs, shared-folders, tasks	4	구현
+crates/orbivisor-api/src/cluster_upgrades/manager.rs	3085a403, 24bc29a9	cluster-upgrade, host-trust, os-patches, update-bundles	3	구현
+crates/orbivisor-api/src/cluster_upgrades/mod.rs	f6ddd8de, 24bc29a9	cluster-upgrade, effective-permissions, node-maintenance, os-patches, update-bundles, version-compat	3	구현
+crates/orbivisor-api/src/containers.rs	bb85b213	backup-copies, backup-restore, fleet-move, folder-members, templates-clones, vm-config, volumes	12	구현
+crates/orbivisor-api/src/cpu_baseline.rs	92e83692	tasks	1	구현
+crates/orbivisor-api/src/declarative/kinds/grant.rs	11f77257	declarative-apply, folder-spaces, manifest-export, permissions	1	구현
+crates/orbivisor-api/src/declarative/kinds/mod.rs	11f77257, 92e83692	declarative-apply, folders, manifest-export, placement-rules	8	구현
+crates/orbivisor-api/src/declarative/kinds/shared_folder.rs	92e83692	declarative-apply, manifest-export, shared-folders	0	구현
+crates/orbivisor-api/src/declarative/kinds/vm.rs	92e83692	declarative-apply, manifest-export, vm-config	3	구현
+crates/orbivisor-api/src/declarative/mod.rs	92e83692	declarative-apply, folder-spaces, manifest-export	5	구현
+crates/orbivisor-api/src/diagnose.rs	030c60c4, 724612fb, a46c8f08	diagnose	3	구현
+crates/orbivisor-api/src/dr/scheduler.rs	92e83692	dr-runs, folder-spaces, folders, host-trust, recovery-checks	2	구현
+crates/orbivisor-api/src/error.rs	92e83692	alert-defaults, alert-rules, folder-quotas, folders, host-trust, inventory-view, load-balancers, placement-rules, recovery-checks, san-connect, shared-folders	20	구현
+crates/orbivisor-api/src/exec_log.rs	a74c2865	host-trust	0	구현
+crates/orbivisor-api/src/fleet_move.rs	92e83692	fleet-move, shared-folders	4	구현
+crates/orbivisor-api/src/folders.rs	11f77257, 92e83692	declarative-apply, folder-members, folder-quotas, folder-spaces, folders	6	구현
+crates/orbivisor-api/src/ft_api.rs	11f77257	effective-permissions, guest-patches, hardened-vm, load-balancers, shared-folders, templates-clones, vm-config, vm-ft, vm-hotplug	13	구현
+crates/orbivisor-api/src/guest.rs	3085a403, bb85b213	guest-agent, guest-agent-update, guest-patches	6	구현
+crates/orbivisor-api/src/guest_patches.rs	2336a58d, 3085a403, 4a845a9b, bb85b213	guest-patches, patch-files, volumes	0	구현
+crates/orbivisor-api/src/ha.rs	92e83692	diagnose, fleet-move, ha-checks, ha-simulation, host-trust, placement-rules, tasks	16	구현
+crates/orbivisor-api/src/ha_health.rs	92e83692	ha-checks, ha-simulation, placement-rules, tasks	7	구현
+crates/orbivisor-api/src/host_trust.rs	a74c2865, 030c60c4	host-trust	2	구현
+crates/orbivisor-api/src/inventory.rs	92e83692	inventory-view, storage-pools	1	구현
+crates/orbivisor-api/src/janitor.rs	92e83692	api-tokens, backup-copies, fleet-move, folder-spaces, node-updates, permissions, sdn-lockdown, storage-balance, tasks, vm-snapshots	24	구현
+crates/orbivisor-api/src/lb_autoscale.rs	24bc29a9	lb-autoscale, lb-proxy	0	구현
+crates/orbivisor-api/src/lib.rs	bb85b213, f6ddd8de, 24bc29a9, 92e83692	—	5	구현 · 모듈 등록 및 연결
+crates/orbivisor-api/src/load_balancers.rs	3085a403	guest-patches, lb-autoscale, lb-proxy, load-balancers, network-topology	6	구현
+crates/orbivisor-api/src/migration_disks.rs	defc9627, 92e83692	fleet-move, local-disk-migration	2	구현
+crates/orbivisor-api/src/node_logs.rs	f6ddd8de	—	2	구현 · 공통 자료형·호출부 및 구현 변경
+crates/orbivisor-api/src/os_patch_files.rs	3085a403, bb85b213, f6ddd8de	guest-patches, patch-files, update-bundles, volumes	0	구현
+crates/orbivisor-api/src/os_patches.rs	873270c7, 3085a403, bb85b213, f6ddd8de, 24bc29a9	os-patches, patch-files	0	구현
+crates/orbivisor-api/src/overcommit_equivalence.rs	92e83692	—	1	구현 · 공통 자료형·호출부 및 구현 변경
+crates/orbivisor-api/src/ovn_pins.rs	24bc29a9	sdn-lockdown	2	구현
+crates/orbivisor-api/src/permissions.rs	92e83692	api-tokens, effective-permissions, fleet-move, folder-members, manifest-export, permissions, vm-config	10	구현
+crates/orbivisor-api/src/placement.rs	92e83692	confidential-vm, ha-simulation, host-trust, node-maintenance, placement-rules, vm-ft	16	구현
+crates/orbivisor-api/src/quota.rs	11f77257, 92e83692	backup-copies, backup-restore, declarative-apply, folder-members, folder-quotas, templates-clones	4	구현
+crates/orbivisor-api/src/recovery_checks/scheduler.rs	92e83692	recovery-checks	2	구현
+crates/orbivisor-api/src/resources.rs	92e83692	alert-rules, api-tokens, backup-restore, ceph-fs, cluster-upgrade, folder-spaces, folders, ha-checks, load-balancers, local-disk-migration, node-maintenance, nodes, permissions, placement-rules, san-connect, storage-pools, tasks, version-compat, vm-config, volumes	42	구현
+crates/orbivisor-api/src/san.rs	24bc29a9	san-connect, version-compat	2	구현
+crates/orbivisor-api/src/schedule.rs	bb85b213, 92e83692	guest-patches, vm-snapshots	2	구현
+crates/orbivisor-api/src/scheduler.rs	24bc29a9, 11f77257, 92e83692	ceph-fs, cluster-upgrade, confidential-vm, diagnose, ha-simulation, hardened-vm, host-trust, lb-proxy, local-disk-migration, node-maintenance, placement-rules, shared-folders, storage-pools, version-compat, vm-config, vm-ft, vm-hotplug	30	구현
+crates/orbivisor-api/src/score.rs	92e83692	ha-simulation, node-maintenance, storage-balance	4	구현
+crates/orbivisor-api/src/settings.rs	f6ddd8de	acme-certificates, alert-defaults, api-tokens, folders, host-trust, node-updates, patch-files, storage-balance, version-compat	23	구현
+crates/orbivisor-api/src/share_keeper.rs	92e83692	shared-folders	0	구현
+crates/orbivisor-api/src/shares.rs	11f77257, 92e83692	api-tokens, backup-restore, ceph-fs, dr-runs, effective-permissions, fleet-move, folder-members, folder-quotas, shared-folders, templates-clones, vm-config	0	구현
+crates/orbivisor-api/src/snapshots.rs	bb85b213, 92e83692	api-tokens, confidential-vm, fleet-move, guest-agent-update, guest-patches, hardened-vm, host-trust, shared-folders, templates-clones, vm-config, vm-hotplug, vm-snapshots, volumes	28	구현
+crates/orbivisor-api/src/spaces.rs	92e83692	api-tokens, folder-spaces	1	구현
+crates/orbivisor-api/src/state.rs	f6ddd8de	backup-copies, placement-rules	2	구현
+crates/orbivisor-api/src/storage_balancer.rs	24bc29a9	storage-balance	0	구현
+crates/orbivisor-api/src/tasks.rs	bb85b213, 24bc29a9, 92e83692	acme-certificates, backup-restore, ceph-fs, cluster-upgrade, declarative-apply, fleet-move, guest-patches, node-maintenance, node-updates, os-patches, san-connect, sdn-lockdown, shared-folders, tasks, templates-clones, vm-ft, vm-snapshots, volumes	44	구현
+crates/orbivisor-api/src/tasks/drain.rs	24bc29a9	cluster-upgrade, ha-simulation, host-trust, node-maintenance, vm-ft	9	구현
+crates/orbivisor-api/src/tasks/guest_patch.rs	3085a403, bb85b213	guest-patches	0	구현
+crates/orbivisor-api/src/tasks/replicate.rs	92e83692	backup-copies	3	구현
+crates/orbivisor-api/src/tasks/share.rs	11f77257, 92e83692	permissions, shared-folders	0	구현
+crates/orbivisor-api/src/tasks/snapshot.rs	873270c7, 92e83692	guest-patches, hardened-vm, load-balancers, templates-clones, vm-snapshots	11	구현
+crates/orbivisor-api/src/tasks/template.rs	92e83692	folder-quotas, templates-clones	3	구현
+crates/orbivisor-api/src/update_bundles.rs	f6ddd8de	cluster-upgrade, patch-files, update-bundles	1	구현
+crates/orbivisor-api/src/updates.rs	24bc29a9	cluster-upgrade, node-updates, os-patches, update-bundles, version-compat	2	구현
+crates/orbivisor-api/src/vm_imports.rs	92e83692	confidential-vm	1	구현
+crates/orbivisor-api/src/vms.rs	11f77257, 92e83692	backup-restore, ceph-fs, cluster-upgrade, confidential-vm, effective-permissions, folder-members, folder-quotas, folder-spaces, guest-agent, guest-patches, ha-checks, hardened-vm, host-trust, lb-proxy, load-balancers, local-disk-migration, manifest-export, node-maintenance, placement-rules, recovery-checks, shared-folders, tasks, templates-clones, vm-config, vm-ft, vm-hotplug, vm-snapshots, volumes	55	구현
+crates/orbivisor-api/src/volumes.rs	3085a403, f6ddd8de	api-tokens, backup-restore, patch-files, recovery-checks, shared-folders, storage-pools, tasks, templates-clones, version-compat, vm-config, vm-ft, volumes	18	구현
+crates/orbivisor-api/src/watch.rs	92e83692	acme-certificates, api-tokens, shared-folders, state-backup, volumes	19	구현
+crates/orbivisor-api/tests/alerts.rs	873270c7, 4a845a9b, bd16b8d2, 92e83692	acme-certificates, alert-defaults, alert-rule-builder, alert-rules, api-tokens, cluster-ca, dr-runs, ha-simulation, host-trust, physical-network, recovery-checks, san-connect, storage-pools, tasks, vm-ft	35	시험·자료
+crates/orbivisor-api/tests/backups.rs	92e83692	backup-restore, storage-pools, vm-config	4	시험·자료
+crates/orbivisor-api/tests/ceph_tasks.rs	11f77257, 92e83692	ceph-fs, shared-folders, tasks	5	시험·자료
+crates/orbivisor-api/tests/common/mod.rs	24bc29a9, 92e83692	—	0	시험·자료 · 시험 입력·공통 도구·통합 시나리오
+crates/orbivisor-api/tests/containers.rs	92e83692	backup-copies, backup-restore, permissions, templates-clones, vm-config, vm-snapshots, volumes	8	시험·자료
+crates/orbivisor-api/tests/cpu_models.rs	24bc29a9, 92e83692	—	6	시험·자료 · 시험 입력·공통 도구·통합 시나리오
+crates/orbivisor-api/tests/diagnose.rs	030c60c4	diagnose	1	시험·자료
+crates/orbivisor-api/tests/drain.rs	24bc29a9, 92e83692	node-maintenance, version-compat	2	시험·자료
+crates/orbivisor-api/tests/guest_patches.rs	873270c7, 2336a58d, 3085a403, bb85b213	guest-patches, load-balancers, patch-files, tasks, vm-snapshots, volumes	0	시험·자료
+crates/orbivisor-api/tests/ha.rs	24bc29a9, b539c4dd, 92e83692	ha-checks, node-maintenance, placement-rules, tasks	8	시험·자료
+crates/orbivisor-api/tests/host_trust.rs	a74c2865	host-trust	3	시험·자료
+crates/orbivisor-api/tests/incoming.rs	92e83692	fleet-move, local-disk-migration	6	시험·자료
+crates/orbivisor-api/tests/migrate.rs	24bc29a9, 92e83692	cluster-upgrade, ha-checks, local-disk-migration, node-maintenance, vm-config, volumes	3	시험·자료
+crates/orbivisor-api/tests/openapi.rs	24bc29a9	—	2	시험·자료 · 시험 입력·공통 도구·통합 시나리오
+crates/orbivisor-api/tests/os_patches.rs	873270c7, 3085a403, bb85b213, f6ddd8de, 24bc29a9	cluster-upgrade, os-patches, patch-files	0	시험·자료
+crates/orbivisor-api/tests/placement.rs	24bc29a9, b539c4dd, 92e83692	—	1	시험·자료 · 시험 입력·공통 도구·통합 시나리오
+crates/orbivisor-api/tests/shares.rs	b539c4dd, 11f77257, 92e83692	api-tokens, declarative-apply, effective-permissions, fleet-move, folder-members, folder-quotas, manifest-export, permissions, shared-folders, storage-pools, templates-clones, vm-config	0	시험·자료
+crates/orbivisor-api/tests/snapshot_tasks.rs	92e83692	folder-members, tasks, templates-clones, vm-snapshots, volumes	4	시험·자료
+crates/orbivisor-api/tests/two_nodes.rs	24bc29a9, b539c4dd, 11f77257, 92e83692	effective-permissions, guest-agent, local-disk-migration, node-maintenance, nodes, state-backup, vm-snapshots	25	시험·자료
+crates/orbivisor-cluster/src/exclusive.rs	24bc29a9	cluster-upgrade, dr-runs, folders, recovery-checks, vm-config, vm-snapshots	14	구현
+crates/orbivisor-cluster/src/folders.rs	92e83692	folder-members, folder-quotas, folder-spaces, folders, vm-snapshots	8	구현
+crates/orbivisor-cluster/src/lib.rs	92e83692	—	0	구현 · 모듈 등록 및 연결
+crates/orbivisor-cluster/src/shares.rs	92e83692	shared-folders	0	구현
+crates/orbivisor-cluster/src/state_machine.rs	92e83692	api-tokens, folder-quotas, state-backup, version-compat, vm-config	9	구현
+crates/orbivisor-cluster/src/types.rs	92e83692	alert-rules, folder-quotas	3	구현
+crates/orbivisor-driver/src/ceph/fixtures/subvolume-info.json	92e83692	—	0	구현 · 시험 입력·공통 도구·통합 시나리오
+crates/orbivisor-driver/src/ceph/mod.rs	92e83692	—	0	구현 · 모듈 등록 및 연결
+crates/orbivisor-driver/src/ceph/subvolume.rs	11f77257, 92e83692	shared-folders	0	구현
+crates/orbivisor-driver/src/disk_fds.rs	92e83692	—	4	구현 · 실행 환경과 드라이버 연동
+crates/orbivisor-driver/src/hypervisor.rs	92e83692	vm-snapshots	2	구현
+crates/orbivisor-driver/src/lib.rs	bb85b213, 92e83692	—	0	구현 · 모듈 등록 및 연결
+crates/orbivisor-driver/src/mock.rs	7ee6e40d, 3085a403, bb85b213, 92e83692	—	0	구현 · 실행 환경과 드라이버 연동
+crates/orbivisor-driver/src/net.rs	5f8ee965	physical-network	8	구현
+crates/orbivisor-driver/src/ovn/physnet.rs	5f8ee965	physical-network	1	구현
+crates/orbivisor-driver/src/ovn/physnet/tests.rs	5f8ee965	physical-network	1	구현
+crates/orbivisor-driver/src/qemu.rs	bb85b213, 3408560d, 92e83692	confidential-vm, guest-agent, lb-proxy, local-disk-migration, shared-folders, vm-hotplug, vm-snapshots	31	구현
+crates/orbivisor-driver/src/split.rs	92e83692	—	1	구현 · 실행 환경과 드라이버 연동
+crates/orbivisor-driver/src/storage.rs	92e83692	backup-copies, shared-folders, storage-pools, templates-clones	14	구현
+crates/orbivisor-driver/src/storage/share_dir.rs	11f77257, 92e83692	shared-folders	0	구현
+crates/orbivisor-driver/src/storage/storages.rs	92e83692	templates-clones, volumes	6	구현
+crates/orbivisor-driver/src/virtiofs.rs	3408560d, 4e22c073, 11f77257, 92e83692	shared-folders	0	구현
+crates/orbivisor-driver/tests/qemu_bridge.rs	92e83692	—	0	시험·자료 · 시험 입력·공통 도구·통합 시나리오
+crates/orbivisor-driver/tests/qemu_driver.rs	92e83692	—	6	시험·자료 · 시험 입력·공통 도구·통합 시나리오
+crates/orbivisor-driver/tests/qemu_fleece.rs	92e83692	—	4	시험·자료 · 시험 입력·공통 도구·통합 시나리오
+crates/orbivisor-driver/tests/qemu_ft.rs	92e83692	vm-ft	1	시험·자료
+crates/orbivisor-driver/tests/qemu_live_restore.rs	92e83692	—	1	시험·자료 · 시험 입력·공통 도구·통합 시나리오
+crates/orbivisor-driver/tests/qemu_migration.rs	92e83692	—	2	시험·자료 · 시험 입력·공통 도구·통합 시나리오
+crates/orbivisor-driver/tests/qemu_replica.rs	92e83692	—	1	시험·자료 · 시험 입력·공통 도구·통합 시나리오
+crates/orbivisor-driver/tests/qemu_shares.rs	3408560d	shared-folders	0	시험·자료
+crates/orbivisor-peer/build.rs	f6ddd8de	—	0	구현 · 모듈 등록 및 연결
+crates/orbivisor-peer/src/client.rs	bb85b213, f6ddd8de	fleet-move, san-connect	16	구현
+crates/orbivisor-peer/src/guest.rs	bb85b213	guest-agent	0	구현
+crates/orbivisor-peer/src/lib.rs	f6ddd8de	—	2	구현 · 모듈 등록 및 연결
+crates/orbivisor-peer/src/os_packages.rs	3085a403, bb85b213, f6ddd8de	patch-files	0	구현
+crates/orbivisor-peer/src/server.rs	bb85b213, f6ddd8de	san-connect, sdn-lockdown	17	구현
+crates/orbivisor-peer/tests/grpc.rs	bb85b213	guest-agent, sdn-lockdown	21	시험·자료
+crates/orbivisor-qemu/src/cmdline.rs	92e83692	confidential-vm, shared-folders, vm-config	17	구현
+crates/orbivisor-qemu/tests/cdrom.rs	92e83692	—	0	시험·자료 · 시험 입력·공통 도구·통합 시나리오
+crates/orbivisor-qemu/tests/hotplug.rs	92e83692	—	0	시험·자료 · 시험 입력·공통 도구·통합 시나리오
+crates/orbivisor-qemu/tests/qemu_boot.rs	92e83692	—	0	시험·자료 · 시험 입력·공통 도구·통합 시나리오
+crates/orbivisor-reconciler/src/resolve.rs	11f77257, 92e83692	confidential-vm, local-disk-migration, shared-folders, storage-pools, volumes	17	구현
+crates/orbivisor-reconciler/src/worker.rs	bb85b213, 92e83692	confidential-vm, fleet-move, guest-agent, ha-checks, hardened-vm, host-trust, local-disk-migration, shared-folders, storage-pools, vm-ft, vm-hotplug, vm-snapshots	30	구현
+crates/orbivisor-reconciler/tests/common/mod.rs	92e83692	—	0	시험·자료 · 시험 입력·공통 도구·통합 시나리오
+crates/orbivisor-reconciler/tests/firmware.rs	92e83692	confidential-vm	1	시험·자료
+crates/orbivisor-reconciler/tests/ha.rs	92e83692	guest-agent, ha-checks	2	시험·자료
+crates/orbivisor-reconciler/tests/migration.rs	92e83692	local-disk-migration	3	시험·자료
+crates/orbivisor-reconciler/tests/reconcile.rs	bb85b213, 92e83692	storage-pools, vm-snapshots, volumes	5	시험·자료
+crates/orbivisor-types/Cargo.toml	f6ddd8de	—	0	구현 · 의존성 및 빌드 설정
+crates/orbivisor-types/src/alert.rs	4a845a9b, 92e83692	acme-certificates, alert-defaults, alert-rule-builder, alert-rules, api-tokens, diagnose, ha-simulation, host-trust, manifest-export, physical-network, recovery-checks, san-connect, storage-pools, tasks, vm-ft	36	구현
+crates/orbivisor-types/src/alert/tree.rs	92e83692	alert-rules	2	구현
+crates/orbivisor-types/src/authz.rs	92e83692	alert-rules, api-tokens, effective-permissions, fleet-move, folder-members, folder-quotas, manifest-export, node-maintenance, permissions, state-backup, vm-snapshots	18	구현
+crates/orbivisor-types/src/backup.rs	92e83692	backup-restore, folder-quotas	5	구현
+crates/orbivisor-types/src/container.rs	bb85b213, 24bc29a9, 92e83692	shared-folders	2	구현
+crates/orbivisor-types/src/diagnose.rs	030c60c4, a46c8f08, 92e83692	diagnose	0	구현
+crates/orbivisor-types/src/file_restore.rs	bb85b213	guest-patches	3	구현
+crates/orbivisor-types/src/folder.rs	92e83692	api-tokens, folder-members, folder-quotas, folder-spaces, folders, inventory-view, permissions	0	구현
+crates/orbivisor-types/src/ft.rs	bb85b213, 24bc29a9, 92e83692	guest-patches, ha-checks, ha-simulation, hardened-vm, node-maintenance, shared-folders, templates-clones, vm-ft	15	구현
+crates/orbivisor-types/src/guest_patch.rs	873270c7, 3085a403, bb85b213	guest-patches	0	구현
+crates/orbivisor-types/src/host_trust.rs	a74c2865, 030c60c4	host-trust	0	구현
+crates/orbivisor-types/src/hotplug.rs	92e83692	guest-agent, hardened-vm, shared-folders, vm-hotplug	12	구현
+crates/orbivisor-types/src/lib.rs	bb85b213, f6ddd8de, 24bc29a9, 92e83692	—	0	구현 · 모듈 등록 및 연결
+crates/orbivisor-types/src/load_balancer.rs	3085a403	lb-autoscale, lb-proxy, load-balancers	1	구현
+crates/orbivisor-types/src/manifest.rs	92e83692	declarative-apply, manifest-export	6	구현
+crates/orbivisor-types/src/node.rs	24bc29a9, 92e83692	alert-defaults, alert-rules, api-tokens, backup-restore, cluster-upgrade, diagnose, fleet-move, folder-spaces, guest-agent, guest-agent-update, ha-checks, hardened-vm, host-trust, local-disk-migration, node-maintenance, node-updates, nodes, os-patches, physical-network, placement-rules, recovery-checks, san-connect, state-backup, version-compat, vm-config, volumes	74	구현
+crates/orbivisor-types/src/os_patch.rs	873270c7, 3085a403, bb85b213, f6ddd8de, 24bc29a9	guest-patches, os-patches, patch-files	0	구현
+crates/orbivisor-types/src/os_patch_cmd.rs	873270c7, 01199a5d, 3085a403, bb85b213, f6ddd8de	guest-patches, os-patches, patch-files	0	구현
+crates/orbivisor-types/src/overcommit.rs	92e83692	—	4	구현 · 공통 자료형·호출부 및 구현 변경
+crates/orbivisor-types/src/physical.rs	92e83692	nodes, physical-network	2	구현
+crates/orbivisor-types/src/quota.rs	92e83692	backup-restore, folder-quotas, folder-spaces, vm-ft	1	구현
+crates/orbivisor-types/src/resource.rs	92e83692	api-tokens, ceph-fs, host-trust, state-backup, storage-balance, vm-config	8	구현
+crates/orbivisor-types/src/runtime.rs	bb85b213, 92e83692	shared-folders	2	구현
+crates/orbivisor-types/src/sealed.rs	92e83692	ceph-fs	4	구현
+crates/orbivisor-types/src/settings.rs	f6ddd8de	acme-certificates, alert-defaults, api-tokens, dr-runs, host-trust, node-updates	13	구현
+crates/orbivisor-types/src/share.rs	92e83692	shared-folders, vm-config, vm-hotplug	0	구현
+crates/orbivisor-types/src/storage.rs	51aaf62e	ceph-fs, fleet-move, local-disk-migration, placement-rules, san-connect, storage-balance, storage-pools, templates-clones, vm-snapshots, volumes	18	구현
+crates/orbivisor-types/src/task.rs	bb85b213, 24bc29a9, 92e83692	ceph-fs, cluster-ca, cluster-upgrade, declarative-apply, guest-agent-update, guest-patches, local-disk-migration, node-updates, os-patches, san-connect, shared-folders, state-backup, tasks, vm-ft	15	구현
+crates/orbivisor-types/src/template.rs	92e83692	confidential-vm, hardened-vm, templates-clones	3	구현
+crates/orbivisor-types/src/upgrade.rs	24bc29a9	cluster-ca, cluster-upgrade, host-trust, lb-autoscale, lb-proxy, node-maintenance, node-updates, patch-files, san-connect, sdn-lockdown, storage-balance	2	구현
+crates/orbivisor-types/src/vm.rs	bb85b213, 92e83692	backup-copies, confidential-vm, fleet-move, guest-agent, guest-patches, hardened-vm, manifest-export, node-maintenance, placement-rules, san-connect, shared-folders, vm-config, vm-hotplug, vm-snapshots, volumes	25	구현
+crates/orbivisor-types/tests/fixtures/os-patch/dnf-info.txt	24bc29a9	—	0	시험·자료 · 시험 입력·공통 도구·통합 시나리오
+crates/orbivisor-types/tests/fixtures/os-patch/dnf-list.txt	24bc29a9	—	0	시험·자료 · 시험 입력·공통 도구·통합 시나리오
+crates/orbivisorctl/src/alerts.rs	4a845a9b, 92e83692	alert-defaults, alert-rule-builder, alert-rules, vm-ft	3	구현
+crates/orbivisorctl/src/cert.rs	2336a58d	acme-certificates	1	구현
+crates/orbivisorctl/src/cli.rs	2336a58d, 51aaf62e, 4a845a9b, 92e83692	api-tokens, backup-copies, backup-restore, cluster-ca, guest-agent, ha-checks, hardened-vm, host-trust, local-disk-migration, manifest-export, node-maintenance, node-updates, nodes, physical-network, placement-rules, recovery-checks, storage-pools, tasks, templates-clones, version-compat, vm-config, vm-hotplug, vm-snapshots, volumes	75	구현
+crates/orbivisorctl/src/declarative.rs	92e83692	declarative-apply, manifest-export	2	구현
+crates/orbivisorctl/src/host_trust.rs	030c60c4	host-trust	0	구현
+crates/orbivisorctl/src/lib.rs	4a845a9b, 92e83692	—	0	구현 · 모듈 등록 및 연결
+crates/orbivisorctl/src/media.rs	92e83692	backup-restore	4	구현
+crates/orbivisorctl/src/patch.rs	42d6dfe9, 01199a5d, 2336a58d, 4a845a9b	guest-patches, os-patches, patch-files	0	구현
+crates/orbivisorctl/src/share.rs	92e83692	shared-folders	0	구현
+crates/orbivisorctl/src/state_backup.rs	2336a58d	state-backup	0	구현
+crates/orbivisorctl/src/upgrade.rs	4a845a9b	cluster-upgrade, update-bundles	2	구현
+crates/orbivisord/src/bootstrap.rs	24bc29a9, b539c4dd, 92e83692	acme-certificates, cluster-ca, cluster-upgrade, confidential-vm, node-updates, nodes, physical-network, sdn-lockdown, shared-folders, storage-pools, version-compat, vm-hotplug	27	구현
+crates/orbivisord/src/check_state.rs	92e83692	—	1	구현 · 공통 자료형·호출부 및 구현 변경
+crates/orbivisord/src/checks.rs	92e83692	confidential-vm, ha-checks, host-trust, physical-network, sdn-lockdown, shared-folders, tasks, vm-hotplug	13	구현
+crates/orbivisord/src/config.rs	f6ddd8de, 24bc29a9	acme-certificates, confidential-vm, host-trust, local-disk-migration, node-updates, os-patches, storage-pools, tasks, vm-hotplug	34	구현
+crates/orbivisord/src/data-format.txt	3085a403, 4a845a9b, bb85b213, f6ddd8de, a74c2865, 030c60c4, bc45e996, 11f77257	version-compat	1	구현
+crates/orbivisord/src/exec_watch.rs	a74c2865, 030c60c4	host-trust	0	구현
+crates/orbivisord/src/firewall.rs	92e83692	—	7	구현 · 공통 자료형·호출부 및 구현 변경
+crates/orbivisord/src/guest.rs	bb85b213	guest-agent, guest-agent-update	2	구현
+crates/orbivisord/src/host.rs	92e83692	nodes	3	구현
+crates/orbivisord/src/member.rs	bb85b213, f6ddd8de, 24bc29a9, 92e83692	acme-certificates, cluster-upgrade, confidential-vm, guest-agent, guest-patches, nodes, os-patches, patch-files, san-connect, shared-folders, storage-pools, version-compat, vm-ft, vm-hotplug	32	구현
+crates/orbivisord/src/metrics/sampler.rs	92e83692	—	7	구현 · 공통 자료형·호출부 및 구현 변경
+crates/orbivisord/src/pools.rs	51aaf62e, 92e83692	ceph-fs, san-connect, shared-folders, storage-pools	5	구현
+crates/orbivisord/tests/upgrade.rs	4a845a9b, 92e83692	alert-defaults, alert-rules, cluster-upgrade, folder-spaces, hardened-vm, host-trust, recovery-checks, storage-balance, version-compat	26	시험·자료
+docs/guide/backup.md	2336a58d	alert-defaults, backup-copies, backup-restore, dr-runs, folder-quotas, recovery-checks, state-backup, web-shell	23	문서
+docs/guide/cluster.md	2336a58d, 92e83692	acme-certificates, alert-defaults, alert-rule-builder, alert-rules, cluster-ca, cluster-upgrade, ha-simulation, node-maintenance, nodes, physical-network	28	문서
+docs/guide/fleet.md	a74c2865	fleet-move	6	문서
+docs/guide/guest-tools.md	4a845a9b	guest-agent, guest-agent-update, vm-config	3	문서
+docs/guide/logs.md	030c60c4, 86d88bf7	diagnose	1	문서
+docs/guide/network.md	030c60c4	alert-defaults, folder-quotas, inventory-view, lb-autoscale, lb-proxy, load-balancers, network-topology, nodes, physical-network, sdn-lockdown	27	문서
+docs/guide/patching.md	873270c7, 01199a5d, 2336a58d, 3085a403, 4a845a9b	cluster-upgrade, guest-patches, node-updates, os-patches, patch-files, update-bundles, version-compat	6	문서
+docs/guide/security.md	030c60c4	confidential-vm, hardened-vm, host-trust	5	문서
+docs/guide/storage.md	51aaf62e, 5f8ee965, 6bf3601e, 92e83692	ceph-fs, local-disk-migration, san-connect, shared-folders, storage-balance, storage-pools, vm-snapshots, volumes	17	문서
+docs/guide/web-ui.md	4a845a9b, 86d8c147, 86d88bf7	alert-defaults, alert-rule-builder, api-tokens, folder-members, inventory-view, load-balancers, manifest-export, network-topology, nodes, physical-network, screen-learning, tasks, vm-config, web-shell	34	문서
+docs/index.md	4a845a9b, 86d8c147, 92e83692	api-tokens	0	문서
+docs/superpowers/plans/2026-12-30-plan194-cephfs-1.md	7f9bdea7	ceph-fs, storage-pools	0	문서
+docs/superpowers/plans/2026-12-30-plan194-shares-2.md	7f9bdea7, 92e83692	ceph-fs	0	문서
+docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md	6bf3601e, 11f77257, 92e83692	ceph-fs, shared-folders, storage-pools	0	문서
+docs/superpowers/specs/2026-12-30-plan198-learn-by-screen-design.md	86d8c147	screen-learning	0	문서
+docs/superpowers/specs/2026-12-30-plan199-os-patching-design.md	4a845a9b, 8e41f230	guest-patches, os-patches, patch-files	0	문서
+packaging/deb/control.in	92e83692	shared-folders	2	구현
+packaging/deb/postinst	92e83692	node-updates, shared-folders	1	구현
+packaging/guest-tools/linux/policy.toml	bb85b213	—	0	구현 · 설치·유지보수 스크립트와 배포 시험
+packaging/rpm/orbivisor.spec	5f8ee965, 3085a403, 92e83692	san-connect, shared-folders	3	구현
+packaging/rpm/post	92e83692	shared-folders	0	구현
+packaging/tests/maint-test.sh	92e83692	node-updates, shared-folders	0	시험·자료
+packaging/tests/name-test.sh	92e83692	—	0	시험·자료 · 설치·유지보수 스크립트와 배포 시험
+packaging/tests/update-bundle-test.sh	92e83692	—	1	시험·자료 · 설치·유지보수 스크립트와 배포 시험
+scripts/test-patch-iso.sh	873270c7, 01199a5d	patch-files	0	구현
+web/e2e/ha-checks.spec.ts	ab3e5f2b	—	0	웹 · 화면·동작 시험
+web/src/App.tsx	4a845a9b, 86d8c147, 92e83692	screen-learning, web-shell	1	웹
+web/src/accounts/TokensPage.tsx	86d8c147, 86d88bf7	api-tokens	0	웹
+web/src/accounts/TwoFactorPages.tsx	86d8c147	—	2	웹 · 화면과 안내·상태 설명의 연동
+web/src/accounts/UsersPage.tsx	86d8c147, 86d88bf7	—	2	웹 · 화면과 안내·상태 설명의 연동
+web/src/alerts/AlertRulesTab.tsx	86d88bf7	alert-defaults, alert-rules	0	웹
+web/src/alerts/AlertsPage.tsx	86d8c147, 86d88bf7	web-shell	1	웹
+web/src/alerts/NotificationTargetsPage.tsx	86d8c147, 86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/alerts/RuleForm.tsx	ab3e5f2b	alert-rule-builder, alert-rules	0	웹
+web/src/alerts/SilencesTab.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/alerts/create/i18n/en.json	ab3e5f2b	—	0	웹 · 다국어 표시와 안내 문구
+web/src/alerts/create/i18n/ko.json	ab3e5f2b	—	0	웹 · 다국어 표시와 안내 문구
+web/src/alerts/create/rule.test.ts	ab3e5f2b	alert-rule-builder	0	시험·자료
+web/src/alerts/create/rule.tsx	ab3e5f2b	alert-rule-builder	0	웹
+web/src/alerts/rules.ts	92e83692	alert-defaults, alert-rule-builder, alert-rules	3	웹
+web/src/api/schema.d.ts	51aaf62e, 3085a403, 4a845a9b, f6ddd8de, a74c2865, 030c60c4, a46c8f08, 33f379c9, 92e83692	—	0	웹 · OpenAPI 응답·요청 타입
+web/src/audit/AuditPage.tsx	86d8c147	inventory-view	2	웹
+web/src/audit/AuditVerifySheet.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/audit/i18n/en.json	4a845a9b, 92e83692	san-connect	0	웹
+web/src/audit/i18n/ko.json	4a845a9b, 92e83692	san-connect	1	웹
+web/src/auth/permissions.ts	92e83692	effective-permissions, permission-screens, web-shell	7	웹
+web/src/auth/permissions62.test.ts	92e83692	effective-permissions	0	시험·자료
+web/src/backupStores/BackupStoresPage.tsx	86d8c147, 86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/backupStores/StoreProtection.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/backupStores/StoreSheet.tsx	86d88bf7	—	3	웹 · 화면과 안내·상태 설명의 연동
+web/src/backupStores/chips.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/backups/BackupJobsPage.tsx	86d8c147, 86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/backups/BackupTable.tsx	86d88bf7	backup-copies, backup-restore, recovery-checks	7	웹
+web/src/backups/BackupsPage.test.tsx	86d8c147	backup-restore	2	시험·자료
+web/src/backups/BackupsPage.tsx	86d8c147	recovery-checks	1	웹
+web/src/backups/recovery/BootBadge.tsx	86d88bf7	—	0	웹 · 화면과 안내·상태 설명의 연동
+web/src/backups/recovery/RecoveryCheckSheet.tsx	86d88bf7	recovery-checks	1	웹
+web/src/backups/recovery/RecoveryChecksTab.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/backups/recovery/checkHint.tsx	86d88bf7	screen-learning	0	웹
+web/src/backups/recovery/recovery.test.tsx	86d88bf7	recovery-checks	0	시험·자료
+web/src/backups/storeBackups.test.tsx	86d88bf7	—	3	시험·자료 · 화면·동작 시험
+web/src/capacity/CapacityPlanningPage.tsx	86d8c147	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/capacity/ForecastTab.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/capacity/HaTab.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/capacity/NodePanels.tsx	86d88bf7	nodes	0	웹
+web/src/capacity/PowerTab.test.tsx	86d88bf7	—	2	시험·자료 · 화면·동작 시험
+web/src/capacity/PowerTab.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/ceph/CephPage.tsx	86d8c147	—	2	웹 · 화면과 안내·상태 설명의 연동
+web/src/certs/CertificatesPage.tsx	86d8c147, 86d88bf7	acme-certificates	0	웹
+web/src/components/EmptyState.tsx	86d8c147	web-shell	0	웹
+web/src/components/Hint.tsx	86d88bf7, a46c8f08	screen-learning	0	웹
+web/src/components/PageHeader.tsx	86d8c147	web-shell	0	웹
+web/src/components/StatusChip.tsx	a46c8f08	screen-learning	0	웹
+web/src/components/base.test.tsx	86d88bf7, a46c8f08	screen-learning	0	시험·자료
+web/src/components/icons.ts	4a845a9b, 86d8c147	—	0	웹 · 화면과 안내·상태 설명의 연동
+web/src/components/tables.test.ts	4a845a9b, 0ee567f3	—	0	시험·자료 · 화면·동작 시험
+web/src/cpu/NodeCpuSection.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/dashboard/ChainDiagram.tsx	86d88bf7	physical-network	1	웹
+web/src/dashboard/EnergyWidget.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/dashboard/FavoritesWidget.tsx	86d88bf7	—	2	웹 · 화면과 안내·상태 설명의 연동
+web/src/dashboard/Home.test.tsx	86d88bf7	guest-agent	5	시험·자료
+web/src/dashboard/NodeDetail.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/dashboard/NodesOverview.test.tsx	86d8c147	alert-defaults, physical-network	3	시험·자료
+web/src/dashboard/NodesOverview.tsx	86d88bf7	physical-network	4	웹
+web/src/declarative/ApplySetPage.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/declarative/ApplySetsPage.tsx	86d8c147, 86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/diagnose/Conclusion.tsx	4a845a9b, 030c60c4, a46c8f08	diagnose	0	웹
+web/src/diagnose/DiagnosePage.test.tsx	030c60c4, a46c8f08	diagnose	0	시험·자료
+web/src/diagnose/DiagnosePage.tsx	030c60c4, a46c8f08	diagnose	0	웹
+web/src/diagnose/fill.ts	a46c8f08	diagnose	0	웹
+web/src/diagnose/i18n/en.json	030c60c4, a46c8f08	—	0	웹 · 다국어 표시와 안내 문구
+web/src/diagnose/i18n/ko.json	030c60c4, a46c8f08	—	0	웹 · 다국어 표시와 안내 문구
+web/src/dr/PlanPage.tsx	86d88bf7	dr-runs	2	웹
+web/src/dr/PlansPage.tsx	86d8c147	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/dr/RunPage.test.tsx	86d88bf7	dr-runs	0	시험·자료
+web/src/dr/parts.tsx	86d88bf7	dr-runs	1	웹
+web/src/encryption/KeyProvidersPage.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/energy/PhaseChip.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/exports/ExportsPage.tsx	86d8c147, 86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/fleet/FleetMoveForm.tsx	86d88bf7	fleet-move	0	웹
+web/src/fleet/FleetMoveProgress.test.tsx	a74c2865	fleet-move	0	시험·자료
+web/src/fleet/FleetPage.tsx	86d8c147, 86d88bf7	—	2	웹 · 화면과 안내·상태 설명의 연동
+web/src/fleet/FleetSearchPage.tsx	86d8c147, 86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/fleet/MovesPage.tsx	86d8c147	fleet-move	1	웹
+web/src/fleet/i18n/en.json	a74c2865	—	0	웹 · 다국어 표시와 안내 문구
+web/src/fleet/i18n/ko.json	a74c2865	—	0	웹 · 다국어 표시와 안내 문구
+web/src/flows/FirewallHeader.tsx	86d8c147	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/flows/SuggestionsPage.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/gpu/GpuPage.tsx	86d88bf7	—	2	웹 · 화면과 안내·상태 설명의 연동
+web/src/guide/LearnPage.test.tsx	86d8c147	screen-learning	0	시험·자료
+web/src/guide/LearnPage.tsx	86d8c147	screen-learning	0	웹
+web/src/guide/PageGuide.test.tsx	86d8c147	screen-learning, web-shell	0	시험·자료
+web/src/guide/PageGuide.tsx	86d8c147	screen-learning, web-shell	0	웹
+web/src/guide/i18n/en.json	86d8c147, 92e83692	—	0	웹 · 다국어 표시와 안내 문구
+web/src/guide/i18n/ko.json	86d8c147, 92e83692	—	0	웹 · 다국어 표시와 안내 문구
+web/src/guide/path.ts	4a845a9b, 86d8c147	screen-learning, web-shell	0	웹
+web/src/ha-checks/HaCheckEditor.test.tsx	ab3e5f2b	—	1	시험·자료 · 화면·동작 시험
+web/src/ha-checks/HaChecksPage.tsx	86d8c147, 86d88bf7	ha-checks	1	웹
+web/src/ha-groups/HaGroupsPage.tsx	86d8c147	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/ha-preview/HaPreviewPage.tsx	86d8c147, 86d88bf7	ha-simulation	0	웹
+web/src/hardware/HardwareChip.tsx	86d88bf7	—	2	웹 · 화면과 안내·상태 설명의 연동
+web/src/hardware/HardwareTab.tsx	86d88bf7	—	3	웹 · 화면과 안내·상태 설명의 연동
+web/src/hardware/surfaces.test.tsx	86d88bf7	physical-network	3	시험·자료
+web/src/help/HelpText.tsx	86d8c147	screen-learning	0	웹
+web/src/help/diagramIds.ts	4a845a9b, 86d8c147	—	2	웹 · 화면과 안내·상태 설명의 연동
+web/src/help/diagrams/Flow.tsx	86d8c147	screen-learning	0	웹
+web/src/help/diagrams/flows.ts	4a845a9b, 86d8c147	—	0	웹 · 화면과 안내·상태 설명의 연동
+web/src/help/diagrams/index.tsx	86d8c147	—	2	웹 · 화면과 안내·상태 설명의 연동
+web/src/help/i18n/en.json	4a845a9b, a74c2865, 86d8c147, 92e83692	—	0	웹 · 다국어 표시와 안내 문구
+web/src/help/i18n/ko.json	4a845a9b, a74c2865, 86d8c147, 92e83692	—	1	웹 · 다국어 표시와 안내 문구
+web/src/help/pageTopic.ts	86d8c147	web-shell	0	웹
+web/src/history/HistoryPage.tsx	86d8c147	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/i18n/en.json	4a845a9b, 86d8c147, 86d88bf7, 92e83692	—	1	웹 · 다국어 표시와 안내 문구
+web/src/i18n/i18n.test.ts	4a845a9b, 86d88bf7, 92e83692	confidential-vm	0	시험·자료
+web/src/i18n/ko.json	4a845a9b, 86d8c147, 86d88bf7, 92e83692	network-topology, node-maintenance, vm-ft	13	웹
+web/src/images/ImagesPage.tsx	86d8c147	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/inventory/ContentsPane.tsx	92e83692	folder-members, inventory-view	0	웹
+web/src/inventory/InventoryPage.tsx	86d8c147	folder-members, folder-quotas, folder-spaces, folders, inventory-view	0	웹
+web/src/inventory/i18n/en.json	92e83692	—	0	웹 · 다국어 표시와 안내 문구
+web/src/inventory/i18n/ko.json	92e83692	inventory-view	0	웹
+web/src/inventory/model.ts	92e83692	folder-members, folder-spaces, inventory-view	0	웹
+web/src/kubernetes/KubernetesPage.tsx	86d8c147	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/layout/AppLayout.test.tsx	4a845a9b, 86d8c147	web-shell	3	시험·자료
+web/src/layout/nav.test.ts	4a845a9b, 86d8c147	inventory-view, web-shell	2	시험·자료
+web/src/layout/nav.ts	4a845a9b, 86d8c147, 92e83692	inventory-view, screen-learning, web-shell	13	웹
+web/src/lb/LoadBalancersPage.tsx	86d8c147, 86d88bf7	load-balancers	2	웹
+web/src/lb/MemberTable.tsx	86d88bf7	load-balancers	0	웹
+web/src/lb/autoscale/AutoscaleSection.tsx	86d88bf7	lb-autoscale	0	웹
+web/src/lb/proxy/ProxySection.tsx	86d88bf7	—	0	웹 · 화면과 안내·상태 설명의 연동
+web/src/lb/proxy/TlsList.tsx	86d88bf7	—	0	웹 · 화면과 안내·상태 설명의 연동
+web/src/lb/tls/TlsCertificatesPage.tsx	86d8c147, 86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/migrate/MigrationsPage.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/migration/MigrationWizard.tsx	86d88bf7	—	2	웹 · 화면과 안내·상태 설명의 연동
+web/src/networks/NetworksPage.test.tsx	86d88bf7	—	6	시험·자료 · 화면·동작 시험
+web/src/networks/NetworksPage.tsx	86d8c147	—	5	웹 · 화면과 안내·상태 설명의 연동
+web/src/networks/zones/EvpnSection.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/networks/zones/ZonesTab.tsx	86d88bf7	—	2	웹 · 화면과 안내·상태 설명의 연동
+web/src/nodes/ExecWatchCard.test.tsx	030c60c4	host-trust	0	시험·자료
+web/src/nodes/ExecWatchCard.tsx	030c60c4, 86d88bf7, a46c8f08	host-trust	0	웹
+web/src/nodes/NodeConfidentialCard.test.tsx	86d88bf7	confidential-vm	0	시험·자료
+web/src/nodes/NodeConfidentialCard.tsx	86d88bf7	confidential-vm	0	웹
+web/src/nodes/NodeDetailPage.test.tsx	030c60c4	diagnose, nodes	3	시험·자료
+web/src/nodes/NodeDetailPage.tsx	030c60c4	nodes	4	웹
+web/src/nodes/NodeDhcpSection.test.tsx	86d88bf7	—	1	시험·자료 · 화면·동작 시험
+web/src/nodes/NodeDhcpSection.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/nodes/NodeHeader.test.tsx	86d88bf7	nodes	2	시험·자료
+web/src/nodes/NodeHeader.tsx	86d88bf7	diagnose, nodes	2	웹
+web/src/nodes/NodeInterfacesDialog.tsx	86d88bf7	physical-network	0	웹
+web/src/nodes/NodeOverview.tsx	030c60c4, 86d88bf7	host-trust, nodes	2	웹
+web/src/nodes/NodePeek.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/nodes/NodePowerDialog.tsx	86d88bf7	—	2	웹 · 화면과 안내·상태 설명의 연동
+web/src/nodes/NodeSdnSection.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/nodes/NodeSecurity.tsx	030c60c4	host-trust, nodes	0	웹
+web/src/nodes/NodeTrustCard.test.tsx	86d88bf7	host-trust	0	시험·자료
+web/src/nodes/NodeTrustCard.tsx	86d88bf7	host-trust	1	웹
+web/src/nodes/NodesPage.test.tsx	86d8c147, 86d88bf7	host-trust, node-maintenance, node-updates, nodes, physical-network	6	시험·자료
+web/src/nodes/NodesPage.tsx	86d8c147, 86d88bf7	host-trust, node-updates, nodes	12	웹
+web/src/nodes/power.tsx	86d88bf7	—	2	웹 · 화면과 안내·상태 설명의 연동
+web/src/nodes/trust.ts	030c60c4, a46c8f08	host-trust	1	웹
+web/src/pages/DashboardPage.test.tsx	86d8c147	version-compat	4	시험·자료
+web/src/pages/DashboardPage.tsx	86d8c147	alert-defaults	7	웹
+web/src/patches/FilesTab.tsx	4a845a9b	patch-files	0	웹
+web/src/patches/NodePatchDialog.tsx	4a845a9b	os-patches	0	웹
+web/src/patches/PatchesPage.tsx	42d6dfe9, 3085a403, 4a845a9b	guest-patches, os-patches, patch-files	0	웹
+web/src/patches/ScopeField.tsx	4a845a9b	—	0	웹 · 화면과 안내·상태 설명의 연동
+web/src/patches/VmPatchDialog.tsx	4a845a9b	guest-patches	0	웹
+web/src/patches/i18n/en.json	42d6dfe9, 3085a403, 4a845a9b	—	0	웹 · 다국어 표시와 안내 문구
+web/src/patches/i18n/ko.json	42d6dfe9, 3085a403, 4a845a9b	—	0	웹 · 다국어 표시와 안내 문구
+web/src/patches/model.ts	3085a403, 4a845a9b	guest-patches, os-patches, patch-files	0	웹
+web/src/patches/parts.tsx	4a845a9b	guest-patches, os-patches	0	웹
+web/src/patches/patches.test.tsx	42d6dfe9, 01199a5d, 3085a403, 4a845a9b	guest-patches, os-patches, patch-files	0	시험·자료
+web/src/patches/strings.ts	4a845a9b	—	0	웹 · 화면과 안내·상태 설명의 연동
+web/src/permissions/SettingsPermissionsPage.tsx	86d8c147	permission-screens	1	웹
+web/src/permissions/i18n/en.json	92e83692	permission-screens	0	웹
+web/src/permissions/i18n/ko.json	92e83692	permission-screens	0	웹
+web/src/placement/PlacementPage.tsx	86d8c147, 86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/placement/PlacementRulesPage.tsx	86d8c147, 86d88bf7	placement-rules	0	웹
+web/src/realms/RealmsPage.tsx	86d8c147	—	2	웹 · 화면과 안내·상태 설명의 연동
+web/src/realms/ScimDialog.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/remotes/RemotePage.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/remotes/RemotesManagePage.tsx	86d8c147, 86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/remotes/RemotesPage.tsx	86d8c147	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/remotes/tokenState.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/remotes/unreachableHint.tsx	86d88bf7	screen-learning	0	웹
+web/src/routing/FloatingIpsPage.tsx	86d8c147, 86d88bf7	—	2	웹 · 화면과 안내·상태 설명의 연동
+web/src/routing/RoutersPage.tsx	86d8c147, 86d88bf7	—	3	웹 · 화면과 안내·상태 설명의 연동
+web/src/routing/bgp/BgpSection.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/rules/RuleBuilder.test.tsx	ab3e5f2b	alert-rule-builder	0	시험·자료
+web/src/rules/RuleHardware.test.tsx	ab3e5f2b	alert-rule-builder	0	시험·자료
+web/src/rules/RuleTree.tsx	ab3e5f2b	acme-certificates, alert-rule-builder	1	웹
+web/src/rules/TreeEditor.tsx	ab3e5f2b	alert-rule-builder	0	웹
+web/src/rules/expr.test.ts	4a845a9b, 92e83692	alert-rule-builder	0	시험·자료
+web/src/rules/i18n/en.json	ab3e5f2b	—	0	웹 · 다국어 표시와 안내 문구
+web/src/rules/i18n/ko.json	ab3e5f2b	—	0	웹 · 다국어 표시와 안내 문구
+web/src/rules/tree.test.ts	ab3e5f2b	alert-rule-builder	0	시험·자료
+web/src/rules/tree.ts	4a845a9b, ab3e5f2b, 92e83692	alert-rule-builder, alert-rules	1	웹
+web/src/sdn/LockdownCard.tsx	86d88bf7	sdn-lockdown	0	웹
+web/src/sdn/NetworkSheet.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/sdn/SdnPage.tsx	86d8c147	—	2	웹 · 화면과 안내·상태 설명의 연동
+web/src/sdn/SdnStatusView.tsx	86d88bf7	alert-defaults	3	웹
+web/src/sdn/WireCard.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/sdn/chips.tsx	86d88bf7	—	2	웹 · 화면과 안내·상태 설명의 연동
+web/src/sdn/mirrors/PortMirrorsPage.tsx	86d8c147, 86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/security-groups/SecurityGroupsPage.test.tsx	86d8c147	—	1	시험·자료 · 화면·동작 시험
+web/src/security-groups/SecurityGroupsPage.tsx	86d8c147	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/settings/AuditSection.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/settings/ClusterUpgradeSection.tsx	4a845a9b, 86d88bf7	cluster-upgrade	1	웹
+web/src/settings/LicensePage.tsx	86d8c147, 86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/settings/LockdownSection.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/settings/PduSection.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/settings/SettingsPage.tsx	86d8c147	host-trust	7	웹
+web/src/settings/UpdateBundles.tsx	86d88bf7	update-bundles	0	웹
+web/src/settings/i18n/en.json	4a845a9b	—	0	웹 · 다국어 표시와 안내 문구
+web/src/settings/i18n/ko.json	4a845a9b	cluster-upgrade	1	웹
+web/src/shares/SharesPage.tsx	86d8c147, 86d88bf7, 92e83692	shared-folders	0	웹
+web/src/shares/VmSharesSection.tsx	92e83692	shared-folders	0	웹
+web/src/shares/i18n/en.json	92e83692	—	0	웹 · 다국어 표시와 안내 문구
+web/src/shares/i18n/ko.json	92e83692	—	0	웹 · 다국어 표시와 안내 문구
+web/src/shares/shares.test.tsx	92e83692	shared-folders	0	시험·자료
+web/src/shares/shares.ts	92e83692	shared-folders	0	웹
+web/src/shares/strings.ts	92e83692	—	0	웹 · 화면과 안내·상태 설명의 연동
+web/src/stateHints/i18n/en.json	4a845a9b, 030c60c4, 86d88bf7	—	0	웹 · 다국어 표시와 안내 문구
+web/src/stateHints/i18n/ko.json	4a845a9b, 030c60c4, 86d88bf7	ha-checks, ha-simulation	0	웹
+web/src/stateHints/stateHint.tsx	86d88bf7	ha-checks, screen-learning	0	웹
+web/src/stateHints/strings.ts	86d88bf7	—	0	웹 · 화면과 안내·상태 설명의 연동
+web/src/storage/PoolHealthChip.tsx	86d88bf7	—	0	웹 · 화면과 안내·상태 설명의 연동
+web/src/storage/PoolSheet.tsx	86d88bf7	storage-pools	2	웹
+web/src/storage/PoolsPage.tsx	86d8c147, 86d88bf7	storage-pools	1	웹
+web/src/storage/VolumesPage.tsx	86d8c147	templates-clones, volumes	6	웹
+web/src/storage/balance/BalanceView.tsx	86d88bf7	storage-balance	0	웹
+web/src/storage/create/i18n/en.json	51aaf62e	—	0	웹 · 다국어 표시와 안내 문구
+web/src/storage/create/i18n/ko.json	51aaf62e	—	0	웹 · 다국어 표시와 안내 문구
+web/src/tasks/TaskTable.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/tasks/TasksPage.tsx	86d8c147	tasks	0	웹
+web/src/tasks/failures/i18n/en.json	4a845a9b, 030c60c4, a46c8f08, 92e83692	—	0	웹 · 다국어 표시와 안내 문구
+web/src/tasks/failures/i18n/ko.json	4a845a9b, 030c60c4, a46c8f08, 92e83692	—	3	웹 · 다국어 표시와 안내 문구
+web/src/tasks/target.ts	92e83692	alert-rules, recovery-checks	2	웹
+web/src/tasks/tasks.ts	4a845a9b, 92e83692	tasks	3	웹
+web/src/templates/TemplatesPage.tsx	86d8c147	templates-clones	0	웹
+web/src/test/setup.ts	4a845a9b, 86d88bf7, 92e83692	vm-ft	0	웹
+web/src/topology/NodeView.tsx	030c60c4	network-topology	0	웹
+web/src/topology/PathView.tsx	a74c2865, 030c60c4	network-topology	0	웹
+web/src/topology/TopologyPage.test.tsx	030c60c4	network-topology	0	시험·자료
+web/src/topology/TopologyPage.tsx	030c60c4	network-topology	0	웹
+web/src/topology/model.test.ts	030c60c4	network-topology	0	시험·자료
+web/src/topology/model.ts	a74c2865, 030c60c4	network-topology	0	웹
+web/src/topology/parts.tsx	030c60c4	network-topology	0	웹
+web/src/usage/UsagePage.tsx	86d8c147, 86d88bf7	—	2	웹 · 화면과 안내·상태 설명의 연동
+web/src/usage/VmUsageView.tsx	86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/usb/VmUsbSection.tsx	86d88bf7	permission-screens	1	웹
+web/src/vmBuilder/ContainerCreate.test.tsx	030c60c4	—	1	시험·자료 · 화면·동작 시험
+web/src/vmBuilder/ContainerCreate.tsx	030c60c4	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/vmBuilder/KindSwitch.tsx	030c60c4	—	0	웹 · 화면과 안내·상태 설명의 연동
+web/src/vmBuilder/i18n/en.json	030c60c4	—	0	웹 · 다국어 표시와 안내 문구
+web/src/vmBuilder/i18n/ko.json	030c60c4	—	0	웹 · 다국어 표시와 안내 문구
+web/src/vms/HaCell.tsx	a46c8f08	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/vms/VmListPage.test.tsx	a46c8f08	vm-config, vm-ft	5	시험·자료
+web/src/vms/VmListPage.tsx	86d8c147	confidential-vm, folder-members, hardened-vm, vm-config, vm-ft	7	웹
+web/src/vms/VmPhaseBadge.tsx	86d88bf7	—	0	웹 · 화면과 안내·상태 설명의 연동
+web/src/vms/detail/ConfidentialCard.tsx	86d88bf7	confidential-vm	0	웹
+web/src/vms/detail/FtCard.tsx	86d88bf7	vm-ft	0	웹
+web/src/vms/detail/HardwareTab.tsx	92e83692	vm-hotplug	8	웹
+web/src/vms/ft/FtRole.tsx	86d88bf7	vm-ft	0	웹
+web/src/vms/ft/copyRow.tsx	86d88bf7	nodes, vm-ft	0	웹
+web/src/vmware/ItemState.tsx	86d88bf7	—	0	웹 · 화면과 안내·상태 설명의 연동
+web/src/vmware/SourcesPage.tsx	86d8c147, 86d88bf7	—	1	웹 · 화면과 안내·상태 설명의 연동
+web/src/vmware/phase.tsx	86d88bf7	—	0	웹 · 화면과 안내·상태 설명의 연동

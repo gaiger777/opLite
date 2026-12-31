@@ -260,7 +260,6 @@ export function TopologyPage() {
         <ListPending error={topology.error} />
       ) : all.networks.length === 0 ? (
         <EmptyState
-          diagram="sdn"
           help="topology.page"
           title={t("topology.empty.title")}
           description={t("topology.empty.description")}

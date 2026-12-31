@@ -30,6 +30,7 @@ async fn openapi_document_is_served_without_login() {
         "/telemetry/reset-id",
         "/nodes/{key}/updates/refresh",
         "/nodes/{key}/upgrade",
+        "/nodes/{key}/os-patches",
         "/nodes/{key}/os-patches/check",
         "/nodes/{key}/drain",
         "/nodes/{key}/fence",

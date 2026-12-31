@@ -169,7 +169,6 @@ export function PlacementRulesPage() {
         <EmptyState
           title={t("placementRules.empty")}
           description={t("help.placementRules.empty")}
-          diagram="placement"
           help="placementRules.page"
         />
       ) : (

@@ -17,6 +17,8 @@ export type PatchState =
   | "patches"
   | "reboot"
   | "current"
+  /** 공지가 없다고 한 패치 파일이 오래되었다: 그 뒤의 공지는 모른다 */
+  | "oldFile"
   /** 쓴 원본에 보안 공지가 없다(배포판 설치 DVD) */
   | "noAdvisories"
   | "failed"
@@ -29,13 +31,19 @@ export const others = (r: Report) => r.counts.medium + r.counts.low + r.counts.u
 export const urgent = (r: Report) => r.counts.critical + r.counts.high;
 export const total = (r: Report) => urgent(r) + others(r);
 
+/** 패치 파일로 확인한 결과를 "최신"으로 볼 수 있는 기간 */
+const FRESH_FILE = 30 * 24 * 3600 * 1000;
+
 export function reportState(r: Report | null | undefined): PatchState {
   if (!r) return "never";
   if (r.problem || r.error) return "failed";
   if (r.checked_at == null) return "never";
   if (total(r) > 0) return "patches";
   if (r.reboot_required) return "reboot";
-  return r.advisories_missing ? "noAdvisories" : "current";
+  if (r.advisories_missing) return "noAdvisories";
+  return r.source_made && Date.now() - Date.parse(r.source_made) > FRESH_FILE
+    ? "oldFile"
+    : "current";
 }
 
 /** 에이전트 채널이 있는 VM(서버 `VmSpec::agent_channel`) */
@@ -104,6 +112,7 @@ export type Step =
   | "vms"
   | "failed"
   | "noAdvisories"
+  | "oldFile"
   | "waiting"
   | "done";
 
@@ -119,6 +128,7 @@ export function nextStep(nodes: readonly Node[], vms: readonly Vm[]): Step {
   if (states.includes("failed")) return "failed";
   // 공지 정보가 없으면 "모두 설치됨"이라고 말할 수 없다.
   if (states.includes("noAdvisories")) return "noAdvisories";
+  if (states.includes("oldFile")) return "oldFile";
   return states.includes("never") ? "waiting" : "done";
 }
 

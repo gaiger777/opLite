@@ -532,14 +532,10 @@
   "header": {
     "language": "언어",
     "theme": "테마",
-    "themeSystem": "시스템",
     "themeLight": "라이트",
     "themeDark": "다크",
     "account": "계정",
-    "logout": "로그아웃",
-    "density": "밀도",
-    "densityComfortable": "넓게",
-    "densityCompact": "좁게"
+    "logout": "로그아웃"
   },
   "roles": {
     "admin": "관리자",
@@ -1813,6 +1809,7 @@
       "header": "이중화(FT)",
       "primary": "활성",
       "secondary": "대기",
+      "pair": "활성 {{active}} · 대기 {{standby}}",
       "state": {
         "unprotected": "보호 안 됨",
         "seeding": "이중화 구성 중",
@@ -2013,9 +2010,11 @@
     "chooseSecurityGroup": "보안 그룹을 선택하세요",
     "newDataTitle": "이 백업이 저장소에 새로 쓴 크기(다른 백업과 공유하지 않는 청크)와 VM 디스크 크기",
     "filter": {
-      "label": "잠금·의심",
-      "locked": "잠김",
-      "suspicious": "의심"
+      "label": "보호 상태",
+      "locked": "삭제 잠금",
+      "suspicious": "랜섬웨어 의심",
+      "lockedHint": "정한 날짜까지 관리자를 포함해 누구도 삭제할 수 없는 백업입니다. 침입자가 백업까지 삭제하는 것을 막습니다. 백업 이름을 선택하면 잠금이 끝나는 날짜와 잠근 이유를 볼 수 있습니다.",
+      "suspiciousHint": "VM 안의 랜섬웨어가 파일을 암호화한 뒤에 생성된 것으로 보이는 백업입니다. 평소보다 훨씬 많은 데이터가 변경되고 압축도 되지 않으면 표시합니다. 이 백업으로 복원하면 파일이 이미 암호화되어 있을 수 있습니다. 백업 이름을 선택하면 판정 근거와 다음 조치를 볼 수 있습니다."
     },
     "sheet": {
       "openNamed": "{{name}} 상세 정보",
@@ -2068,7 +2067,9 @@
       "resultYears": "{{date}}까지 잠깁니다(약 {{count}}년)."
     },
     "suspicion": {
-      "badge": "의심",
+      "badge": "랜섬웨어 의심",
+      "none": "랜섬웨어 의심으로 표시되지 않은 백업입니다. 변경된 데이터의 양과 압축률을 이전 정상 백업과 비교해 판정합니다. 비교할 정상 백업이 3개보다 적으면 판정하지 않습니다.",
+      "nonePool": "검사하지 않은 백업입니다. 백업 저장소에 저장한 백업만 검사합니다. 검사하려면 이 VM의 백업 위치를 백업 저장소로 선택하세요.",
       "dismissedBadge": "오탐으로 표시됨",
       "section": "랜섬웨어 의심",
       "reason": "디스크의 {{change}}가 변경되었고(평소 {{usualChange}}) 새 데이터가 거의 압축되지 않습니다(압축 후 크기 {{ratio}}, 평소 {{usualRatio}}).",
@@ -2150,7 +2151,7 @@
       "clean": "정상",
       "dismissed": "정상(오탐)",
       "after-suspicion": "의심 이후",
-      "suspicious": "의심",
+      "suspicious": "랜섬웨어 의심",
       "verify-failed": "검증 실패",
       "boot-failed": "부팅 실패",
       "broken-chain": "체인 손상"
@@ -5416,7 +5417,6 @@
     "notTarget": "{{node}}(으)로 이동할 수 없습니다",
     "create": "생성: {{what}}",
     "theme": "테마: {{theme}}",
-    "density": "밀도: {{density}}",
     "bigMap": "인프라 맵 크게 보기",
     "setupGuide": "초기 설정 도우미 다시 보기",
     "askAi": "AI에게 질문: {{question}}"
@@ -5483,16 +5483,14 @@
     "addresses": "주소",
     "viewDeleted": "보기 {{name}}을(를) 삭제했습니다.",
     "noMatch": "검색·필터 조건에 맞는 항목이 없습니다.",
+    "noMatchOf_one": "전체 {{count}}개 중 검색·필터 조건에 맞는 항목이 없습니다.",
+    "noMatchOf_other": "전체 {{count}}개 중 검색·필터 조건에 맞는 항목이 없습니다.",
+    "filterAll": "{{name}}: 전체",
     "details": "{{name}} 상세 정보 펼치기",
     "more": "상세 정보",
     "detailsOnly": "상세 정보에만 표시",
     "clearFilter": "{{name}} 필터 해제",
     "savedViews": "저장한 보기",
-    "density": "행 밀도",
-    "densityOf": {
-      "comfortable": "넓게",
-      "compact": "좁게"
-    },
     "filterBy": "{{name}}(으)로 필터",
     "pendingRows_one": "새 행 {{count}}개 보기",
     "pendingRows_other": "새 행 {{count}}개 보기",
@@ -7979,8 +7977,8 @@
       "rulesOffLine": "경보 규칙이 모두 비활성화되어 있습니다",
       "alertsSilent_one": "노드 {{count}}개 응답 없음",
       "alertsSilent_other": "노드 {{count}}개 응답 없음",
-      "suspect_one": "의심 {{count}}",
-      "suspect_other": "의심 {{count}}",
+      "suspect_one": "랜섬웨어 의심 {{count}}",
+      "suspect_other": "랜섬웨어 의심 {{count}}",
       "verifyFailed_one": "검증 실패 {{count}}",
       "verifyFailed_other": "검증 실패 {{count}}",
       "haHelpLine": "노드 한 대에 갑자기 장애가 발생했을 때, 나머지 노드가 HA로 보호되는 VM을 모두 인계받아 재시작할 수 있는지 확인합니다.",
@@ -8113,6 +8111,8 @@
     "nodeCounts": "실행 {{running}} · 정지 {{stopped}} · 실패 {{failed}}",
     "nodeRowName": "{{node}} 노드",
     "nodeNoVms": "VM 없음",
+    "nodeStandby": "대기 {{n}}",
+    "ftCopy": "활성 노드 {{node}}에 장애가 발생하면 재부팅 없이 실행을 이어받습니다.",
     "nodeCapacity": "노드 전체 용량",
     "nodeAllocatable": "할당 가능 · {{sub}}",
     "nodeOn": "(실행 {{on}})",

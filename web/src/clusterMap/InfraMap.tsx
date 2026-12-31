@@ -428,6 +428,7 @@ function InfraMapBody({
         return { kind: "vms", node: null };
       case "vm":
       case "ghost":
+      case "copy":
         return { kind: "vm", id };
       case "more":
       case "hidden":

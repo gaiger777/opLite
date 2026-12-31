@@ -118,9 +118,19 @@ export async function planApply(body: ApplyRequest): Promise<PlanView> {
   return planOf(await call(api.POST("/apply", { params: { query: { dry_run: true } }, body })));
 }
 
-/** 볼 수 있는 모든 설정의 매니페스트(기본값과 같은 칸은 뺀 것) */
+/**
+ * 볼 수 있는 모든 설정의 매니페스트(기본값과 같은 칸은 뺀 것). 다른 세트나 Terraform이 관리하는 것에는 그 표시 레이블을 단다
+ * (`managedBy`) — 파일이나 편집기에 넣을 때 `withoutOwner`로 뗀다.
+ */
 export async function fetchAllManifests(): Promise<Manifest[]> {
-  return (await call(api.GET("/manifests", { params: { query: { minimal: true } } }))).documents;
+  const list = await call(api.GET("/manifests", { params: { query: { minimal: true } } }));
+  return list.documents.map((doc, i) => {
+    const owner = list.owners?.[list.ids?.[i] ?? ""];
+    const { metadata } = doc;
+    return owner
+      ? { ...doc, metadata: { ...metadata, labels: { ...metadata.labels, ...owner } } }
+      : doc;
+  });
 }
 
 /** 미리 본 계획을 그대로 적용한다(그사이 바뀐 것이 있으면 412 `plan_stale`). 시작한 Task를 돌려준다. */

@@ -414,7 +414,7 @@ it("pages long logs to fit the window", async () => {
   const table = await screen.findByRole("table", { name: "Audit log" });
   await within(table).findAllByText("Sign in");
   // 머리 줄 + 창 높이에 드는 줄
-  const n = fitRows(window.innerHeight, "comfortable", { rowHeight: 44, chrome: 420 });
+  const n = fitRows(window.innerHeight, { rowHeight: 44, chrome: 420 });
   expect(within(table).getAllByRole("row")).toHaveLength(n + 1);
   expect(screen.getByRole("navigation", { name: "Pages" })).toBeInTheDocument();
 });

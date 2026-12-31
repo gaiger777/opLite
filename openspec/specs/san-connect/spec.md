@@ -1,6 +1,6 @@
 # san-connect
 
-> 기준 main `a4202cbb` (2026-12-30) · 도메인 storage · 계보 계획 181, 189 · 안내서 `docs/guide/storage.md#공유-lvmiscsinvmetcp-풀`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 storage · 계보 계획 181, 189, 199 · 안내서 `docs/guide/storage.md#공유-lvmiscsinvmetcp-풀`
 
 ## Purpose
 
@@ -32,6 +32,11 @@ API는 루트의 `cluster.admin`이 없으면 노드 잠금 준비, LUN 훑어�
 
 API는 온라인이고 위트니스가 아닌 노드에 미완료 Task가 없고 클러스터 전체에 진행 중인 업그레이드나 노드 중단 작업이 없을 때만 잠금 준비를 받아야 한다(SHALL).
 
+#### Scenario: 시작을 기다리는 예약 업그레이드
+
+- **WHEN** 클러스터 업그레이드가 `scheduled` 상태로만 남아 있다
+- **THEN** 예약만으로는 `upgrade_running`을 돌려주지 않는다. 대상 노드의 미완료 작업과 투표 구성원 조건은 계속 확인한다. 다른 노드에서 `node-os-patch`만 진행 중인 경우는 `san_busy`의 별도 작업 목록에 포함되지 않는다
+
 #### Scenario: 준비할 수 없는 노드
 
 - **WHEN** `POST /san/prepare`의 `node`로 위트니스 또는 오프라인 작업 노드를 지정한다
@@ -41,7 +46,7 @@ API는 온라인이고 위트니스가 아닌 노드에 미완료 Task가 없고
 
 - **WHEN** 대상의 노드 비우기 또는 어느 노드에서든 잠금 준비·다시 시작·업그레이드·패키지 설치 Task가 남은 상태에서 잠금 준비를 청한다
 - **THEN** 409 `san_busy`다
-- **AND** 클러스터 업그레이드가 끝나지 않았으면 409 `upgrade_running`이 먼저다
+- **AND** 클러스터 업그레이드가 `scheduled`가 아닌 미완료 상태이면 409 `upgrade_running`이 먼저다
 
 ### Requirement: 잠금 준비로 HA와 이중화 VM의 리스를 위태롭게 하지 않는다
 
@@ -527,7 +532,7 @@ CLI는 `san scan`에서 접속을 생략하거나 iSCSI와 NVMe/TCP 중 하나�
 |---|---|---|---|
 | 모든 노드가 SAN 연결 기능을 알아야 한다 | `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/resources.rs::create_pool` `crates/orbivisor-api/src/resources.rs::patch_pool` `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-api/src/san.rs::prepare` `crates/orbivisor-api/src/san.rs::scan` `crates/orbivisor-api/src/san.rs::create_volume_group` `crates/orbivisor-types/src/task.rs::needs_san_connect` `crates/orbivisor-types/src/node.rs::SAN_CONNECT` | `crates/orbivisor-api/tests/pools_nvme.rs::nvme_pools_wait_for_every_node` `crates/orbivisor-types/src/task.rs::san_prepare_round_trips_and_needs_its_feature` | 시험 |
 | SAN 작업은 루트 관리자에게만 허용한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/resources.rs::require_host_admin` `crates/orbivisor-api/src/resources.rs::patch_pool` `crates/orbivisor-api/src/san.rs::scan` `crates/orbivisor-api/src/san.rs::prepare` `crates/orbivisor-api/src/san.rs::create_volume_group` | — | 코드 |
-| 노드 잠금 준비는 한 번에 한 노드만 받는다 | `crates/orbivisor-api/src/san.rs::prepare` `crates/orbivisor-api/src/san.rs::restart_blocker` `crates/orbivisor-api/src/backups.rs::check_online` | `crates/orbivisor-api/tests/san.rs::busy_nodes_are_refused` `crates/orbivisor-api/tests/san.rs::nodes_are_prepared_one_at_a_time` | 시험 |
+| 노드 잠금 준비는 한 번에 한 노드만 받는다 | `crates/orbivisor-api/src/san.rs::prepare` `crates/orbivisor-api/src/san.rs::restart_blocker` `crates/orbivisor-api/src/backups.rs::check_online` `crates/orbivisor-types/src/upgrade.rs::is_active` | `crates/orbivisor-api/tests/san.rs::busy_nodes_are_refused` `crates/orbivisor-api/tests/san.rs::nodes_are_prepared_one_at_a_time` | 시험 |
 | 잠금 준비로 HA와 이중화 VM의 리스를 위태롭게 하지 않는다 | `crates/orbivisor-api/src/san.rs::guarded_vms` `crates/orbivisor-api/src/san.rs::restart_blocker` `crates/orbivisor-api/src/san.rs::prepare` `crates/orbivisor-types/src/vm.rs::ha_active` | `crates/orbivisor-api/tests/san.rs::a_node_the_quorum_needs_is_refused_while_ha_vms_run_elsewhere` | 시험 |
 | 노드마다 겹치지 않는 잠금 번호를 정한다 | `crates/orbivisor-api/src/san.rs::prepare` `crates/orbivisor-api/src/san.rs::pick_host_id` `crates/orbivisor-api/src/san.rs::taken_host_ids` `crates/orbivisor-api/src/san.rs::reported` | `crates/orbivisor-api/tests/san.rs::a_node_gets_the_smallest_free_host_id` `crates/orbivisor-api/tests/san.rs::a_node_keeps_its_host_id` | 시험 |
 | 관리자가 지정한 잠금 설정을 보존한다 | `crates/orbivisor-driver/src/san.rs::configure_locking` `crates/orbivisor-driver/src/san.rs::host_id` `crates/orbivisor-api/src/tasks/san.rs::prepare` | `crates/orbivisor-driver/src/san.rs::a_new_node_gets_its_lock_settings` `crates/orbivisor-driver/src/san.rs::an_existing_host_id_is_kept` `crates/orbivisor-driver/src/san.rs::settings_made_by_the_administrator_are_left_alone` `crates/orbivisor-driver/src/san.rs::invalid_settings_are_taken_back` `crates/orbivisor-driver/src/san.rs::missing_packages_are_named_before_anything_changes` `crates/orbivisor-driver/src/san.rs::a_second_try_continues` | 시험 |
@@ -556,6 +561,8 @@ CLI는 `san scan`에서 접속을 생략하거나 iSCSI와 NVMe/TCP 중 하나�
 | 웹은 LUN의 내용과 노드의 준비 상태로 가능한 동작을 정한다 | `web/src/storage/create/SanLunFinder.tsx::SanLunFinder` `web/src/storage/create/SanLunFinder.tsx::LunRow` `web/src/storage/create/SanLunFinder.tsx::CreateVgDialog` `web/src/storage/create/PoolCreate.tsx::Connection` `web/src/storage/create/pool.ts::maskChap` `web/src/storage/create/pool.ts::poolFormFrom` `web/src/storage/SanParts.tsx::SanNodeFacts` `web/src/storage/SanParts.tsx::NvmeSettings` | `web/src/storage/create/SanLunFinder.test.tsx` `web/src/storage/create/pool.test.ts` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 시작 예약과 실행 중인 업그레이드를 구분했다. 예약만 있을 때의 동시 동작은 코드 대조다.
 
 - **NVMe 참조 검사** 기존 시험은 변경마다 기대한 오류 문자열이 있는지 확인한다. [추가 모의 시험](../../reviews/0f8586d5/reproduction.md#nvme)에서 포털만 변경하면 오류 2개, NQN만 변경하면 3개를 확인했다.
 

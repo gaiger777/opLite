@@ -85,6 +85,7 @@ const GRAPHIC: [string, string][] = [
   ["+N tile", TILE_COLOR.more],
   ["moving tile outline", TILE_STROKE.migrating!],
   ["arriving tile outline", TILE_STROKE.ghost!],
+  ["FT standby tile outline", TILE_STROKE.copy!],
   ["warm block", HEAT_COLOR.warm],
   ["hot block", HEAT_COLOR.hot],
   ["local pool", POOL_COLOR.cool],

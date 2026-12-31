@@ -9,6 +9,8 @@ import { alertName, type ClusterModel, isHa, type MapNode } from "@/clusterMap/m
 import { StatusChip } from "@/components/StatusChip";
 import { HardwareMini } from "@/hardware/HardwareChip";
 import { formatCapacity, formatMib } from "@/lib/format";
+import { ftCopyCells } from "@/vms/ft/copyRow";
+import { ftCopyMib, ftCopyNode } from "@/vms/ft/model";
 
 function Meter({ label, pct }: { label: string; pct: number | null }) {
   const tone = pct === null ? "" : pct >= 90 ? "bg-danger" : pct >= 70 ? "bg-warning" : "bg-brand";
@@ -69,6 +71,7 @@ export function NodeCard({ node, item }: { node: MapNode; item: NodeItem }) {
             {t("clusterMap.card.vms", { running: c.running, total })}
             {node.hiddenVms > 0 &&
               ` · ${t("clusterMap.label.hiddenCount", { count: node.hiddenVms })}`}
+            {item.copies > 0 && ` · ${t("clusterMap.label.copies", { count: item.copies })}`}
             {node.templates > 0 &&
               ` · ${t("clusterMap.card.templates", { count: node.templates })}`}
           </p>
@@ -113,10 +116,13 @@ export function VmCard({
   vm,
   nodeName,
   progress,
+  copy = false,
 }: {
   vm: Vm;
   nodeName(id: string | null | undefined): string;
   progress: number | null;
+  /** 무중단 이중화의 대기 VM 타일 */
+  copy?: boolean;
 }) {
   const { t } = useTranslation();
   const phase = vm.status.phase;
@@ -129,20 +135,34 @@ export function VmCard({
           ? "neutral"
           : "info";
   const m = vm.status.migration;
+  const node = nodeName(vm.status.node ?? vm.spec.node);
+  const standby = ftCopyNode(vm);
   return (
     <div className="flex flex-col gap-1.5">
       <p className="text-sm font-semibold">{vm.name}</p>
       <div className="flex flex-wrap gap-1">
-        <StatusChip tone={tone}>{t(`vms.phase.${phase}`)}</StatusChip>
+        {copy ? (
+          <>
+            <StatusChip tone="neutral">{t("vms.ftList.secondary")}</StatusChip>
+            {ftCopyCells(t, vm).phase}
+          </>
+        ) : (
+          <StatusChip tone={tone}>{t(`vms.phase.${phase}`)}</StatusChip>
+        )}
         {isHa(vm) && <StatusChip tone="neutral">{t("clusterMap.label.ha")}</StatusChip>}
       </div>
       <p>
         {t("clusterMap.card.vmSize", {
           vcpus: (vm.spec.cpu.sockets ?? 1) * vm.spec.cpu.cores,
-          memory: formatMib(vm.spec.memory_mib),
+          // 대기 노드는 체크포인트의 사본까지 두 배를 예약한다
+          memory: formatMib(copy ? ftCopyMib(vm) : vm.spec.memory_mib),
         })}
       </p>
-      <p>{t("clusterMap.label.onNode", { node: nodeName(vm.status.node ?? vm.spec.node) })}</p>
+      <p>
+        {standby
+          ? t("vms.ftList.pair", { active: node, standby: nodeName(standby) })
+          : t("clusterMap.label.onNode", { node })}
+      </p>
       {m && (
         <p className="font-medium text-info-fg">
           {progress !== null
@@ -180,7 +200,8 @@ export function mapCard(key: string, ctx: CardCtx): ReactNode {
     return <NodeCard node={node} item={item} />;
   }
   const tile = scene.tiles.get(key);
-  if (tile?.cell.vm && (tile.cell.kind === "vm" || tile.cell.kind === "ghost")) {
+  // `vm`이 있는 칸: VM, 옮겨 오는 VM, 이중화의 대기 VM
+  if (tile?.cell.vm) {
     const vm = ctx.vms?.find((v) => v.id === tile.cell.vm);
     if (vm) {
       return (
@@ -190,6 +211,7 @@ export function mapCard(key: string, ctx: CardCtx): ReactNode {
           progress={
             model?.moves.find((m) => m.vm === vm.id && m.kind === "migration")?.progress ?? null
           }
+          copy={tile.cell.kind === "copy"}
         />
       );
     }

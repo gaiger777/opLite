@@ -1,6 +1,6 @@
 # cluster-ca
 
-> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 171, 173 · 안내서 `docs/guide/cluster.md#클러스터-ca와-복구-코드`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 cluster · 계보 계획 171, 173, 199 · 안내서 `docs/guide/cluster.md#클러스터-ca와-복구-코드`
 
 ## Purpose
 
@@ -221,6 +221,11 @@ API는 `POST /cluster/ca/requests/{id}/certificate`에서 발급 CA와 용도, �
 
 API는 `GET /cluster/ca/rotation`에 교체 전 차단 사유를 `waiting`으로 돌려주고 하나라도 남으면 `POST /cluster/ca/rotation`을 거절해야 한다(SHALL).
 
+#### Scenario: 시작을 기다리는 예약 업그레이드
+
+- **WHEN** 클러스터 업그레이드가 `scheduled` 상태로만 남아 있다
+- **THEN** 예약만으로는 교체를 막지 않는다. 진행 중인 업그레이드나 미완료 노드 OS 패치 설치 작업은 교체 차단 사유다
+
 #### Scenario: 꺼진 노드나 진행 중인 이동
 
 - **GIVEN** 모든 노드가 `ca-lock`을 지원한다
@@ -410,7 +415,7 @@ CLI는 현장 확인 방식에서 `--node-key`가 해당 노드의 요청 키와
 | 관리자 서명은 루프백과 공용 API 이름을 제외하고 다른 노드의 주소를 거절한다 | `crates/orbivisorctl/src/ca.rs::sign` `crates/orbivisorctl/src/ca.rs::refusal` `crates/orbivisor-pki/src/request.rs::check_names` `crates/orbivisor-pki/src/request.rs::is_api_name` | `crates/orbivisorctl/src/ca.rs::another_nodes_address_is_never_signed` `crates/orbivisorctl/src/ca.rs::a_certificate_is_signed_only_after_it_is_shown_and_approved` | 시험 |
 | 서명한 인증서는 요청과 일치해야 한다 | `crates/orbivisor-api/src/ca_requests.rs::list_requests` `crates/orbivisor-api/src/ca_requests.rs::answer_request` `crates/orbivisor-pki/src/request.rs::answers` | `crates/orbivisor-api/tests/ca_requests.rs::a_node_gets_the_certificate_an_admin_signed` `crates/orbivisor-pki/src/request.rs::a_request_is_signed_and_the_certificate_answers_it` | 시험 |
 | 서명 대기는 노드별 경보 조건이다 | `crates/orbivisor-api/src/alerts/engine.rs::ca_request_findings` | `crates/orbivisor-api/tests/alerts.rs::a_waiting_certificate_request_raises_an_alert` | 시험 |
-| 교체를 시작할 수 없는 이유를 알린다 | `crates/orbivisor-api/src/ca_rotation.rs::blockers` `crates/orbivisor-api/src/ca_rotation.rs::view` `crates/orbivisor-api/src/ca_rotation.rs::start_rotation` `crates/orbivisor-api/src/cluster.rs::require_feature` | `crates/orbivisor-api/tests/ca_rotation.rs::a_rotation_goes_on_only_when_every_node_is_done` `crates/orbivisor-api/tests/ca_rotation.rs::a_rotation_waits_for_the_ovn_certificates` | 시험 |
+| 교체를 시작할 수 없는 이유를 알린다 | `crates/orbivisor-api/src/ca_rotation.rs::blockers` `crates/orbivisor-api/src/ca_rotation.rs::view` `crates/orbivisor-api/src/ca_rotation.rs::start_rotation` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/task.rs::is_node_upgrade` `crates/orbivisor-types/src/upgrade.rs::is_active` | `crates/orbivisor-api/tests/ca_rotation.rs::a_rotation_goes_on_only_when_every_node_is_done` `crates/orbivisor-api/tests/ca_rotation.rs::a_rotation_waits_for_the_ovn_certificates` | 시험 |
 | 교체할 CA는 독립된 이름과 키를 갖는다 | `crates/orbivisor-pki/src/rotation.rs::check_next_ca` `crates/orbivisor-api/src/ca_rotation.rs::start_rotation` | `crates/orbivisor-pki/src/rotation.rs::the_next_ca_has_its_own_name_and_key` `crates/orbivisor-api/tests/ca_rotation.rs::a_rotation_goes_on_only_when_every_node_is_done` | 시험 |
 | 노드는 새 CA의 서명 또는 현장 확인을 요구한다 | `crates/orbivisor-api/src/ca_rotation.rs::start_rotation` `crates/orbivisor-api/src/cert_keeper.rs::rotation_step` `crates/orbivisor-pki/src/rotation.rs::may_trust` | `crates/orbivisor-pki/src/rotation.rs::only_a_signed_or_confirmed_ca_is_trusted` `crates/orbivisor-api/tests/ca_rotation.rs::a_rotation_goes_on_only_when_every_node_is_done` `crates/orbivisor-api/tests/ca_rotation.rs::a_rotation_can_be_undone_before_it_ends` | 시험 |
 | 교체 시작은 클러스터 신원을 고정한다 | `crates/orbivisor-api/src/ca_rotation.rs::start_rotation` | `crates/orbivisor-api/tests/ca_rotation.rs::a_rotation_goes_on_only_when_every_node_is_done` | 시험 |
@@ -425,6 +430,8 @@ CLI는 현장 확인 방식에서 `--node-key`가 해당 노드의 요청 키와
 | 현장 확인 방식의 재발급은 노드별 키를 대조한다 | `crates/orbivisorctl/src/ca_rotate.rs::run` `crates/orbivisorctl/src/ca.rs::approve` `crates/orbivisorctl/src/ca.rs::ask` `crates/orbivisor-pki/src/request.rs::new_names` | `crates/orbivisorctl/src/ca.rs::only_keys_seen_on_the_node_are_signed` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 시작 예약과 실행 중인 업그레이드를 구분했다. 예약만 있을 때의 동시 동작은 코드 대조다.
 
 - **계보**: `docs/superpowers/specs/2026-12-26-plan171-ca-key-design.md`와 `docs/superpowers/plans/2026-12-26-plan171-ca-key.md`의 키 잠금·합류·갱신·교체를 대조했다. 계획 173에서 노드가 보증하는 OVN 인증서가 완료 조건에 더해졌다.
 - **문서와 코드의 차이**: `D-1334` 설계 171 §5는 만료 60일 전으로 적는다. `crates/orbivisor-pki/src/lib.rs::needs_renewal`의 비교는 남은 초가 60일보다 작을 때다. 안내서의 새 클러스터 기본 잠금은 현재 CLI 기준이다. `--unlocked-ca`와 `lock_ca`를 생략하는 제어 소켓 요청은 예외다.

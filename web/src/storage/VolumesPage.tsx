@@ -469,7 +469,6 @@ export function VolumesPage() {
             <EmptyState
               title={t("volumes.empty")}
               description={t("help.volumes.empty")}
-              diagram="storageSharing"
               help="volumes.page"
             />
           ) : undefined

@@ -29,7 +29,6 @@ import {
   replanNeeded,
   useApplySets,
 } from "@/declarative/api";
-import { manifestKind } from "@/declarative/compare";
 import {
   appendText,
   declaredDocuments,
@@ -152,9 +151,8 @@ export function ApplyYamlDialog({
   const shownProblem = read.problem ? problem : tried ? problem : undefined;
 
   // 세트에는 있는데 YAML에서 뺀 리소스
-  const removed = (target?.status.objects ?? []).filter(
-    (o) => !documents.some((d) => d.kind === manifestKind(o.kind) && d.metadata.name === o.name),
-  );
+  const kept = new Set(documents.map(docKey));
+  const removed = target ? declaredDocuments(target).filter((d) => !kept.has(docKey(d))) : [];
   const plan = useQuery({
     queryKey: ["apply-plan", session, round, prune, pruneData, force],
     queryFn: () =>
@@ -466,7 +464,7 @@ export function ApplyYamlDialog({
                         hint={t("declarative.apply.pruneHint", {
                           names: removed
                             .slice(0, 5)
-                            .map((o) => `${kindName(o.kind, t)} ${o.name}`)
+                            .map((d) => `${kindName(d.kind, t)} ${d.metadata.name}`)
                             .join(", "),
                           more: removed.length > 5 ? " …" : "",
                         })}

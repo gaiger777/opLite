@@ -1,6 +1,6 @@
 # load-balancers
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 network · 계보 계획 67, 88, 89, 156, 177, 180, 178, 184 · 안내서 `docs/guide/network.md#부하-분산`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 network · 계보 계획 67, 88, 89, 156, 177, 180, 178, 184, 199 · 안내서 `docs/guide/network.md#부하-분산`
 
 ## Purpose
 
@@ -127,6 +127,11 @@ API는 리스너가 1~16개이고 같은 프로토콜·포트가 한 번뿐이�
 
 API는 리스너의 `health`에서 `interval_secs` 1~300, `timeout_secs` 1~`interval_secs`, `rise`와 `fall` 1~10만 받고, 빠진 칸은 차례로 5·3·2·3으로
 채워야 한다(SHALL).
+
+#### Scenario: 여러 게스트를 패치할 때의 건강 판정
+
+- **WHEN** 패치한 VM이 부하 분산기에서 정상으로 돌아왔는지 본다
+- **THEN** 유효한 구성에 그 VM을 포함하고 해당 멤버 상태가 `Offline`인 부하 분산기의 이름을 반환한다. 미확인이나 검사 없음은 이 목록에 넣지 않는다
 
 #### Scenario: 빈 건강 검사
 
@@ -776,7 +781,7 @@ API는 종류 `LoadBalancer`의 문서에서 멤버의 `vm`을 VM 이름으로 �
 | 만들기와 바꾸기는 부하 분산기의 설정 권한과 네트워크의 할당 권한을 함께 요구한다 | `crates/orbivisor-api/src/load_balancers.rs::create_load_balancer` `crates/orbivisor-api/src/load_balancers.rs::patch_load_balancer` `crates/orbivisor-api/src/authz/mod.rs::require_networks` `crates/orbivisor-api/src/authz/mod.rs::require` | — | 코드 |
 | 새 멤버는 그 멤버의 VM이나 네트워크의 권한을 요구한다 | `crates/orbivisor-api/src/load_balancers.rs::require_members` `crates/orbivisor-api/src/authz/mod.rs::require_keyed` | `crates/orbivisor-api/tests/sdn_services.rs::network_config_on_a_vm_adds_it_as_a_member` | 시험 |
 | 리스너와 멤버의 수와 꼴에 한도가 있다 | `crates/orbivisor-types/src/load_balancer.rs::validate` `crates/orbivisor-api/src/load_balancers.rs::check_lb` | `crates/orbivisor-types/src/load_balancer.rs::validates` `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
-| 건강 검사의 값은 정한 범위 안이고 빠진 값은 기본값이다 | `crates/orbivisor-types/src/load_balancer.rs::LbHealth` `crates/orbivisor-types/src/load_balancer.rs::validate` | `crates/orbivisor-types/src/load_balancer.rs::validates` `crates/orbivisor-types/src/load_balancer.rs::storage_format_round_trips_and_validates` | 시험 |
+| 건강 검사의 값은 정한 범위 안이고 빠진 값은 기본값이다 | `crates/orbivisor-types/src/load_balancer.rs::LbHealth` `crates/orbivisor-types/src/load_balancer.rs::validate` `crates/orbivisor-api/src/load_balancers.rs::down_in` | `crates/orbivisor-types/src/load_balancer.rs::validates` `crates/orbivisor-types/src/load_balancer.rs::storage_format_round_trips_and_validates` `crates/orbivisor-api/tests/guest_patches.rs::vms_of_one_balancer_wait_for_each_other` | 시험 |
 | VIP 네트워크는 라우터에 이은 IPv4 오버레이 네트워크다 | `crates/orbivisor-api/src/load_balancers.rs::vip_router` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
 | 바깥 VIP의 네트워크는 그 라우터의 외부다 | `crates/orbivisor-api/src/load_balancers.rs::check_lb` `crates/orbivisor-types/src/router/bgp.rs::advertised` `crates/orbivisord/src/router_bgp.rs::speakers` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` `crates/orbivisor-types/src/router/bgp.rs::advertises_only_what_goes_through_the_router` | 시험 |
 | 멤버는 같은 라우터의 인터페이스에서 닿아야 한다 | `crates/orbivisor-api/src/load_balancers.rs::member_target` `crates/orbivisor-api/src/load_balancers.rs::check_lb` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
@@ -804,6 +809,8 @@ API는 종류 `LoadBalancer`의 문서에서 멤버의 `vm`을 VM 이름으로 �
 | 선언형 문서와 Terraform은 멤버 VM을 이름으로 적고 서버가 고른 주소를 지킨다 | `crates/orbivisor-api/src/declarative/kinds/load_balancer.rs::LbAdapter` `terraform/internal/resources/kinds.go` `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` | `crates/orbivisor-api/tests/declarative_kinds_b.rs::load_balancers_name_their_member_vms_and_keep_server_addresses` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 여러 게스트를 패치할 때의 건강 판정 조건을 반영했다. 같은 부하 분산기의 VM 간 대기는 모의 시험, 결과 미상은 코드에서 확인했다.
 
 - **계보**: 계획 67(부하 분산기·바깥 VIP·건강 검사·경보 — 설계 `docs/superpowers/specs/2026-11-21-sdn-ovn-plan67-design.md` 7·11·13절과 18절의 스테이지 보고, 리뷰에서 고친 것), 88(멤버
   권한에 VM의 `network.config`, 울타리 레이블, 레이블 거르기), 89(원격 그룹 규칙의 경고). 계획 문서 셋은 부하 분산을 말하는 줄만 검색해 읽었다. 계획 178의 프록시·TLS·관찰과 계획 184의 바깥 VIP 광고도 대조했다.

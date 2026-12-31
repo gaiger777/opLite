@@ -150,7 +150,13 @@ fn report(env: &Env) -> OsPatchReport {
 
 /// 등록하고 막 켠 노드(패키지 관리자만 안다)와 가짜 dnf를 쓰는 실행기
 async fn env_with(f: &FakeApt) -> Env {
-    let mut env = Env::start().await;
+    let last = orbivisor_api::LastOsPatches::default();
+    let packages = Arc::new(orbivisor_api::OsPackageNames {
+        host: Some(config(f)),
+        guests: None,
+        last: last.clone(),
+    });
+    let mut env = Env::start_with_state(|s| s.os_packages = Some(packages)).await;
     set_status(&env, |s| {
         s.os_patches = Some(OsPatchReport {
             manager: Some(PackageManager::Dnf),
@@ -170,7 +176,11 @@ async fn env_with(f: &FakeApt) -> Env {
         umount: f.path("umount"),
         keys: f.path("keys"),
     };
-    let patches = Arc::new(OsPatches::new(config(f), units).with_files(files));
+    let patches = Arc::new(
+        OsPatches::new(config(f), units)
+            .with_files(files)
+            .with_last(last),
+    );
     env.start_runner_config(Arc::new(DirStorage::new("qemu-img", MOUNT_ROOT)), |c| {
         c.os_patches = Some(patches)
     })
@@ -211,6 +221,15 @@ async fn the_check_task_records_the_advisories() {
     assert_eq!(r.updates, 3);
     assert_eq!(r.advisories[0].id, "RLSA-2026:105695");
     assert!(!r.reboot_required && r.expects_reboot(OsPatchScope::Security));
+    // CVE마다의 설명은 커서 상태에 쓰지 않고, 그 노드에서 읽는다.
+    assert!(r.advisories.iter().all(|a| a.flaws.is_empty()));
+    let (status, full) = admin.get("/nodes/node1/os-patches").await;
+    assert_eq!(status, StatusCode::OK, "{full}");
+    assert_eq!(full["checked_at"], json!(r.checked_at));
+    let flaw = &full["advisories"][0]["flaws"][0];
+    assert_eq!(flaw["cve"], "CVE-2026-46280", "{full}");
+    let text = flaw["summary"].as_str().unwrap();
+    assert!(text.ends_with("to avoid use-after-free"), "{text}");
     let mut calls = f.lines("dnf.calls");
     calls.retain(|c| !c.is_empty()); // `--qf`의 줄바꿈
     assert!(
@@ -302,6 +321,10 @@ async fn an_unreachable_repository_keeps_the_last_advisories() {
     assert_eq!(serde_json::to_value(r.problem).unwrap(), "unreachable");
     assert_eq!(r.counts.total(), 3);
     assert!(r.reboot_required && r.error.is_some());
+    // 지난 공지의 설명도 남고, 실패한 까닭은 지금 것이다.
+    let (_, full) = admin.get("/nodes/node1/os-patches").await;
+    assert_eq!(full["problem"], "unreachable", "{full}");
+    assert!(full["advisories"][0]["flaws"].is_array(), "{full}");
     let (_, plan) = admin.post(OS, os_options()).await;
     assert_eq!(blocking(&plan), ["os_patches_unreachable"], "{plan}");
 }
@@ -469,6 +492,7 @@ async fn the_script_lists_the_installed_packages() {
     let packages = Arc::new(orbivisor_api::OsPackageNames {
         host: Some(config(&f)),
         guests: None,
+        last: Default::default(),
     });
     let env = Env::start_with_state(|s| s.os_packages = Some(packages)).await;
     let admin = env.admin().await;

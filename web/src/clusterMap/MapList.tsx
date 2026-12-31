@@ -59,12 +59,16 @@ export function MapList({
   const { t } = useTranslation();
   const nodes = new Map(model.nodes.map((n) => [n.id, n]));
   const byNode = new Map<string | null, MapVm[]>();
+  const copiesOn = new Map<string, MapVm[]>();
   for (const vm of model.vms) {
     byNode.set(vm.node, [...(byNode.get(vm.node) ?? []), vm]);
+    if (vm.copy) {
+      copiesOn.set(vm.copy, [...(copiesOn.get(vm.copy) ?? []), vm]);
+    }
   }
 
-  const vmItems = (vms: readonly MapVm[]) =>
-    vms.length === 0 ? null : (
+  const vmItems = (vms: readonly MapVm[], copies: readonly MapVm[] = []) =>
+    vms.length + copies.length === 0 ? null : (
       <ul className="ml-5 flex flex-col gap-0.5">
         {vms.map((vm) => (
           <li key={vm.id} className="flex flex-wrap items-baseline gap-x-2">
@@ -81,6 +85,22 @@ export function MapList({
               {t(`vms.phase.${vm.phase}`)}
               {vm.migration &&
                 ` · ${t(`${L}.moving`, { node: nodes.get(vm.migration.to)?.name ?? "" })}`}
+            </span>
+          </li>
+        ))}
+        {copies.map((vm) => (
+          <li key={`copy:${vm.id}`} className="flex flex-wrap items-baseline gap-x-2">
+            <Button
+              variant="link"
+              size="sm"
+              className="h-auto p-0"
+              data-key={`copy:${vm.id}`}
+              onClick={(e) => onOpen(`copy:${vm.id}`, e.currentTarget)}
+            >
+              {vm.name}
+            </Button>
+            <span className="text-xs text-muted-foreground">
+              {t(`${L}.copyOf`, { node: nodes.get(vm.node ?? "")?.name ?? "—" })}
             </span>
           </li>
         ))}
@@ -106,7 +126,7 @@ export function MapList({
           </Button>
           <span className="text-xs text-muted-foreground">{nodeState(t, n)}</span>
         </div>
-        {vmItems(byNode.get(n.id) ?? [])}
+        {vmItems(byNode.get(n.id) ?? [], copiesOn.get(n.id))}
       </li>
     );
   };

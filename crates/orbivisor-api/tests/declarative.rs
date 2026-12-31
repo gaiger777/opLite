@@ -959,6 +959,14 @@ async fn pools_terraform_labels_and_single_deletes() {
     assert_eq!(status, StatusCode::OK, "{one}");
     assert_eq!(one["spec"]["nodes"], json!(["node1"]));
     assert!(one["metadata"].get("labels").is_none(), "{one}");
+    // 목록은 관리하는 것을 문서 밖에 적는다(화면의 "다른 세트가 관리").
+    let (_, list) = admin.get("/manifests?minimal=true").await;
+    assert_eq!(
+        list["owners"],
+        json!({ stored.id.to_string(): { "orbivisor.io/managed-by": "terraform" } }),
+        "{list}"
+    );
+    assert!(!list["documents"].to_string().contains("managed-by"));
     // 하나 지우기(Terraform Delete)
     let (status, body) = admin.delete("/manifests/storage-pool/fast").await;
     assert_eq!(status, StatusCode::OK, "{body}");

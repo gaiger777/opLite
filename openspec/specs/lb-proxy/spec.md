@@ -1,6 +1,6 @@
 # lb-proxy
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 network · 계보 계획 67·156·178-2 · 안내서 `docs/guide/network.md#프록시로-나누기`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 network · 계보 계획 67·156·178-2, 199 · 안내서 `docs/guide/network.md#프록시로-나누기`
 
 ## Purpose
 
@@ -196,7 +196,12 @@ API는 최대 복제 수를 적용해 각 목록의 한도까지 늘린 뒤 모�
 
 ### Requirement: 리더가 작업할 수 있는 때에만 상태를 맞춘다
 
-리더는 모든 노드가 기능을 지원하고 클러스터 업그레이드와 복원 보류가 없으며 읽기 장벽을 통과했을 때만 프록시를 조정해야 한다(SHALL).
+리더는 모든 노드가 기능을 지원하고 진행 중인 클러스터 업그레이드와 복원 보류가 없으며 읽기 장벽을 통과했을 때만 프록시를 조정해야 한다(SHALL).
+
+#### Scenario: 시작을 기다리는 예약 업그레이드
+
+- **WHEN** 클러스터 업그레이드가 `scheduled` 상태로만 남아 있다
+- **THEN** 업그레이드가 예약된 사실만으로 프록시 조정을 건너뛰지 않는다. 기능 지원과 복원 보류, 읽기 장벽 조건은 그대로다
 
 #### Scenario: 공통 회차
 
@@ -205,7 +210,7 @@ API는 최대 복제 수를 적용해 각 목록의 한도까지 늘린 뒤 모�
 
 #### Scenario: 멈춘 회차
 
-- **WHEN** 리더가 바뀌거나 미완료 업그레이드가 있으면
+- **WHEN** 리더가 바뀌거나 `scheduled`가 아닌 미완료 업그레이드가 있으면
 - **THEN** 그 회차에 프록시를 만들지 않고 메모리의 연속 장애 시작 시각을 비운다
 
 #### Scenario: 겹친 쓰기
@@ -547,7 +552,7 @@ CLI는 `lb proxy`와 `lb rule`에서 기존 설정을 읽어 지정한 칸이나
 | 프록시는 HTTP 전달 헤더를 다시 쓴다 | `crates/orbivisor-types/src/lb_proxy.rs::haproxy_config` | `crates/orbivisor-types/src/lb_proxy.rs::the_config_follows_the_spec`, `crates/orbivisor-types/src/lb_proxy.rs::the_config_opens_tls_only_with_a_certificate` | 시험 |
 | 프록시가 기본 멤버와 규칙의 멤버를 직접 검사한다 | `crates/orbivisor-types/src/lb_proxy.rs::backend`, `crates/orbivisor-types/src/load_balancer.rs::member_addrs` | `crates/orbivisor-types/src/lb_proxy.rs::the_config_follows_the_spec` | 시험 |
 | 친화가 있으면 프록시가 출발 주소로 대상을 고른다 | `crates/orbivisor-types/src/lb_proxy.rs::backend` | `crates/orbivisor-types/src/lb_proxy.rs::the_config_follows_the_spec` | 시험 |
-| 리더가 작업할 수 있는 때에만 상태를 맞춘다 | `crates/orbivisor-api/src/lb_autoscale.rs::run`, `crates/orbivisor-api/src/lb_autoscale.rs::may_act`, `crates/orbivisor-api/src/lb_proxy.rs::ProxyTicker::tick_once`, `crates/orbivisor-api/src/lb_proxy.rs::step` | — | 코드 |
+| 리더가 작업할 수 있는 때에만 상태를 맞춘다 | `crates/orbivisor-api/src/lb_autoscale.rs::run`, `crates/orbivisor-api/src/lb_autoscale.rs::may_act`, `crates/orbivisor-api/src/lb_proxy.rs::ProxyTicker::tick_once`, `crates/orbivisor-api/src/lb_proxy.rs::step` `crates/orbivisor-types/src/upgrade.rs::is_active` | — | 코드 |
 | 프록시의 id와 MAC을 먼저 정한다 | `crates/orbivisor-api/src/lb_proxy.rs::decide`, `crates/orbivisor-api/src/lb_proxy.rs::push`, `crates/orbivisor-api/src/lb_proxy.rs::create` | `crates/orbivisor-api/tests/lb_proxy.rs::makes_the_proxies_then_takes_the_vip_and_gives_it_back` | 시험 |
 | 복원 도우미와 프록시의 초기 램 디스크를 구분한다 | `packaging/restore-image/build.sh`, `packaging/restore-image/imagetool.py`의 cmd_manifest 함수, `packaging/restore-image/proxy.lock` | `packaging/tests/restore-image-test.sh` | 시험 |
 | 프록시 안에서 주소를 적용하고 이웃에게 알린다 | `crates/orbivisor-restore/src/agent/proxy.rs::handle`, `crates/orbivisor-restore/src/agent/proxy.rs::announce`, `crates/orbivisor-restore/src/agent/netlink.rs::check`, `crates/orbivisor-restore/src/agent/netlink.rs::messages` | `crates/orbivisor-restore/src/agent/netlink.rs::addresses_no_host_can_have_are_refused`, `crates/orbivisor-restore/src/agent/netlink.rs::every_message_states_its_own_length` | 시험 |
@@ -568,6 +573,8 @@ CLI는 `lb proxy`와 `lb rule`에서 기존 설정을 읽어 지정한 칸이나
 | 웹은 노드 지원과 규칙 입력을 확인한다 | `web/src/lb/proxy/proxy.ts::proxySupport`, `web/src/lb/proxy/proxy.ts::checkProxy`, `web/src/lb/create/LbCreate.tsx::ProxyPicker`, `web/src/lb/create/LbCreate.tsx::lbRequest`, `web/src/lb/lb.ts::checkListeners` | `web/src/lb/LoadBalancersPage.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 시작 예약과 실행 중인 업그레이드를 구분했다. 예약만 있을 때의 동시 동작은 코드 대조다.
 
 - **배포 검토** — 모의 패키지를 쓴 이미지 시험에서 해시와 파일 구성·빠진 라이브러리 오류를 확인했다. 주소와 메시지 구성은 단위 시험으로 확인했다. Linux에서 경로를 만들거나 이웃에게 실제로 알리는 동작과 알림 실패 뒤 응답은 코드로 대조했다.
 

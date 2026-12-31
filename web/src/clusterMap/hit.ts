@@ -6,7 +6,7 @@ import type { Lod } from "@/clusterMap/lod";
 
 export type Hit =
   | { kind: "node"; key: string }
-  /** 타일(`vm:`·`more:`·`hidden:`·`ghost:` 열쇠)과 그 노드 열쇠 */
+  /** 타일(`vm:`·`more:`·`hidden:`·`ghost:`·`copy:` 열쇠)과 그 노드 열쇠 */
   | { kind: "tile"; key: string; node: string }
   /** 포트 줄의 포트(계획 75)와 그 노드 열쇠 */
   | { kind: "port"; key: string; node: string }

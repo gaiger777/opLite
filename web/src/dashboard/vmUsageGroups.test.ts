@@ -169,15 +169,23 @@ it("groups VMs under every node — nodes without VMs too — with counts from t
 
 // "노드 없음" 묶음이 깜빡이지 않게(사용자 2026-12-20): 늦춘 값이 참일 때만 두고, 그새 없어졌으면 빈 묶음으로 자리를 지킨다
 it("keeps the no-node group steady while VMs come and go", () => {
-  const placed = { id: "n1", name: "node-a", vms: [], running: 1, stopped: 0, failed: 0 };
-  const none = { id: "", name: "", vms: [], running: 1, stopped: 0, failed: 0 };
+  const placed = {
+    id: "n1",
+    name: "node-a",
+    vms: [],
+    running: 1,
+    stopped: 0,
+    failed: 0,
+    copies: [],
+  };
+  const none = { id: "", name: "", vms: [], running: 1, stopped: 0, failed: 0, copies: [] };
   // 막 나타난 묶음은 아직 두지 않는다
   expect(withUnplaced([placed, none], false)).toEqual([placed]);
   // 자리를 잡은 묶음은 VM이 잠깐 빠져도 빈 묶음으로 남는다
   expect(withUnplaced([placed, none], true)).toEqual([placed, none]);
   expect(withUnplaced([placed], true)).toEqual([
     placed,
-    { id: "", name: "", vms: [], running: 0, stopped: 0, failed: 0 },
+    { id: "", name: "", vms: [], running: 0, stopped: 0, failed: 0, copies: [] },
   ]);
   expect(withUnplaced([placed], false)).toEqual([placed]);
   expect(withUnplaced([], true)).toEqual([]);
@@ -197,4 +205,25 @@ test("the name column only grows", () => {
   // 24글자까지
   rerender({ names: ["a".repeat(40)] });
   expect(result.current).toBe("24ch");
+});
+
+it("puts the standby of a fault tolerant VM under its own node without counting it as a VM", () => {
+  const base = vm("ft-demo", "running");
+  const ft = vm("ft-demo", "running", {
+    status: {
+      ...base.status,
+      node: "n1",
+      ft: { epoch: 1, state: { kind: "protected" }, secondary: "n2", replicas: [] } as never,
+    },
+  });
+  const groups = groupByNode(
+    [usage("ft-demo", "n1", 10)],
+    [ft],
+    hostsOf(NODES, undefined, [ft]),
+    String,
+  );
+  const at = (id: string) => groups.find((g) => g.id === id)!;
+  expect(at("n1").copies).toEqual([]);
+  expect(at("n2").copies.map((v) => v.name)).toEqual(["ft-demo"]);
+  expect([at("n2").running, at("n2").vms.length]).toEqual([0, 0]);
 });

@@ -1,6 +1,6 @@
 # live-migration
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 mobility · 계보 계획 20, 21, 79, 143, 148, 175, 176 · 안내서 `docs/guide/vms.md#라이브-마이그레이션`
+> 기준 main `1100a375` (2026-12-31) · 도메인 mobility · 계보 계획 20, 21, 79, 143, 148, 175, 176 · 안내서 `docs/guide/vms.md#라이브-마이그레이션`
 
 ## Purpose
 
@@ -790,8 +790,26 @@ CLI는 `orbivisorctl vm migrate VM NODE`를 받으면 대상 노드의 CPU와 NU
 
 ### Requirement: 웹은 지도에서 끌거나 여러 VM을 골라 옮긴다
 
-웹 화면은 클러스터 지도에서 켜진 VM을 끌 때 놓을 노드마다 받을 수 있는지 미리 보이고 받을 수 있는 노드에서만 옮기기 대화상자를 열며, 노드 상세에서 고른 여러
-VM은 옮길 수 있는 VM마다 요청을 하나씩 보내야 한다(SHALL).
+웹 화면은 홈과 큰 인프라 맵에서 켜진 VM을 끌거나 `m`으로 옮길 때 받을 수 있는 노드를 미리 보이고 해당 노드에 놓으면 대상을 고른 옮기기 대화상자를 열며, 노드 상세에서 고른 여러 VM은 옮길 수 있는 VM마다 요청을 하나씩 보내야 한다(SHALL).
+
+#### Scenario: 홈 맵에서 다른 노드로 끈다
+
+- **GIVEN** 화면 폭이 768px이고 `n1`의 실행 중인 VM `web`에 `vm.migrate`가 있으며 옮기기를 막는 작업이 없고 맵의 이동 판정과 안내 문구가 준비됐다
+- **WHEN** 마우스나 펜의 주 단추로 타일을 눌러 4px보다 멀리 끈 뒤 받을 수 있는 `n2`에 놓는다
+- **THEN** `n2`를 미리 선택한 `web`의 옮기기 대화상자가 열린다. 놓는 동작만으로 `POST /vms/{key}/migrate`를 보내지 않는다
+
+#### Scenario: 손가락으로 길게 누른다
+
+- **WHEN** 홈 맵에서 `web` 타일을 손가락으로 400ms 누른다
+- **THEN** VM을 들지 않고 한 손가락의 세로 스크롤을 허용한다. 화면 폭이 767px 이하인 홈에서는 마우스와 펜으로도 VM을 끌 수 없다
+- **AND** 큰 맵은 손가락으로 타일을 350ms 길게 눌러 끌 수 있다
+
+#### Scenario: 키보드로 옮길 노드를 고른다
+
+- **GIVEN** 큰 맵이나 화면 폭이 767px를 넘을 때의 홈 맵에서 옮길 수 있는 `web` 타일에 초점이 있다
+- **WHEN** `m`을 누른 뒤 화살표로 노드를 골라 Enter를 누른다
+- **THEN** 유지보수 중인 `n3`이면 막힌 이유를 알리고 창을 열지 않는다. 받을 수 있는 `n2`이면 끌어 놓을 때와 같은 대화상자를 연다
+- **AND** 노드를 고르다가 Esc를 누르면 취소한다. VM에 `vm.migrate`가 없으면 `m`을 눌러도 옮길 수 없는 이유만 알린다
 
 #### Scenario: 받을 수 없는 노드 위에 끈다
 
@@ -844,11 +862,12 @@ VM은 옮길 수 있는 VM마다 요청을 하나씩 보내야 한다(SHALL).
 | 중간에 끊긴 옮기기는 기록이 가리키는 쪽만 남긴다 | `crates/orbivisor-reconciler/src/worker.rs::clear_migration` `crates/orbivisor-api/src/tasks/migrate.rs::sweep_every` `crates/orbivisor-api/src/tasks/migrate.rs::sweep` `crates/orbivisor-api/src/tasks/migrate.rs::sweep_incoming` | `crates/orbivisor-reconciler/tests/migration.rs::migration_left_by_a_restart_is_rolled_back` `crates/orbivisor-reconciler/tests/migration.rs::active_migration_left_by_a_restart_is_cancelled` `crates/orbivisor-reconciler/tests/migration.rs::stale_source_of_a_committed_migration_is_restarted_fresh` `crates/orbivisor-api/tests/incoming.rs::sweep_stops_a_receiving_qemu_left_behind` `crates/orbivisor-api/tests/incoming.rs::sweep_stops_a_source_qemu_committed_elsewhere` `crates/orbivisor-api/tests/incoming.rs::sweep_stops_a_source_qemu_of_a_deleted_vm` | 시험 |
 | CLI의 옮기기는 끝까지 기다린다 | `crates/orbivisorctl/src/cli.rs::vm_migrate` `crates/orbivisorctl/src/cpu.rs::migrate_warnings` `crates/orbivisorctl/src/numa.rs::migrate_reason` `crates/orbivisorctl/src/client.rs::MIGRATE_WAIT` | `crates/orbivisorctl/src/cli.rs::vm_migrate_sends_the_pool_and_shows_progress` `crates/orbivisorctl/src/cli.rs::vm_migrate_ignores_a_broken_stderr` `crates/orbivisorctl/src/cpu.rs::commands_print_tables` | 시험 |
 | 웹의 옮기기 대화상자는 받을 수 없는 대상으로 보내지 않는다 | `web/src/vms/VmMigrateDialog.tsx::VmMigrateDialog` `web/src/vms/migrate.ts::migrationTargets` `web/src/vms/actions.ts::availability` `web/src/vms/actions.ts::moveAvailability` `web/src/vms/VmMenu.tsx` | `web/src/vms/VmMigrateDialog.test.tsx` `web/src/vms/actions.test.ts` | 시험 |
-| 웹은 지도에서 끌거나 여러 VM을 골라 옮긴다 | `web/src/clusterMap/drop.ts::dropCheck` `web/src/clusterMap/drop.ts::dragBlock` `web/src/clusterMap/useMapDrag.ts::useMapDrag` `web/src/vms/bulk.ts::bulkReason` `web/src/vms/VmBulkDialog.tsx::VmBulkDialog` | `web/src/clusterMap/drop.test.ts` `web/src/clusterMap/ClusterMapDrag.test.tsx` `web/src/nodes/NodeDetailPage.test.tsx` `web/src/vms/bulk.test.ts` | 시험 |
+| 웹은 지도에서 끌거나 여러 VM을 골라 옮긴다 | `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/MapScene.tsx::MapScene` `web/src/clusterMap/sceneMove.ts::onMoveKey` `web/src/components/data-table/DataTable.tsx::useIsPhone` `web/src/dnd/core.ts::step` `web/src/clusterMap/drop.ts::dropCheck` `web/src/clusterMap/drop.ts::dragBlock` `web/src/clusterMap/useMapDrag.ts::useMapDrag` `web/src/vms/bulk.ts::bulkReason` `web/src/vms/VmBulkDialog.tsx::VmBulkDialog` | `web/src/clusterMap/drop.test.ts` `web/src/clusterMap/ClusterMapDrag.test.tsx` `web/src/nodes/NodeDetailPage.test.tsx` `web/src/vms/bulk.test.ts` | 시험 |
 
 ## 확인 메모
 
 - **계보**:
+  - `935c6bdd`에서 홈 맵에도 큰 맵의 옮기기 판정을 연결했다. `docs/guide/web-ui.md`의 ‘인프라 지도’와 ‘끌어 옮기기’를 대조했다. `web/src/clusterMap/useMapDrag.ts::useMapDrag`가 대상 노드를 옮기기 대화상자에 넘기며, `vm.migrate`는 VM마다 확인한다.
   - 설계 `docs/superpowers/specs/2026-10-30-live-migration-design.md`와 계획 20이 공유 풀 위의 옮기기(Task, 확정, 되돌리기, 정리)를, 계획 21이 UEFI
     변수가 VM을 따라가는 것을 만들었다. 로컬 디스크 복사는 뒤의 `docs/superpowers/specs/2026-11-10-storage-migration-design.md`(계획 42)다.
   - 설계 `docs/superpowers/specs/2026-12-22-plan143-state-backup-patching-design.md`(143-4)가 같은 QEMU 판만 받던 규칙을 머신 꼴을 보내고 더 새 판을 받는 것으로
@@ -870,6 +889,7 @@ VM은 옮길 수 있는 VM마다 요청을 하나씩 보내야 한다(SHALL).
     `a.b.c`가 같으면 배포판 릴리스 번호를 견주고, 읽지 못하면 같은 문자열만 받는다. `crates/orbivisor-types/src/qemu_version.rs::may_receive`
   - `docs/guide/vms.md` 라이브 마이그레이션 — 원본은 대상의 `address`로 접속한다 — 이동망 안의 링크, 없으면 받을 준비 요청이 닿은 링크의 주소로 보낸다.
 - **시험이 없는 시나리오**:
+  - 홈에서 마우스로 옮길 때 대상 노드가 선택된 창이 뜨고 손가락으로 길게 눌러도 끌기가 시작되지 않는 것은 모의 화면 시험이 확인한다. 펜, 767px 경계, 창을 열 때 옮기기 요청을 보내지 않는 점은 코드로 확인했다. 키보드와 차단 사유는 큰 맵에서 시험했고 실제 터치 기기와 홈의 키보드 동작은 미확인이다.
   - 옮기기 요청은 원본 노드에서 도는 Task를 만든다 — "모르는 칸"
   - 미리 보기는 요청과 같은 검사를 돌리고 아무것도 바꾸지 않는다 — "미리 보기를 모르는 노드가 있다"
   - 라이브로 옮길 수 없는 VM은 거절한다 — "invtsc를 켠 VM"(고르는 쪽의 까닭만 단위 시험이 본다)
@@ -894,6 +914,7 @@ VM은 옮길 수 있는 VM마다 요청을 하나씩 보내야 한다(SHALL).
   - 웹의 옮기기 대화상자 — "CPU나 NUMA가 맞지 않는 노드"
   - 일반 격리로 대상을 생략했을 때의 409는 코드로 확인했다. 강한 격리 시험은 꺼진 대상의 거절까지만 단언한다.
 - **다루지 않는 것**:
+  - 홈에서 클릭한 원소의 선택과 범례 — `infra-map`, 마우스 조작 안내와 보기 이동 — `infra-map-controls`
   - 노드 로컬 풀의 디스크를 복사하는 것, `pool`과 `pools`, 디스크 복사 중의 취소, 스냅샷이 있는 로컬 디스크의 거절, 기능 `storage-migration` —
     `local-disk-migration`. 복제본이 있는 노드로 옮길 때 바뀐 블록만 보내는 것 — `local-replication`
   - 동시에 도는 옮기기의 한도와 줄, 단계 `queued`, 속도와 남은 시간, 이동망과 보내는 주소, `GET /migrations` — `migration-admission`. Task를 취소하는 API와 권한 —

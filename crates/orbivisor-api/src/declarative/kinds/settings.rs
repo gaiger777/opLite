@@ -9,6 +9,7 @@ use std::sync::Arc;
 use axum::extract::State;
 use orbivisor_cluster::Cluster;
 use orbivisor_types::manifest::{ACK_MEMORY_RISK_ANNOTATION, ManifestKind, ManifestState};
+use orbivisor_types::node;
 use orbivisor_types::resource::Resource;
 use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
 use serde_json::{Map, Value, json};
@@ -51,6 +52,14 @@ const PATCHABLE: &[&str] = &[
     "storage_balance",
     "host_trust",
     "hidden_menus",
+];
+
+/// 모든 노드가 알아야 바꿀 수 있는 칸과 그 기능(`patch_settings`와 같다). 계획에서 미리 막는다.
+const FEATURES: &[(&str, &str)] = &[
+    ("gpu_policy", node::GPU_DEFAULT_POLICY),
+    ("memory_reclaim", node::MEMORY_RECLAIM),
+    ("storage_balance", node::STORAGE_BALANCE),
+    ("hidden_menus", node::ROLE_MENUS),
 ];
 
 pub(crate) struct SettingsAdapter;
@@ -332,6 +341,15 @@ impl Adapter for SettingsAdapter {
                     ),
                     Some("overcommit.memory_pct".into()),
                 ));
+            }
+            let live = |f: &str| check.live.and_then(|l| l.spec.get(f));
+            for (field, feature) in FEATURES {
+                let want = check.desired.get(field).filter(|v| !v.is_null());
+                if want != live(field).filter(|v| !v.is_null())
+                    && let Err(e) = crate::cluster::require_feature(&check.state.cluster, feature)
+                {
+                    out.push(Problem::error(e.code, e.message, Some((*field).into())));
+                }
             }
             if check.name != SETTINGS_NAME {
                 out.push(Problem::error(

@@ -20,6 +20,7 @@
       "reboot": "Reboot needed",
       "current": "Up to date",
       "noAdvisories": "No advisory data",
+      "oldFile": "Patch file is old",
       "failed": "Check failed",
       "never": "Not checked yet",
       "off": "Not running",
@@ -32,6 +33,7 @@
     },
     "why": {
       "noAdvisories": "The repository or patch file has no security advisories, so the number of vulnerabilities is unknown (an installation DVD, or a mirror that does not sync advisories). Choose the scope \"All updates\" to install from it.",
+      "oldFile": "The patch file was made more than 30 days ago, so security advisories issued since then are unknown. Make a new file with the script on the \"Patch files\" tab and upload it.",
       "never": "Not checked yet. It is checked automatically about 10 minutes after boot; use \"Check now\" in the menu to check right away.",
       "off": "A VM can be checked only while it is running. Start the VM.",
       "noAgent": "This VM does not use a guest agent. Turn on the guest agent in the VM settings and install the guest tools.",
@@ -85,6 +87,10 @@
         "title": "The number of vulnerabilities is unknown on some nodes",
         "text": "The repository or patch file they use has no security advisories. Use a mirror that also syncs advisories or a file made by the script on the \"Patch files\" tab, or choose the scope \"All updates\" in \"Patch nodes\"."
       },
+      "oldFile": {
+        "title": "A new patch file is needed",
+        "text": "The patch file was made more than 30 days ago, so security advisories issued since then are unknown. Follow the steps on the \"Patch files\" tab to make and upload a new file, then choose it as the source."
+      },
       "waiting": {
         "title": "Nodes are checking for security updates",
         "text": "The first check can take a few minutes. The result appears here when it is done."
@@ -110,6 +116,8 @@
       "never_other": "{{count, number}} not checked yet",
       "noAdvisories_one": "{{count, number}} without advisory data",
       "noAdvisories_other": "{{count, number}} without advisory data",
+      "oldFile_one": "{{count, number}} based on an old patch file",
+      "oldFile_other": "{{count, number}} based on an old patch file",
       "repositories": "Each node's repositories",
       "online": "Downloads from the internet or an internal mirror",
       "unreachable": "Some nodes cannot reach them",
@@ -126,7 +134,7 @@
     "rebootExpected": "After installing",
     "show": "Show advisories",
     "check": "Check now",
-    "checkWithFile": "Check with a patch file",
+    "checkWith": "Check with another source",
     "install": "Install patches",
     "hostsEmpty": "There are no nodes",
     "guestsEmpty": "There are no VMs",
@@ -135,14 +143,314 @@
     "drawer": {
       "title": "Security advisories of {{name}}",
       "text": "Security updates announced by the distribution that are not installed yet.",
-      "advisory": "Advisory",
-      "severity": "Severity",
-      "cves": "Vulnerabilities (CVE)",
-      "packages": "Package → fixed version",
       "issued": "Issued",
       "none": "There are no security updates to install.",
       "truncated": "Only part of the list is shown, most severe first.",
       "more": "and {{count, number}} more"
+    },
+    "flaw": {
+      "search": "Search by CVE, package or description",
+      "noMatch": "No vulnerabilities match.",
+      "count_one": "{{count, number}} vulnerability",
+      "count_other": "{{count, number}} vulnerabilities",
+      "packageCount_one": "{{count, number}} package",
+      "packageCount_other": "{{count, number}} packages",
+      "about": "Where and what are derived from the description in the distribution's advisory. The NVD and Red Hat links open only when the PC showing this page has internet access.",
+      "notRead": "The descriptions have not been read yet. Select \"Check now\" in the menu to show them. They are missing right after a node restarts and in results from an earlier version.",
+      "noCves": "The repositories of this OS do not provide CVE numbers and descriptions (Debian, Ubuntu). Look up the package name on the security site of the distribution.",
+      "fix": "How to fix",
+      "fixNodes": "Install the fixed versions with [Patch nodes] at the top right of the page. That fixes every vulnerability in this advisory.",
+      "fixVms": "Install the fixed versions with [Patch VMs] at the top right of the page. That fixes every vulnerability in this advisory.",
+      "fixReboot": "It includes packages that cannot be replaced while running, so a reboot is needed after installing.",
+      "packages": "Fixed versions",
+      "where": "Where",
+      "what": "Problem",
+      "harm": "Impact",
+      "original": "Advisory text",
+      "harmGuess": "{{text}} (typical for this kind of vulnerability)",
+      "kernel": "Linux kernel",
+      "kernelText": "A common part of the Linux kernel.",
+      "package": "{{name}} package",
+      "noSummary": "The advisory does not describe this vulnerability. See the NVD or Red Hat link.",
+      "openOf": "Open {{cve}} at {{site}} (new tab)",
+      "kind": {
+        "codeInjection": {
+          "name": "Command injection",
+          "what": "A value from outside is run as part of a command.",
+          "harm": "An attacker may run commands of their choice."
+        },
+        "pathTraversal": {
+          "name": "Path manipulation",
+          "what": "File paths or symbolic links are not checked properly, so files in unintended places are used.",
+          "harm": "Other files may be read or overwritten."
+        },
+        "doubleFree": {
+          "name": "Double free",
+          "what": "The same memory is released twice, which damages the memory bookkeeping.",
+          "harm": "The server may crash, and crafted input may run an attacker's code."
+        },
+        "useAfterFree": {
+          "name": "Use after free",
+          "what": "Memory that was already released is used again. If other data has taken its place, wrong values are read or overwritten.",
+          "harm": "The server may crash, and an attacker who controls the contents may gain administrator rights."
+        },
+        "uninitialized": {
+          "name": "Uninitialized memory",
+          "what": "Memory is used or sent out before a value is written to it.",
+          "harm": "Other information left in memory may be exposed, or the function may misbehave."
+        },
+        "memoryLeak": {
+          "name": "Memory leak",
+          "what": "Memory or another resource is not released after use. Each repetition leaves less memory available.",
+          "harm": "The server may slow down or stop when memory runs out."
+        },
+        "outOfBoundsWrite": {
+          "name": "Out-of-bounds write",
+          "what": "Data next to the intended memory area is overwritten.",
+          "harm": "The server may crash, or an attacker's code may run depending on what is overwritten."
+        },
+        "outOfBoundsRead": {
+          "name": "Out-of-bounds read",
+          "what": "Data outside the intended memory area is read.",
+          "harm": "Other information in memory may be exposed, or the server may crash."
+        },
+        "outOfBounds": {
+          "name": "Out-of-bounds access",
+          "what": "Memory outside the intended area is accessed.",
+          "harm": "The server may crash, or data in memory may be exposed or damaged."
+        },
+        "integer": {
+          "name": "Integer overflow",
+          "what": "A size or count exceeds the range of its number type and becomes a wrong value, which can defeat later size checks.",
+          "harm": "Memory may be damaged, or the server may crash."
+        },
+        "nullDeref": {
+          "name": "NULL pointer dereference",
+          "what": "The code tries to use an address that is empty (NULL).",
+          "harm": "The program or the server may crash."
+        },
+        "typeConfusion": {
+          "name": "Type confusion",
+          "what": "Data is interpreted as a different type than it is.",
+          "harm": "Memory may be damaged, or the server may crash."
+        },
+        "refcount": {
+          "name": "Reference counting error",
+          "what": "The count of users of a piece of data is wrong, so it is released too early or never.",
+          "harm": "The server may crash, or memory may keep shrinking."
+        },
+        "race": {
+          "name": "Race condition",
+          "what": "Two operations on the same data interfere when they happen at the same time.",
+          "harm": "The server may crash, or data may be damaged."
+        },
+        "missingCheck": {
+          "name": "Missing or bypassed check",
+          "what": "A check of permissions, authentication or filter rules is missing or can be avoided.",
+          "harm": "Unauthorized users may change settings or access data."
+        },
+        "hang": {
+          "name": "Endless loop or deadlock",
+          "what": "Processing never ends, or operations wait for each other.",
+          "harm": "The service may stop responding."
+        },
+        "exhaustion": {
+          "name": "Unlimited resource use",
+          "what": "There is no limit on the size or amount of data accepted.",
+          "harm": "Crafted requests may use up memory or CPU and stop the service."
+        },
+        "validation": {
+          "name": "Insufficient input validation",
+          "what": "The size or contents of received data are used without enough checking.",
+          "harm": "Crafted data may crash the server or damage memory."
+        },
+        "unknown": {
+          "name": "Not classified",
+          "what": "The description is not enough to tell the kind of vulnerability. See the advisory text or the NVD link.",
+          "harm": "The advisory does not state the impact. Go by the severity of the advisory."
+        }
+      },
+      "impact": {
+        "codeExecution": {
+          "name": "Code execution",
+          "text": "An attacker may run code of their choice."
+        },
+        "privilege": {
+          "name": "Privilege escalation",
+          "text": "An ordinary user may gain administrator (root) rights."
+        },
+        "bypass": {
+          "name": "Protection bypass",
+          "text": "Protections such as authentication or filter rules may be avoided."
+        },
+        "disclosure": {
+          "name": "Information disclosure",
+          "text": "Information that should be hidden may be read."
+        },
+        "tampering": {
+          "name": "Unauthorized access",
+          "text": "Data may be read or changed without permission."
+        },
+        "corruption": {
+          "name": "Data corruption",
+          "text": "Data in memory or on disk may be damaged."
+        },
+        "denial": {
+          "name": "Denial of service",
+          "text": "The server or service may stop or not respond."
+        }
+      },
+      "area": {
+        "otherCpu": {
+          "name": "IBM Z and Power code",
+          "text": "Runs only on s390x or PowerPC servers. x86 and ARM servers do not use it."
+        },
+        "ceph": {
+          "name": "Ceph storage client",
+          "text": "Connects to Ceph storage. Concerns servers that use CephFS or RBD storage."
+        },
+        "bluetooth": {
+          "name": "Bluetooth",
+          "text": "Connects Bluetooth devices. Servers rarely use it."
+        },
+        "wireless": {
+          "name": "Wireless networking",
+          "text": "Drivers and functions for wireless devices such as Wi-Fi. Servers rarely use them."
+        },
+        "sound": {
+          "name": "Sound",
+          "text": "Functions of audio devices. Servers rarely use them."
+        },
+        "gpu": {
+          "name": "Graphics (GPU) drivers",
+          "text": "Drivers for graphics devices such as AMD, NVIDIA (nouveau) and VMware."
+        },
+        "nvme": {
+          "name": "NVMe storage",
+          "text": "NVMe disks, and NVMe over Fabrics, which shares them over the network."
+        },
+        "nfs": {
+          "name": "NFS file sharing",
+          "text": "Shares files over NFS or connects to NFS storage."
+        },
+        "smb": {
+          "name": "Windows file sharing (SMB)",
+          "text": "Shares files over SMB/CIFS or connects to such shares."
+        },
+        "rdma": {
+          "name": "RDMA networking",
+          "text": "High-speed network cards that transfer memory directly, such as InfiniBand and RoCE."
+        },
+        "scsi": {
+          "name": "SCSI, iSCSI and FC storage",
+          "text": "Handles disks and storage connected over SAS, iSCSI or Fibre Channel."
+        },
+        "kvm": {
+          "name": "Virtualization (KVM)",
+          "text": "Runs virtual machines. It concerns nodes that run VMs, so look at it first."
+        },
+        "iommu": {
+          "name": "Device memory protection (IOMMU)",
+          "text": "Limits the memory that devices can access. Used when a device is assigned directly to a VM."
+        },
+        "openvswitch": {
+          "name": "Virtual switch (Open vSwitch)",
+          "text": "Forwards the network traffic of VMs. Concerns nodes that use VM networks."
+        },
+        "firewall": {
+          "name": "Firewall (netfilter)",
+          "text": "Allows or blocks packets and tracks connections."
+        },
+        "tunnel": {
+          "name": "Tunnel networking",
+          "text": "Connects virtual networks between servers, such as VXLAN, Geneve and IP tunnels."
+        },
+        "ioUring": {
+          "name": "Asynchronous I/O (io_uring)",
+          "text": "Lets programs submit disk and network I/O in batches."
+        },
+        "ktls": {
+          "name": "Kernel TLS",
+          "text": "Handles TLS encryption inside the kernel."
+        },
+        "filesystem": {
+          "name": "File systems",
+          "text": "Stores files on disk: XFS, ext4, Btrfs, OverlayFS and others."
+        },
+        "bpf": {
+          "name": "Tracing and profiling (BPF, perf)",
+          "text": "Traces what the system does and measures performance."
+        },
+        "security": {
+          "name": "Security functions (SELinux, audit, TPM)",
+          "text": "Handles access control, audit records and the security chip."
+        },
+        "crypto": {
+          "name": "Cryptography",
+          "text": "Encrypts and signs data."
+        },
+        "usb": {
+          "name": "USB and input devices",
+          "text": "Drivers for USB devices and input devices such as keyboards and tablets."
+        },
+        "network": {
+          "name": "Networking",
+          "text": "Sends and receives packets: TCP/IP, network card drivers and more."
+        },
+        "memory": {
+          "name": "Memory management",
+          "text": "Allocates memory to programs and VMs and takes it back."
+        },
+        "block": {
+          "name": "Disk I/O",
+          "text": "Processes disk reads and writes, including RAID and thin provisioning (dm-thin)."
+        },
+        "process": {
+          "name": "Process management",
+          "text": "Starts and stops programs and divides resources among them."
+        },
+        "driver": {
+          "name": "Hardware drivers",
+          "text": "Drivers for specific devices such as sensors and serial ports. Only servers with that device are affected."
+        }
+      },
+      "packageText": {
+        "bind": "A DNS server and lookup tools.",
+        "bluez": "Manages Bluetooth devices. Servers rarely use it.",
+        "curl": "A tool and library for transfers over HTTP and other protocols. Many programs use it.",
+        "dbus": "Lets system services exchange messages.",
+        "dnsmasq": "A DNS and DHCP server for small networks.",
+        "emacs": "A text editor. Concerns only users who run it.",
+        "expat": "A library that reads XML documents.",
+        "git": "A version control tool. Take care when cloning repositories you do not trust.",
+        "glib2": "A library of basic functions that many programs use.",
+        "glibc": "The C standard library, used by almost every program.",
+        "gnutls": "A library for TLS encryption.",
+        "gpgme": "A library for GPG signatures and encryption, also used to verify package signatures.",
+        "grub2": "The boot loader that starts the server.",
+        "json-glib": "A library that reads JSON data.",
+        "krb5": "Kerberos authentication, used for single sign-on such as Active Directory.",
+        "libmodulemd": "Reads module data from package repositories. Used by dnf.",
+        "libvirt": "A service that manages virtual machines.",
+        "libxml2": "A library that reads XML documents.",
+        "open-iscsi": "Connects to iSCSI storage. Concerns nodes that use iSCSI storage.",
+        "openssh": "Remote login (SSH) and file transfer.",
+        "openssl": "A library for TLS and cryptography, used by web servers and many other programs.",
+        "pam": "Authenticates users when they log in.",
+        "perl": "The Perl language runtime.",
+        "podman": "A tool that runs containers.",
+        "python": "The Python language runtime, also used by system tools.",
+        "qemu-kvm": "The program that runs virtual machines.",
+        "rsyslog": "Stores and forwards system logs.",
+        "samba": "Windows file sharing (SMB) and domain integration.",
+        "sqlite": "A small database embedded in programs.",
+        "sudo": "Lets users run commands with administrator rights.",
+        "systemd": "The core program that manages services and booting.",
+        "tar": "Packs and unpacks file archives.",
+        "vim": "A text editor. Concerns only users who run it.",
+        "xz": "A compression tool and library.",
+        "zlib": "A compression library that many programs use."
+      }
     },
     "severity": {
       "critical": "Critical",
@@ -210,10 +518,9 @@
       "start": "Start patching"
     },
     "checkFile": {
-      "title": "Check {{name}} with a patch file",
-      "text": "Checks the security updates of a guest without a network. The file is attached to the VM as a read-only disk for a moment.",
-      "file": "Patch file",
-      "none": "No patch file is uploaded. Prepare one with the steps in the \"Patch files\" tab."
+      "title": "Check security updates of {{name}}",
+      "text": "Checks with the repositories of the guest or with a patch file. Use a patch file for a guest without a network: it is attached to the VM as a read-only disk for a moment.",
+      "none": "A guest without a network needs a patch file. Prepare one with the steps in the \"Patch files\" tab."
     },
     "files": {
       "how": "Patching without internet access",

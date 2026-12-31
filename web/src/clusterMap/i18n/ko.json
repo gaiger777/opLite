@@ -37,6 +37,10 @@
       "movingPct": "{{node}}(으)로 이동 중 {{progress}}%",
       "stale": "노드 오프라인, 마지막으로 확인된 위치",
       "ghost": "{{node}}에서 이동 중인 VM {{name}}",
+      "copy": "VM {{name}}의 대기 VM(FT), 노드 {{node}}, 활성 노드 {{active}}",
+      "copyOf": "대기(FT) · 활성 노드 {{node}}",
+      "copies_one": "FT 대기 {{count}}",
+      "copies_other": "FT 대기 {{count}}",
       "more_one": "{{node}}의 VM 외 {{count}}개",
       "more_other": "{{node}}의 VM 외 {{count}}개",
       "hidden_one": "{{node}}에서 볼 수 없는 VM {{count}}개",
@@ -130,6 +134,7 @@
     "legend": {
       "busy": "시작 중·정지 중",
       "ghost": "이동해 오는 중",
+      "copy": "대기 VM(FT)",
       "cool": "부하 70% 미만",
       "warm": "부하 70~90%",
       "hot": "부하 90% 이상",

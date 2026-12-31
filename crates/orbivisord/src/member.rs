@@ -1314,11 +1314,13 @@ impl Member {
         if let Some(source) = &logs_source {
             service = service.with_logs(source.clone());
         }
+        let last_os_patches = orbivisor_api::LastOsPatches::default();
         // 설치된 OS 패키지의 이름(계획 199): 폐쇄망의 패치 파일을 만들 스크립트에 담는다.
         let os_packages: Arc<dyn orbivisor_peer::OsPackagesSource> =
             Arc::new(orbivisor_api::OsPackageNames {
                 host: (config.updates.os_patch_config()).filter(|c| c.manager().is_some()),
                 guests: Some(guest_patches.clone()),
+                last: last_os_patches.clone(),
             });
         service = service.with_os_packages(os_packages.clone());
         let peer = on(&rt.core, || {
@@ -1879,7 +1881,8 @@ impl Member {
             os_patches = (config.updates.os_patch_config())
                 .map(|c| {
                     let files = patch_files("os-patch");
-                    Arc::new(OsPatches::new(c, tools.units.clone()).with_files(files))
+                    let patches = OsPatches::new(c, tools.units.clone());
+                    Arc::new(patches.with_files(files).with_last(last_os_patches))
                 })
                 .filter(|p| p.manager().is_some());
             runner_config.os_patches = os_patches.clone();

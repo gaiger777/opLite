@@ -14,6 +14,7 @@ import {
   TILE_H,
 } from "@/clusterMap/layout";
 import { toModel } from "@/clusterMap/model";
+import { selectionOf } from "@/clusterMap/selection";
 import { load, mapNode, mapVm, placement, randomCluster, rng } from "@/test/clusterMap";
 
 function shuffled<T>(xs: readonly T[], seed: number): T[] {
@@ -254,6 +255,50 @@ it("shows a migrating VM on its source and a ghost on the target's next cell", (
   expect(link.lift).toBe(
     Math.round(Math.hypot(link.to.x - link.from.x, link.to.y - link.from.y) * 0.3),
   );
+});
+
+/** 이중화한 VM: `a`에서 활성, `b`에 대기 */
+const ftOf = (secondary: string, kind: "protected" | "seeding" | "solo" = "protected") => ({
+  ft: { epoch: 1, state: { kind }, secondary, replicas: [] } as never,
+});
+
+it("shows the standby of a fault tolerant VM on its own node without counting it as a VM", () => {
+  const a = mapNode(1, "a");
+  const b = mapNode(2, "b");
+  const db = mapVm(2, "db", b.id);
+  const web = mapVm(1, "web", a.id, "running", { status: ftOf(b.id) });
+  const s = layoutCluster(toModel({ nodes: [a, b], vms: [web, db] }));
+  const standby = s.byKey.get(`node:${b.id}`)!;
+  expect(standby.grid!.cells.map((c) => [c.key, c.tone])).toEqual([
+    [`vm:${db.id}`, "running"],
+    [`copy:${web.id}`, "copy"],
+  ]);
+  expect(standby.counts.running).toBe(1);
+  expect(standby.copies).toBe(1);
+  expect(s.byKey.get(`node:${a.id}`)!.copies).toBe(0);
+  // 누르면 그 VM이다
+  expect(selectionOf(`copy:${web.id}`, s)).toEqual({ kind: "vm", id: web.id });
+});
+
+it("draws no standby when the pair does not run or its node is unknown", () => {
+  const a = mapNode(1, "a");
+  const b = mapNode(2, "b");
+  for (const status of [ftOf(b.id, "solo"), ftOf(mapNode(9, "gone").id)]) {
+    const web = mapVm(1, "web", a.id, "running", { status });
+    const s = layoutCluster(toModel({ nodes: [a, b], vms: [web] }));
+    expect([...s.tiles.keys()]).toEqual([`vm:${web.id}`]);
+  }
+});
+
+it("keeps the standby tiles when a node has more VMs than cells", () => {
+  const a = mapNode(1, "a");
+  const b = mapNode(2, "b");
+  const web = mapVm(999, "web", a.id, "running", { status: ftOf(b.id) });
+  const vms = Array.from({ length: 64 }, (_, i) => mapVm(i, `vm${i}`, b.id));
+  const s = layoutCluster(toModel({ nodes: [a, b], vms: [...vms, web] }));
+  const cells = s.byKey.get(`node:${b.id}`)!.grid!.cells;
+  expect(cells.filter((c) => c.kind === "vm")).toHaveLength(64);
+  expect(cells.filter((c) => c.kind === "copy")).toHaveLength(1);
 });
 
 it("spaces rows by the layers stacked on the row in front", () => {

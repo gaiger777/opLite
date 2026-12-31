@@ -223,7 +223,6 @@ export function FloatingIpsPage() {
         empty={t("fip.empty.title")}
         emptyState={
           <EmptyState
-            diagram="floatingIp"
             help="fip.page"
             title={t("fip.empty.title")}
             description={t("fip.empty.description")}

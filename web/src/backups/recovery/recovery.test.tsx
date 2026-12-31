@@ -132,7 +132,7 @@ it("lists recovery points with the cutoff band, the recommended point and verdic
   expect(within(rows[3]!).getByText("Recommended")).toBeVisible();
   expect(within(rows[0]!).queryByText("Recommended")).toBeNull();
   expect(rows[0]).toHaveTextContent("After suspicion");
-  expect(rows[1]).toHaveTextContent("Suspicious");
+  expect(rows[1]).toHaveTextContent("Possible ransomware");
   expect(rows[3]).toHaveTextContent("Clean");
   expect(rows[3]).toHaveTextContent("Data verified");
   expect(rows[4]).toHaveTextContent("Clean (false alarm)");

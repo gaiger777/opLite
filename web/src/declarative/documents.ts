@@ -63,9 +63,14 @@ export function withoutOwner(doc: Manifest): Manifest {
   return { ...doc, metadata };
 }
 
-/** 문서를 가리키는 열쇠(종류·폴더·이름 — 같은 이름의 폴더가 여럿일 수 있다) */
+/** 문서를 가리키는 열쇠. 폴더는 트리(`spec.kind`)와 경로까지 본다 — 같은 이름의 폴더가 여럿일 수 있다(서버 `key_of_doc`). */
 export function docKey(doc: Manifest): string {
-  return `${doc.kind} ${doc.kind === "Folder" ? (doc.metadata.folder ?? "") : ""}/${doc.metadata.name}`;
+  if (doc.kind !== "Folder") {
+    return `${doc.kind} ${doc.metadata.name}`;
+  }
+  const tree = (doc.spec as { kind?: string } | undefined)?.kind ?? "";
+  const parent = (doc.metadata.folder ?? "").replace(/\/+$/, "");
+  return `Folder ${tree}:${parent}/${doc.metadata.name}`;
 }
 
 /** 편집기 글 뒤에 문서를 잇는다. */

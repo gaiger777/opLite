@@ -10,6 +10,7 @@ import {
   PORT_COLOR,
   RAIL_COLORS,
   TILE_COLOR,
+  TILE_STROKE,
   UPLINK_COLOR,
 } from "@/clusterMap/colors";
 import type { MapLayer } from "@/clusterMap/paths";
@@ -41,6 +42,10 @@ export function Legend({
     [{ background: TILE_COLOR.failed }, `${t("vms.phase.failed")} (×)`],
     [{ background: TILE_COLOR.migrating, borderColor: "var(--info)" }, t("vms.phase.migrating")],
     [{ borderColor: "var(--info)", borderStyle: "dashed" }, k("ghost")],
+    [
+      { background: TILE_COLOR.copy, borderColor: TILE_STROKE.copy, borderStyle: "dashed" },
+      k("copy"),
+    ],
     [{ background: TILE_COLOR.fold }, k("fold")],
     [
       {

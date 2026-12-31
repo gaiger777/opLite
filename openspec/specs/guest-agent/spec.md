@@ -1,6 +1,6 @@
 # guest-agent
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 compute · 계보 계획 59, 96, 158, 160 · 안내서 `docs/guide/vms.md#게스트-에이전트`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 compute · 계보 계획 59, 96, 158, 160, 199 · 안내서 `docs/guide/vms.md#게스트-에이전트`
 
 ## Purpose
 
@@ -492,6 +492,11 @@ HA 게스트 감시에 한 번이라도 답했으면 ACPI 대신 에이전트에
 게스트 안의 Orbivisor 에이전트는 정책 파일(`policy.toml`)의 `deny`에 든 명령(규약 명령 다섯은 뺀다), `allow_exec`에 없는 프로그램 실행,
 `allow_file_paths`가 정한 경로 밖의 파일 열기를 거절하고, `guest-info`에는 막은 명령을 쓸 수 없는 것으로 알려야 한다(SHALL).
 
+#### Scenario: 게스트 패치 확인과 설치의 별도 정책
+
+- **WHEN** 관리자가 `orbivisor-patch-apply`만 정책으로 막는다
+- **THEN** 패치 설치를 거절한다. `orbivisor-patch-check`는 독립적으로 허용하거나 막을 수 있다
+
 #### Scenario: 막은 명령
 
 - **GIVEN** 정책의 `deny`에 `guest-set-user-password`가 있다
@@ -696,7 +701,7 @@ CLI `vm guest password`는 비밀번호를 터미널에서 두 번 묻거나 표
 | 에이전트와의 말은 VM마다 한 번에 하나다 | `crates/orbivisor-driver/src/qemu.rs::agent_lock` `crates/orbivisor-driver/src/qemu.rs::file_session` `crates/orbivisor-driver/src/qemu.rs::guest_ping` `crates/orbivisor-driver/src/qemu.rs::agent_shutdown` `crates/orbivisor-qemu/src/qga.rs::Session` `crates/orbivisor-driver/src/qemu.rs::GUEST_FILE_LOCK_WAIT` `crates/orbivisor-reconciler/src/worker.rs::guest_hung` | `crates/orbivisor-driver/src/qemu.rs::the_agent_lock_covers_only_the_freeze_window` `crates/orbivisor-qemu/src/qga.rs::a_hanging_agent_times_out_and_a_new_session_resyncs` `crates/orbivisor-reconciler/tests/ha.rs::a_guest_busy_freezing_is_not_hung` | 시험 |
 | 얼린 채 남은 게스트는 다음에 물을 때 먼저 녹인다 | `crates/orbivisor-driver/src/qemu/agent.rs::thaw_left` `crates/orbivisor-driver/src/qemu/agent.rs::thaw_tries` `crates/orbivisor-driver/src/qemu/agent.rs::Freezer` `crates/orbivisor-driver/src/qemu/agent.rs::THAW_WINDOW` `crates/orbivisor-driver/src/qemu/agent.rs::THAW_LEFT_WINDOW` | `crates/orbivisor-driver/src/qemu.rs::file_systems_left_frozen_are_thawed_by_the_next_poll` `crates/orbivisor-driver/src/qemu.rs::reattaching_thaws_file_systems_left_frozen` `crates/orbivisor-driver/src/qemu.rs::an_abandoned_freeze_keeps_the_agent_lock_until_thawed` | 시험 |
 | Orbivisor 에이전트는 qemu-ga 규약으로 답하고 포트를 스스로 다시 연다 | `crates/orbivisor-agent/src/main.rs::run` `crates/orbivisor-agent/src/main.rs::open_port` `crates/orbivisor-agent/src/proto.rs::LineReader` `crates/orbivisor-agent/src/agent.rs::FROZEN_ALLOWED` `crates/orbivisor-agent/src/agent.rs::health` `crates/orbivisor-qemu/src/qga.rs::health` `crates/orbivisor-driver/src/qemu.rs::guest_health` `crates/orbivisor-qemu/src/qga.rs::failed_names` | `crates/orbivisor-agent/tests/qga_compat.rs::guest_info_is_filled` `crates/orbivisor-agent/src/agent.rs::sync_ping_and_unknown_commands` `crates/orbivisor-agent/src/proto.rs::an_overlong_line_is_dropped_once_and_the_next_line_works` `crates/orbivisor-agent/src/agent.rs::a_frozen_agent_refuses_file_commands` `crates/orbivisor-agent/tests/qga_compat.rs::orbivisor_hello_metrics_and_health` `crates/orbivisor-agent/src/agent.rs::health_checks_share_one_deadline` `crates/orbivisor-driver/src/qemu.rs::guest_health_names_only_the_failed_checks` | 시험 |
-| Orbivisor 에이전트는 정책 파일이 막은 일을 하지 않는다 | `crates/orbivisor-agent/src/policy.rs::denies` `crates/orbivisor-agent/src/policy.rs::allows_file` `crates/orbivisor-agent/src/policy.rs::ALWAYS_ALLOWED` `crates/orbivisor-agent/src/agent.rs::COMMANDS` `crates/orbivisor-agent/src/main.rs::run` | `crates/orbivisor-agent/tests/qga_compat.rs::the_host_client_sees_the_commands_and_the_policy` `crates/orbivisor-agent/tests/qga_compat.rs::exec_runs_allowed_programs_only` `crates/orbivisor-agent/tests/qga_compat.rs::file_restore_writes_inside_the_allowed_paths` `crates/orbivisor-agent/src/policy.rs::deny_and_path_prefixes` `crates/orbivisor-agent/src/policy.rs::the_default_policy_opens_only_what_file_restore_uses` `crates/orbivisor-agent/src/policy.rs::a_bad_policy_is_an_error_and_a_missing_one_is_the_default` `crates/orbivisor-agent/src/agent.rs::policy_denies_and_guest_info_says_so` | 시험 |
+| Orbivisor 에이전트는 정책 파일이 막은 일을 하지 않는다 | `crates/orbivisor-agent/src/policy.rs::denies` `crates/orbivisor-agent/src/policy.rs::allows_file` `crates/orbivisor-agent/src/policy.rs::ALWAYS_ALLOWED` `crates/orbivisor-agent/src/agent.rs::COMMANDS` `crates/orbivisor-agent/src/main.rs::run` `crates/orbivisor-agent/src/agent.rs::dispatch` `crates/orbivisor-agent/src/patch.rs::resume` | `crates/orbivisor-agent/tests/qga_compat.rs::the_host_client_sees_the_commands_and_the_policy` `crates/orbivisor-agent/tests/qga_compat.rs::exec_runs_allowed_programs_only` `crates/orbivisor-agent/tests/qga_compat.rs::file_restore_writes_inside_the_allowed_paths` `crates/orbivisor-agent/src/policy.rs::deny_and_path_prefixes` `crates/orbivisor-agent/src/policy.rs::the_default_policy_opens_only_what_file_restore_uses` `crates/orbivisor-agent/src/policy.rs::a_bad_policy_is_an_error_and_a_missing_one_is_the_default` `crates/orbivisor-agent/src/agent.rs::policy_denies_and_guest_info_says_so` | 시험 |
 | Orbivisor 에이전트는 얼리기 앞뒤에 훅을 돌린다 | `crates/orbivisor-agent/src/agent.rs::run_hooks` `crates/orbivisor-agent/src/agent.rs::freeze` `crates/orbivisor-agent/src/agent.rs::thaw` `crates/orbivisor-agent/src/exec.rs::scripts_in` `crates/orbivisor-qemu/src/qga.rs::FREEZE_TIMEOUT` | `crates/orbivisor-agent/src/agent.rs::hooks_run_around_a_freeze_and_a_failing_pre_freeze_hook_aborts_it` `crates/orbivisor-agent/src/agent.rs::a_hook_over_its_time_limit_fails` `crates/orbivisor-agent/src/agent.rs::windows_hooks_run_and_freeze_reports_that_it_cannot_hold_vss` `crates/orbivisor-agent/src/exec.rs::scripts_are_listed_in_order_and_run` | 시험 |
 | CLI는 게스트 정보를 줄과 표로 보인다 | `crates/orbivisorctl/src/firmware.rs::guest` `crates/orbivisorctl/src/firmware.rs::guest_state_line` `crates/orbivisorctl/src/firmware.rs::guest_lines` | `crates/orbivisorctl/src/firmware.rs::guest_info_is_shown_as_lines_and_tables` `crates/orbivisorctl/src/cli.rs::firmware_reset_and_guest_requests` | 시험 |
 | CLI는 비밀번호를 인자로 받지 않는다 | `crates/orbivisorctl/src/firmware.rs::guest_password` `crates/orbivisorctl/src/firmware.rs::read_guest_password` | `crates/orbivisorctl/src/firmware.rs::the_password_is_the_first_line_of_stdin` `crates/orbivisorctl/src/cli.rs::firmware_reset_and_guest_requests` | 시험 |
@@ -705,6 +710,8 @@ CLI `vm guest password`는 비밀번호를 터미널에서 두 번 묻거나 표
 | VM 메모리 비율은 게스트가 알려 준 전체와 사용 가능량으로 구한다 | `web/src/vms/facts.ts::guestMemory` `web/src/vms/UsageCell.tsx::UsageCell` `web/src/dashboard/VmUsageWidget.tsx::UsageCell` `web/src/vms/detail/OverviewTab.tsx::UsageTiles` | `web/src/vms/UsageCell.test.tsx` `web/src/vms/detail/VmDetail.test.tsx` `web/src/dashboard/Home.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 게스트 패치 확인과 설치의 별도 정책 조건을 반영했다. 해당 경계는 코드 대조다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-11-18-vtpm-secure-boot-guest-agent-design.md`(§8·§9)와 계획 59가 채널, 게스트 정보, 에이전트 종료,

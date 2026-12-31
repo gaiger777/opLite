@@ -1,6 +1,6 @@
 # inventory-view
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 access · 계보 계획 83, 101, 102 · 안내서 `docs/guide/folders.md#웹-화면`
+> 기준 main `1100a375` (2026-12-31) · 도메인 access · 계보 계획 83, 101, 102, 194 · 안내서 `docs/guide/folders.md#웹-화면`
 
 ## Purpose
 
@@ -138,10 +138,15 @@ API는 세 조회에 요청을 받은 노드에 적용된 상태에서 답하고
 - **WHEN** 세 조회를 부른다
 - **THEN** 409로 막지 않고 200으로 답하며 종류 폴더와 공간을 모두 센다
 
-### Requirement: 인벤토리는 아홉 종류의 자원을 다룬다
+### Requirement: 인벤토리는 열 종류의 자원을 다룬다
 
-API는 세 조회에 VM(템플릿 포함)·네트워크·라우터·유동 IP·부하 분산기·스토리지 풀·노드·노드 그룹·보안 그룹만 담고, `kinds`에 그 밖의 종류가
+API는 세 조회에 VM(템플릿 포함)·네트워크·라우터·유동 IP·부하 분산기·스토리지 풀·노드·노드 그룹·보안 그룹·공유 폴더만 담고, `kinds`에 그 밖의 종류가
 있으면 400 `invalid_request`로 거절해야 한다(SHALL).
+
+#### Scenario: 스토리지의 공유 폴더만 찾는다
+
+- **WHEN** `GET /folders/root-storage/contents?deep=true&kinds=shared-folder`를 호출한다
+- **THEN** 볼 수 있는 공유 폴더만 남는다. 별도로 `GET /folders/counts`를 호출하면 바로 아래 공유 폴더가 하나일 때 `items["root-storage"].direct.shared_folder`가 1이다
 
 #### Scenario: 볼륨으로 거른다
 
@@ -251,6 +256,11 @@ API는 내용과 찾기의 줄마다 `kind`·`id`·`name`·`folder`와 함께, �
 - **WHEN** 꺼진 템플릿 `t1`이 든 폴더의 내용을 읽는다
 - **THEN** `t1`의 `kind`는 `vm`, `summary.template`은 `true`, `summary.phase`는 `stopped`다
 - **AND** `summary`에는 `vcpus`와 `memory_mib`가 있고, 도는 노드나 정한 노드가 있으면 `node`도 있다
+
+#### Scenario: 공유 폴더의 풀과 용량
+
+- **WHEN** 풀 `files`의 공유 폴더가 10 GiB 제한 중 2 GiB를 쓴다
+- **THEN** `summary.type`은 `files`이고 `used_bytes`는 2147483648, `capacity_bytes`는 10737418240이다. 모르는 사용량이나 없는 제한은 생략한다
 
 #### Scenario: 네트워크와 풀
 
@@ -412,6 +422,11 @@ CLI는 `folder contents`의 인자가 `/`면 접두사로 적은 트리의 맨 �
 웹의 `/inventory` 화면은 폴더 트리의 맨 위에 공용을, 그 아래에 공간을 두고, VM·네트워크·스토리지·호스트 묶음은 그 종류의 맨 위 폴더가 남아 있을 때만
 보여야 한다(SHALL).
 
+#### Scenario: 공용 자리의 표시 이름을 맞춘다
+
+- **WHEN** 공용을 트리에서 골라 내용과 옆 칸을 확인한다
+- **THEN** 트리와 내용 머리, 옆 칸에서 같은 번역 키 `folders.root`로 공용을 보인다. 서버에서 쓰는 `root-shared` 식별자는 유지한다
+
 #### Scenario: 종류 폴더가 남아 있다
 
 - **GIVEN** 공간 `team-a`와 VM 폴더 `infra`, 네트워크 폴더 `dmz`, 스토리지 폴더 `ceph`가 맨 위에 있다
@@ -522,6 +537,11 @@ CLI는 `folder contents`의 인자가 `/`면 접두사로 적은 트리의 맨 �
 
 - **WHEN** 빈 폴더를 열고, 이어 맞는 것이 없는 이름으로 찾는다
 - **THEN** 앞은 "아직 자원이 없습니다."와 다음에 할 일이, 뒤는 "맞는 것이 없습니다."만 보인다
+
+#### Scenario: 공유 폴더만 고른다
+
+- **WHEN** 스토리지 폴더의 표에서 공유 폴더 종류를 고른다
+- **THEN** `shared-folder`로 거르고 `shared_folder`의 수를 쓴다. 풀은 별도의 `storage-pool`로 거른다
 
 ### Requirement: 자원의 이름은 그 자원을 볼 수 있는 곳을 연다
 
@@ -714,7 +734,7 @@ CLI는 `folder contents`의 인자가 `/`면 접두사로 적은 트리의 맨 �
 | 개수는 자리마다 바로 든 것과 하위까지 든 것의 종류별 수다 | `crates/orbivisor-api/src/inventory.rs::count` `crates/orbivisor-api/src/inventory.rs::InventoryCounts` | `crates/orbivisor-api/tests/inventory.rs::counts_include_only_what_the_caller_sees` `crates/orbivisor-api/src/inventory.rs::counts_add_up` | 시험 |
 | 공용 자리는 어느 폴더에도 들지 않은 모든 종류를 담는다 | `crates/orbivisor-api/src/inventory.rs::SHARED_KEY` `crates/orbivisor-api/src/inventory.rs::Place` `crates/orbivisor-types/src/authz_eval.rs::object_target` | `crates/orbivisor-api/tests/shared_resources.rs::the_shared_place_lists_root_resources_of_every_kind` | 시험 |
 | 세 조회는 답하는 노드의 지금 상태를 따른다 | `crates/orbivisor-api/src/inventory.rs::Inventory` `crates/orbivisor-api/src/inventory.rs::Snapshot` `crates/orbivisor-api/src/inventory.rs::folder_counts` `crates/orbivisor-api/src/inventory.rs::COUNTS_TTL` | `crates/orbivisor-api/tests/inventory.rs::counts_follow_new_resources_at_once` `crates/orbivisor-api/tests/node_folders.rs::inventory_counts_and_permissions_cover_nodes` | 시험 |
-| 인벤토리는 아홉 종류의 자원을 다룬다 | `crates/orbivisor-api/src/inventory.rs::MEMBER_KINDS` `crates/orbivisor-api/src/inventory.rs::KindSel` | — | 코드 |
+| 인벤토리는 열 종류의 자원을 다룬다 | `crates/orbivisor-api/src/inventory.rs::MEMBER_KINDS` `crates/orbivisor-api/src/inventory.rs::KindSel` `crates/orbivisor-api/src/inventory.rs::parse_list` `crates/orbivisor-api/src/inventory.rs::add_entry` | — | 코드 |
 | 내용은 종류를 섞어 이름순으로 끊어 준다 | `crates/orbivisor-api/src/inventory.rs::contents` `crates/orbivisor-api/src/inventory.rs::ContentsQuery` `crates/orbivisor-api/src/inventory.rs::parse_cursor` | `crates/orbivisor-api/tests/inventory.rs::contents_mix_kinds_page_by_name_and_hide_the_rest` | 시험 |
 | 하위 폴더는 첫 페이지에만 온다 | `crates/orbivisor-api/src/inventory.rs::contents` `crates/orbivisor-api/src/inventory.rs::ContentsResponse` | `crates/orbivisor-api/tests/inventory.rs::contents_mix_kinds_page_by_name_and_hide_the_rest` | 시험 |
 | 내용은 종류·이름·하위 포함으로 거른다 | `crates/orbivisor-api/src/inventory.rs::KindSel` `crates/orbivisor-api/src/inventory.rs::name_matches` `crates/orbivisor-api/src/inventory.rs::contents` | `crates/orbivisor-api/tests/inventory.rs::contents_mix_kinds_page_by_name_and_hide_the_rest` | 시험 |
@@ -726,11 +746,11 @@ CLI는 `folder contents`의 인자가 `/`면 접두사로 적은 트리의 맨 �
 | CLI는 폴더 내용을 끝까지 이어 한 표로 보인다 | `crates/orbivisorctl/src/access.rs::folder` `crates/orbivisorctl/src/access.rs::summary_text` | `crates/orbivisorctl/src/access.rs::folder_commands_send_ids` | 시험 |
 | CLI의 맨 위는 접두사가 정한 트리의 맨 위다 | `crates/orbivisorctl/src/access.rs::folder` `crates/orbivisorctl/src/access.rs::split_tree` `crates/orbivisorctl/src/access.rs::Folders` | — | 코드 |
 | 폴더 화면은 볼 수 있는 폴더나 루트의 `system.read`가 있을 때만 열린다 | `web/src/layout/nav.ts::pageVisible` `web/src/layout/AppLayout.tsx::AppLayout` | — | 코드 |
-| 웹의 트리는 공용과 공간을 먼저 보인다 | `web/src/inventory/InventoryTree.tsx::InventoryTree` `web/src/inventory/model.ts::buildInventory` `web/src/inventory/InventoryPage.tsx::InventoryPage` | `web/src/inventory/InventoryPage.test.tsx` | 시험 |
+| 웹의 트리는 공용과 공간을 먼저 보인다 | `web/src/inventory/InventoryTree.tsx::InventoryTree` `web/src/inventory/model.ts::buildInventory` `web/src/inventory/InventoryPage.tsx::InventoryPage` `web/src/inventory/ContentsPane.tsx` `web/src/inventory/InventoryTree.tsx` `web/src/inventory/SidePanel.tsx` `web/src/inventory/model.ts` | `web/src/inventory/InventoryPage.test.tsx` | 시험 |
 | 트리의 줄은 하위까지 든 자원의 수를 보인다 | `web/src/inventory/InventoryTree.tsx::InventoryTree` `web/src/inventory/model.ts::countOf` `web/src/inventory/InventoryPage.tsx::useShields` `web/src/inventory/api.ts::useFolderGrantCounts` | `web/src/inventory/InventoryPage.test.tsx` | 시험 |
 | 트리의 찾기는 폴더와 자원을 함께 찾는다 | `web/src/inventory/InventoryPage.tsx::TreePane` `web/src/inventory/InventoryTree.tsx::InventoryTree` `web/src/inventory/api.ts::useInventorySearch` | `web/src/inventory/InventoryPage.test.tsx` | 시험 |
 | 줄이 많은 트리는 보이는 줄만 그린다 | `web/src/inventory/InventoryTree.tsx::VIRTUAL_MIN` `web/src/inventory/InventoryTree.tsx::InventoryTree` | `web/src/inventory/InventoryPage.test.tsx` | 시험 |
-| 내용 표는 하위 폴더 다음에 섞인 자원을 보인다 | `web/src/inventory/ContentsPane.tsx::Contents` `web/src/inventory/model.ts::CHIPS` `web/src/inventory/api.ts::useContents` `web/src/inventory/ContentsPane.tsx::folderSummary` | `web/src/inventory/InventoryPage.test.tsx` `web/src/inventory/Permissions.test.tsx` | 시험 |
+| 내용 표는 하위 폴더 다음에 섞인 자원을 보인다 | `web/src/inventory/ContentsPane.tsx::Contents` `web/src/inventory/model.ts::CHIPS` `web/src/inventory/api.ts::useContents` `web/src/inventory/ContentsPane.tsx::folderSummary` `web/src/inventory/model.ts::chipsOf` `web/src/inventory/model.ts::countOf` | `web/src/inventory/InventoryPage.test.tsx` `web/src/inventory/Permissions.test.tsx` | 시험 |
 | 자원의 이름은 그 자원을 볼 수 있는 곳을 연다 | `web/src/inventory/ContentsPane.tsx::Contents` | `web/src/inventory/InventoryPage.test.tsx` | 시험 |
 | 웹은 볼 수 없는 폴더의 자원을 공용에 보인다 | `web/src/inventory/model.ts::visibleFolder` `web/src/inventory/model.ts::placeOf` | `web/src/inventory/InventoryPage.test.tsx` `web/src/inventory/model.test.ts` | 시험 |
 | 할 수 없는 동작은 화면에 두지 않는다 | `web/src/inventory/InventoryPage.tsx::InventoryPage` `web/src/inventory/ContentsPane.tsx::HeadActions` | `web/src/inventory/InventoryPage.test.tsx` `web/src/inventory/AddResources.test.tsx` | 시험 (실기 미확인) |
@@ -741,6 +761,8 @@ CLI는 `folder contents`의 인자가 `/`면 접두사로 적은 트리의 맨 �
 | 옛 폴더 상세 주소는 폴더 화면으로 넘어간다 | `web/src/layout/Redirect.tsx::FolderRedirect` `web/src/layout/nav.ts::LEGACY_FOLDER_PATHS` | `web/src/inventory/InventoryPage.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **1100a375 대조** — 인벤토리 트리와 내용, 옆 칸의 공용 표시를 대조했다. 공용의 서버 식별자와 웹의 선택 키를 코드로 확인했다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-12-01-folder-workspace-design.md`와 계획 83이 조회 API 셋, CLI `folder contents`, 통합 폴더 화면과 옛 주소의
@@ -753,6 +775,7 @@ CLI는 `folder contents`의 인자가 `/`면 접두사로 적은 트리의 맨 �
 - **종류 폴더가 나오는 시나리오**: 모든 노드가 기능 `spaces-only`를 알면 리더가 종류 폴더를 공간으로 바꾸므로(`folder-spaces`) VM·네트워크·스토리지·호스트 폴더는 판이 섞인
   클러스터에만 남는다. 인벤토리 시험도 이 기능을 끈 채 돈다.
 - **문서와 코드의 차이**:
+  - `crates/orbivisor-api/src/inventory.rs::parse_list`는 `shared-folder`를 받지만, 잘못된 종류일 때의 안내와 `ContentsQuery` 설명에는 이 값이 없다.
   - `docs/guide/folders.md` API 절 — `GET /folders/counts`는 "5초 캐시"다 — 자원이나 폴더가 바뀌면 앞 답을 바로 버린다. 5초는 리비전이 그대로이고 권한
     색인만 새로 만들어졌을 때만이다.
   - 같은 절 — 내용이 받는 자리는 `root-vm`·`root-network`·`root-storage`·`root-workspace`이고 찾기의 질의는 `q`·`kinds`·`movable_to`·`limit`이다 —
@@ -778,6 +801,7 @@ CLI는 `folder contents`의 인자가 `/`면 접두사로 적은 트리의 맨 �
   - 공용을 골랐을 때의 안내 문구 — 모든 공간 구성원이 보고 쓸 수 있는 자원이다 — 공용의 표에는 구성원에게 보이지 않는 폴더 밖의 VM·노드와, 볼 수 없는
     폴더에 든 자원도 나온다. `web/src/inventory/i18n/ko.json`
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 공유 폴더의 개수와 종류 필터, 요약, 웹의 종류 선택은 코드에서 확인했다.
   - 볼 수 있는 자원과 폴더만 담는다: "아무 권한도 없는 사용자", "폴더 하나로 좁힌 토큰".
   - 볼 수 없는 폴더에 든 것은 맨 위에 있는 것으로 보인다: "부모를 볼 수 없는 폴더"(웹의 트리는 `InventoryPage.test.tsx`가 가짜 서버로 본다).
   - 개수는 자리마다 …: "빈 폴더". `root-host`와 `root-storage`의 값을 단언하는 시험은 찾지 못했다.
@@ -800,7 +824,7 @@ CLI는 `folder contents`의 인자가 `/`면 접두사로 적은 트리의 맨 �
   - 옆 칸의 탭은 …: 공용의 관리자 탭, 스토리지·호스트 폴더에 할당량 탭이 없는 것, "그 자리에 없는 탭을 가리킨 주소", "폴더의 요약 탭", "둘째 탭의 이름"에서 구성원이 아닌 것.
   - 주소가 …: "다른 폴더로 간다", "없는 폴더를 가리킨다", "뒤로 가기", "이동 경로".
 - **근거를 `코드`로 둔 것 가운데 시험이 일부를 보는 것**:
-  - 아홉 종류: `contents_mix_kinds_page_by_name_and_hide_the_rest`가 `kinds=volume`의 400을 본다. 메시지와 네트워크 옮기기 기록은 보지 않는다.
+  - 열 종류: `contents_mix_kinds_page_by_name_and_hide_the_rest`가 `kinds=volume`의 400을 본다. 메시지와 네트워크 옮기기 기록은 보지 않는다.
   - 자원 줄의 요약: 같은 시험이 `template`·`phase`·네트워크의 `type`을, `fleet_rows_from_the_table`이 같은 표에서 만든 fleet 줄로 VM의 vCPU·메모리와 풀의 `dir`을 본다.
   - 화면이 열리는 조건: `web/src/layout/nav.test.ts`가 메뉴 항목이 보이는지로 같은 판정을 본다. 안내로 바뀌는 것은 보지 않는다.
   - 기록 탭: `web/src/inventory/Permissions.test.tsx`가 줄이 보이는 것을 본다. 가짜 서버가 질의를 보지 않아 30일과 100개는 단언하지 않는다.

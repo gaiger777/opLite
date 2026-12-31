@@ -1,6 +1,6 @@
 # vm-ft
 
-> 기준 main `a4202cbb` (2026-12-30) · 도메인 compute · 계보 계획 177, 181 · 안내서 `docs/guide/ft.md#무중단-이중화ft`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 compute · 계보 계획 177, 181, 194 · 안내서 `docs/guide/ft.md#무중단-이중화ft`
 
 ## Purpose
 
@@ -70,6 +70,11 @@ API는 `PUT /vms/{key}/ft`로 받은 설정을 `spec.ft`에 저장해 200과 VM�
 ### Requirement: 이중화와 함께 쓸 수 없는 항목을 모아 알린다
 
 API는 보조 위치와 겹치는 작업을 검사한 뒤 이중화와 맞지 않는 VM 설정·디스크·스냅샷을 찾으면 그 이름을 `details.conflicts`에 담아 409 `ft_conflict`로 거절해야 한다(SHALL).
+
+#### Scenario: 실행 중인 하드웨어의 공유 폴더
+
+- **WHEN** 현재 스펙에서 공유 폴더를 떼었지만 실행 중인 VM에는 아직 붙어 있다
+- **THEN** 이중화 시작을 막는 충돌 목록에 `shares`를 중복 없이 넣는다
 
 #### Scenario: VM과 디스크에 각각 걸리는 것이 있다
 
@@ -613,6 +618,8 @@ FT 관리자는 보조가 인계할 때 기존 주 노드의 유지보수 여부
 | 유지보수 전환을 장애 경보에서 제외한다 | `crates/orbivisor-api/src/ft.rs::FtManager::record` `crates/orbivisor-api/src/ft.rs::FtManager::drains` `crates/orbivisor-api/src/ft_api.rs::take_over_ft` `crates/orbivisor-api/src/alerts/engine.rs::ft_findings` `crates/orbivisor-types/src/ft.rs::FtFailover` `crates/orbivisorctl/src/ft.rs::print_status` `web/src/vms/detail/FtCard.tsx::FtCard` | `crates/orbivisor-api/tests/ft.rs::draining_moves_the_secondary_or_hands_over` `crates/orbivisor-api/tests/ft.rs::a_host_shutdown_hands_over` `crates/orbivisor-api/tests/alerts.rs::fault_tolerance_alerts` `crates/orbivisorctl/src/ft.rs::goes_on_with_the_second_copy` `web/src/vms/detail/FtCard.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 실행 중인 하드웨어의 공유 폴더 조건을 반영했다. 해당 경계는 코드 대조다.
 
 - **코드 대조** — 첫 기록의 로컬 등록 조건, 미완료 삭제 중복 방지의 범위, 인계 뒤 지정 풀 변경, 배정 전 일시 해제와 비활성 상태 인계 거절, 빈 노드 목록의 처리와 인계 시간 경계는 코드로 확인했다. 설정 재전송 시의 권한과 이중화 보조 디스크용 공용 풀의 구성원 예외, 동작별 감사 설명과 보조 준비의 정확한 기한도 코드로 대조했다.
 

@@ -8,7 +8,6 @@ import { PREFS_LOADED, prefKeys, readPref, setPrefListener, storePref } from "@/
 /** 로그인 전에도 읽어 사용자 id 없이 두는 이름. 사본은 마지막에 로그인한 사용자(`OWNER_KEY`)의 것이다. */
 const COMMON: readonly string[] = [
   "theme",
-  "density",
   "language",
   "topology.mode",
   "seen.failedTasks",

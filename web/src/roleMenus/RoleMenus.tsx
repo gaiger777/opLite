@@ -50,10 +50,19 @@ function locked(role: MenuRole, item: NavItem): "alwaysDashboard" | "alwaysAdmin
   return role === "admin" && item.id === "users" ? "alwaysAdmin" : null;
 }
 
-/** 저장할 꼴: 이 웹이 아는 메뉴만, 차례대로 */
-function normal(hidden: Partial<HiddenMenus>): Required<HiddenMenus> {
+/** 바꾼 것만: 역할 → 메뉴 id → 숨길지 */
+type Changes = Partial<Record<MenuRole, Record<string, boolean>>>;
+
+/** 저장된 것에 바꾼 것을 얹는다(차례대로). 이 웹이 모르는 메뉴는 그대로 둔다. */
+function merged(saved: Partial<HiddenMenus>, changes: Changes = {}): Required<HiddenMenus> {
   const known = MENUS.flatMap((g) => g.items.map((i) => i.id));
-  const of = (role: MenuRole) => known.filter((id) => hidden[role]?.includes(id));
+  const of = (role: MenuRole) => {
+    const now = saved[role] ?? [];
+    return [
+      ...known.filter((id) => changes[role]?.[id] ?? now.includes(id)),
+      ...now.filter((id) => !known.includes(id)),
+    ];
+  };
   return {
     admin: of("admin"),
     operator: of("operator"),
@@ -62,17 +71,18 @@ function normal(hidden: Partial<HiddenMenus>): Required<HiddenMenus> {
   };
 }
 
-/** 고치는 중인 메뉴. 화면이 쥐므로 역할을 바꿔 골라도 저장하지 않은 것이 남는다. */
+/** 고치는 중인 메뉴. 화면이 쥐므로 역할을 바꿔 골라도 저장하지 않은 것이 남는다. 그사이 다른 관리자가 저장한 것 위에 얹는다. */
 export function useRoleMenus() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const settings = useSettings();
   const nodes = useList("node");
-  const [draft, setDraft] = useState<Required<HiddenMenus> | null>(null);
+  const [changes, setChanges] = useState<Changes>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const saved = normal(settings.data?.spec.hidden_menus ?? {});
-  const hidden = draft ?? saved;
+  const stored = settings.data?.spec.hidden_menus ?? {};
+  const saved = merged(stored);
+  const hidden = merged(stored, changes);
   const supported = !nodes.data || clusterHas(nodes.data, ROLE_MENUS_FEATURE);
   return {
     hidden,
@@ -81,20 +91,23 @@ export function useRoleMenus() {
     changed: JSON.stringify(hidden) !== JSON.stringify(saved),
     editable: !!settings.data && supported && !busy,
     toggle(role: MenuRole, id: string, show: boolean) {
-      const rest = hidden[role].filter((m) => m !== id);
-      setDraft(normal({ ...hidden, [role]: show ? rest : [...rest, id] }));
+      setChanges((c) => ({ ...c, [role]: { ...c[role], [id]: !show } }));
     },
     /** 이 역할들의 모든 메뉴를 보인다 */
     showAll(roles: readonly MenuRole[]) {
-      setDraft(normal({ ...hidden, ...Object.fromEntries(roles.map((r) => [r, []])) }));
+      const shown = (r: MenuRole) => Object.fromEntries(hidden[r].map((id) => [id, false]));
+      setChanges((c) => ({
+        ...c,
+        ...Object.fromEntries(roles.map((r) => [r, { ...c[r], ...shown(r) }])),
+      }));
     },
-    cancel: () => setDraft(null),
+    cancel: () => setChanges({}),
     async save() {
       setBusy(true);
       setError(null);
       try {
         await patchSettings(queryClient, settings.data!.revision, { hidden_menus: hidden });
-        setDraft(null);
+        setChanges({});
         toast.success(t("roleMenus.saved"));
       } catch (err) {
         setError(settingsError(t, err));

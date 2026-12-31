@@ -188,7 +188,6 @@ export function TlsCertificatesPage() {
         empty={t("lbTls.empty")}
         emptyState={
           <EmptyState
-            diagram="tlsCertificate"
             help="tlsCerts.page"
             title={t("lbTls.empty")}
             description={t("lbTls.emptyHint")}

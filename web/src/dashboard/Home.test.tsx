@@ -823,6 +823,39 @@ it("groups VM usage under rows describing each node, like the node cards, and fo
   expect(again).toHaveTextContent("top 8 VMs per node");
 });
 
+// 무중단 이중화: VM은 하나지만 대기 VM도 자기 노드의 자원을 예약한다 — 두 보기 모두 정보 줄로 보인다(수에는 넣지 않는다)
+it("shows the standby of a fault tolerant VM on its own node", async () => {
+  home();
+  const ft = { epoch: 1, state: { kind: "protected" }, secondary: "n2", replicas: [] } as never;
+  mockLists({ node: [NODE_A, NODE_B], vm: [{ ...DB, status: { ...DB.status, ft } }, OLD] });
+  const { container } = renderPage(<DashboardPage />);
+  const table = await screen.findByRole("table", { name: "VM usage" });
+  await waitFor(() => expect(table.querySelector("[data-ft-copy]")).not.toBeNull());
+  const rows = () =>
+    within(table)
+      .getAllByRole("row")
+      .slice(1)
+      .filter((r) => !r.ariaHidden);
+  // 전체 보기: 활성 VM의 줄 바로 아래
+  expect(rows()[0]).toHaveTextContent("node-a");
+  expect(rows()[1]).toHaveTextContent(/^dbStandbynode-b.*In sync.*active node node-a fails\.$/);
+  // 대기 노드는 메모리의 2배를 예약한다(VM 2 GiB)
+  expect(rows()[1]).toHaveTextContent("vCPU · 4 GiB");
+  expect(screen.getByText("Running 1 · Stopped 1 · Failed 0")).toBeInTheDocument();
+  // 노드별 보기: 대기 노드 아래
+  await userEvent.setup().click(screen.getByRole("radio", { name: "By node" }));
+  const head = await within(screen.getByRole("table", { name: "VM usage" })).findByRole("row", {
+    name: /Node node-b/,
+  });
+  expect(head).toHaveTextContent("No VMs · Standby 1");
+  // 노드의 할당은 그 노드에 속한 VM의 합 — 대기 VM이 예약한 몫은 따로
+  expect(head).toHaveTextContent(/Allocated 0 .*\(0 running\) · Standby \d+/);
+  expect(head).toHaveTextContent("· Standby 4 GiB");
+  expect(head.nextElementSibling).toHaveAttribute("data-ft-copy");
+  expect(head.nextElementSibling).toHaveTextContent(/^dbStandby/);
+  await expectNoAxeViolations(container);
+});
+
 // 디스크 사용 정확히(실험실 svc01·svc02 모양): 한 파일시스템의 풀 여럿은 디스크 하나로 한 번 세고, 사용은 VM 디스크 실제 사용과
 // 그 외(운영체제·이미지·백업)로 나눈다. 백업 풀이 VM 디스크와 같은 디스크면 조용히 말한다. VM 줄의 디스크 칸은 실제 사용 /
 // 할당(%) · I/O, 노드 줄은 그 노드 VM 디스크의 합과 노드의 디스크.

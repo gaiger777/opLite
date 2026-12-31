@@ -1,0 +1,145 @@
+계약	변경	소유	내용
+alert:os_security_updates	추가	alert-rules	노드에 설치하지 않은 심각·중요 보안 공지가 있음(계획 199 — 기능 `os-patching`, 리더가 노드 상태 `os_patches`로 평가, 대상 노드). 심각도를 알려 주지 않는 apt 노드는 보안 업데이트가 있으면 울린다. 기본 규칙은 없다. 값 글은 수와 할 일.
+alert:share_nearly_full	추가	alert-rules	공유 폴더가 크기 제한의 [`SHARE_FULL_PERCENT`] % 넘게 참(계획 194 2부 — 기능 `shared-folders`, 리더가 공유 폴더 상태로 평가, 대상 공유 폴더). 값은 쓴 %
+alert:share_failed	추가	alert-rules	켜진 VM의 공유 폴더 서비스가 끝나 그 폴더를 쓸 수 없음(계획 194 2부, 리더가 VM 상태 `failed_shares`로 평가, 대상 VM). 껐다 켜면 풀린다. 값 글은 폴더들
+api:POST /nodes/{key}/os-patches/check	추가	os-patches	Root · cluster.admin · 202 4XX · crates/orbivisor-api/src/os_patches.rs::check_os_patches
+api:GET /os-patches/script	추가	patch-files	Root · cluster.admin · 200 4XX 503 · crates/orbivisor-api/src/os_patches.rs::get_patch_script
+api:POST /os-patches/vms	추가	guest-patches	Handler · 202 4XX · crates/orbivisor-api/src/guest_patches.rs::patch_vms
+api:GET /shares	추가	shared-folders	List · 200 4XX · crates/orbivisor-api/src/shares.rs::list_shares
+api:POST /shares	추가	shared-folders	Handler · 202 4XX · crates/orbivisor-api/src/shares.rs::create_share
+api:DELETE /shares/{key}	추가	shared-folders	Object · storage.allocate · 202 4XX · crates/orbivisor-api/src/shares.rs::delete_share
+api:GET /shares/{key}	추가	shared-folders	Read · 200 4XX · crates/orbivisor-api/src/shares.rs::get_share
+api:PATCH /shares/{key}	추가	shared-folders	Object · storage.allocate · 202 4XX · crates/orbivisor-api/src/shares.rs::patch_share
+api:POST /shares/{key}/snapshots	추가	shared-folders	Object · storage.allocate · 202 4XX · crates/orbivisor-api/src/shares.rs::create_share_snapshot
+api:DELETE /shares/{key}/snapshots/{name}	추가	shared-folders	Object · storage.allocate · 202 4XX · crates/orbivisor-api/src/shares.rs::delete_share_snapshot
+api:GET /vms/{key}/os-patches	추가	guest-patches	Read · 200 4XX · crates/orbivisor-api/src/guest_patches.rs::get_vm_os_patches
+api:POST /vms/{key}/os-patches/check	추가	guest-patches	Object · vm.config · 202 4XX · crates/orbivisor-api/src/guest_patches.rs::check_vm_os_patches
+cli:cluster upgrade preview	변경	cluster-upgrade	options --config --packages --bundle --server --output --restart --move-back --vm --allow-no-quorum-margin --rollback --accept-loss → --config --packages --bundle --server --output --scope --at --restart --move-back --vm --allow-no-quorum-margin --rollback --accept-loss
+cli:cluster upgrade start	변경	cluster-upgrade	options --config --packages --bundle --server --output --restart --move-back --vm --allow-no-quorum-margin --rollback --accept-loss --wait → --config --packages --bundle --server --output --scope --at --restart --move-back --vm --allow-no-quorum-margin --rollback --accept-loss --wait
+cli:share	추가	shared-folders	여러 VM이 함께 사용하는 공유 폴더(CephFS·NFS 풀): 목록, 생성, 크기 제한, 스냅샷, 삭제. VM에는 `vm share`로 추가한다
+cli:share list	추가	shared-folders	공유 폴더 목록
+cli:share get	추가	shared-folders	공유 폴더 하나(JSON)
+cli:share create	추가	shared-folders	CephFS나 NFS 풀에 공유 폴더를 생성한다
+cli:share set	추가	shared-folders	크기 제한이나 스냅샷 일정을 수정한다
+cli:share delete	추가	shared-folders	공유 폴더와 그 안의 파일, 스냅샷을 모두 삭제한다
+cli:share snapshot	추가	shared-folders	공유 폴더의 스냅샷
+cli:share snapshot list	추가	shared-folders	Usage: orbivisorctl share snapshot list [OPTIONS] <SHARE>
+cli:share snapshot create	추가	shared-folders	Usage: orbivisorctl share snapshot create [OPTIONS] <SHARE> <NAME>
+cli:share snapshot delete	추가	shared-folders	Usage: orbivisorctl share snapshot delete [OPTIONS] <SHARE> <NAME>
+cli:vm share	추가	shared-folders	VM의 공유 폴더(계획 194): 목록, 추가, 제거
+cli:vm share list	추가	shared-folders	VM의 공유 폴더
+cli:vm share add	추가	shared-folders	VM에 공유 폴더를 추가한다. 실행 중인 VM은 종료한 뒤 다시 시작하면 적용된다
+cli:vm share remove	추가	shared-folders	VM에서 공유 폴더를 제거한다. 파일은 유지된다
+cli:patch	추가	os-patches	보안 패치(계획 199): 노드와 게스트 OS의 보안 공지, 게스트 패치 설치, 폐쇄망의 패치 파일
+cli:patch status	추가	os-patches	노드와 VM의 보안 공지 요약, 사용 중인 패치 원본, 다음에 할 일
+cli:patch nodes	추가	os-patches	노드별 보안 공지 수. 노드를 지정하면 공지 목록(심각도, CVE, 패키지)
+cli:patch vms	추가	guest-patches	VM별 게스트 OS의 보안 공지 수. VM을 지정하면 공지 목록
+cli:patch check	추가	os-patches	지금 다시 확인한다(평소에는 하루에 한 번 자동으로 확인한다)
+cli:patch install	추가	guest-patches	실행 중인 VM의 게스트 OS에 패치를 설치한다: 스냅샷 → 설치 → 확인 → 재부팅(`--reboot`). 하나가 실패하면 나머지는 시작하지 않는다
+cli:patch source	추가	patch-files	노드가 사용할 패치 원본을 표시하거나 변경한다(admin). 폐쇄망에서는 업로드한 패치 파일(ISO)을 지정한다
+cli:patch script	추가	patch-files	폐쇄망에 가져갈 패치 파일을 생성하는 스크립트를 받는다(admin). 인터넷이 되는, 같은 OS의 PC에서 실행한다
+cli:backup restore	변경	backup-restore	options --config --name --pool --server --node --output --live --wait --network --security-group --ip --gpu-pool --no-gpu --isolated → --config --name --pool --server --node --output --live --wait --network --security-group --ip --gpu-pool --no-gpu --no-shares --isolated
+cli:state-backup download	변경	state-backup	options --config --output --server → --config --out-file --server --output
+cli:cert dns add	변경	acme-certificates	options --config --provider --secret-file --output --zone-id --access-key-id --hosted-zone-id --region --server --key-name --algorithm --zone --url --server-id --path --zones --propagation-timeout --no-propagation-check → --config --provider --secret-file --server --output --zone-id --access-key-id --hosted-zone-id --region --dns-server --key-name --algorithm --zone --url --server-id --path --zones --propagation-timeout --no-propagation-check
+error:container_vm	보조 추가	guest-patches	409 · crates/orbivisor-api/src/guest_patches.rs
+error:forbidden	보조 변경	alert-defaults, alert-rules, api-tokens, backup-copies, backup-restore, ceph-fs, declarative-apply, effective-permissions, fleet-move, folder-members, folder-quotas, folder-spaces, folders, lb-proxy, load-balancers, local-disk-migration, manifest-export, node-updates, permissions, san-connect, shared-folders, storage-pools, templates-clones, vm-config, vm-hotplug, vm-snapshots, volumes	uses 14 → 15
+error:invalid_share	보조 추가	shared-folders	crates/orbivisor-api/src/shares.rs
+error:node_unreachable	보조 변경	guest-agent, guest-agent-update, patch-files, state-backup	uses 17 → 18
+error:os_patches_unsupported	보조 추가	os-patches	BAD_REQUEST · crates/orbivisor-api/src/os_patches.rs
+error:pool_in_use	보조 변경	shared-folders, storage-pools	uses 6 → 7
+error:share_attached	보조 추가	shared-folders	409 · crates/orbivisor-api/src/shares.rs
+error:share_busy	보조 추가	shared-folders	409 · crates/orbivisor-api/src/shares.rs
+error:share_gone	보조 추가	shared-folders	409 · crates/orbivisor-api/src/error.rs
+error:share_in_use	보조 추가	shared-folders	409 · crates/orbivisor-api/src/shares.rs
+error:share_limit_required	보조 추가	folder-members, folder-quotas, shared-folders	409 · crates/orbivisor-api/src/shares.rs
+error:share_not_ready	보조 추가	shared-folders	409 · crates/orbivisor-api/src/shares.rs
+error:share_snapshot_exists	보조 추가	shared-folders	409 · crates/orbivisor-api/src/shares.rs
+error:share_state_not_savable	보조 추가	shared-folders, vm-snapshots	409 · crates/orbivisor-api/src/snapshots.rs
+error:too_many_share_snapshots	보조 추가	shared-folders	409 · crates/orbivisor-api/src/shares.rs
+error:upgrade_in_progress	보조 변경	node-updates, os-patches, patch-files	uses 3 → 5 · source crates/orbivisor-api/src/updates.rs → crates/orbivisor-api/src/os_patches.rs
+error:vm_busy	보조 변경	fleet-move, guest-patches, ha-checks, node-maintenance, tasks, templates-clones, vm-config, vm-hotplug, vm-snapshots, volumes	uses 21 → 22
+error:volume_in_use	보조 변경	manifest-export, patch-files, vm-config, vm-snapshots, volumes	uses 11 → 13
+feature:os-patching	추가	os-patches	OS 보안 패치(계획 199): Task `node-os-patch-check`·`node-os-patch`, 업그레이드의 `packages: os`와 `start_at`. 옛 노드는 풀지 못하므로 모든 노드가 알릴 때만 만든다.
+feature:shared-folders	추가	shared-folders	VM 공유 폴더(계획 194): 종류 `SharedFolder`, `VmSpec.shares`, Task `share-*`. 옛 노드는 새 종류와 칸을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`). `virtiofsd`가 없는 노드도 알린다(배치가 뺀다).
+kind:shared-folder	추가	shared-folders	VM에 붙이는 공유 폴더(계획 194)
+priv:share.use	추가	shared-folders	VM에 공유 폴더 붙이기(계획 194 — 공유 폴더의 스토리지 폴더에 걸림, 폴더 상속). 만들기·바꾸기·지우기는 볼륨처럼 `storage.allocate`다. operator에 있다. 떼기는 `vm.config`다.
+setting:os_patches	추가	patch-files	노드 OS 패치의 원본(계획 199). 없으면 노드의 저장소이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `os-patching`이 모두 있을 때만 받는다).
+task:node-os-patch-check	추가	os-patches	대상 노드(Task의 `node`와 같다)의 OS 보안 공지를 확인해 Node `status.os_patches`에 쓴다(계획 199). 모든 노드가 `os-patching`을 알 때만 만든다.
+task:node-os-patch	추가	os-patches	대상 노드의 OS 패키지를 패치한다(계획 199, 클러스터 업그레이드의 패키지 단계 `os`). `NodeUpgrade`처럼 일시 유닛에서 돌고 이어 본다. 모든 노드가 `os-patching`을 알 때만 만든다.
+task:share-create	추가	shared-folders	공유 폴더를 만든다(계획 194 2부, 기능 `shared-folders`). 대상은 `SharedFolder`다. Orbivisor가 만든 CephFS면 mon 노드에서, 그 밖에는 풀을 마운트한 노드에서 돈다. 도중에 끊겼으면 다시 해서 잇는다.
+task:share-update	추가	shared-folders	공유 폴더의 크기 제한을 스펙대로 맞춘다. 대상은 `SharedFolder`다.
+task:share-delete	추가	shared-folders	공유 폴더와 그 안의 파일·스냅샷을 지운다. 대상은 `SharedFolder`다(만들 때 상태에 `deleting`을 적었다).
+task:share-snapshot-create	추가	shared-folders	공유 폴더의 스냅샷 `name`을 만든다. `scheduled`면 일정이 만든 것이고, 만든 뒤 `keep`을 넘은 일정 스냅샷을 지운다.
+task:share-snapshot-delete	추가	shared-folders	공유 폴더의 스냅샷 `name`을 지운다.
+task:vm-os-patch-check	추가	guest-patches	대상 VM의 게스트 OS에 설치하지 않은 보안 패치가 있는지 확인한다(계획 199). `source`면 그 패치 파일을 읽기 전용 디스크로 잠깐 붙인다. VM이 도는 노드에서 돈다. 이어 가지 않는다. 기능 `os-patching`이 모든 노드에 있을 때만 만든다.
+task:vm-os-patch	추가	guest-patches	대상 VM의 게스트 OS에 패치를 설치한다: 스냅샷 → 패치 → 다시 확인 → (고르면) 재부팅. 실패하면 스냅샷을 남긴다. VM이 도는 노드에서 돌고 이어 가지 않는다.
+task:vm-os-patch-many	추가	guest-patches	여러 VM을 `parallel`대씩 차례로 [`Self::VmOsPatch`]한다. 하나가 실패하면 남은 VM은 시작하지 않는다. 받은 노드에서 돌고 이어 가지 않는다.
+web:/patches	추가	os-patches	web/src/App.tsx:234
+web:/shares	추가	shared-folders	web/src/App.tsx:245
+web:/volumes	변경	volumes	source web/src/App.tsx:233 → web/src/App.tsx:254
+web:/storage-pools	변경	storage-pools	source web/src/App.tsx:235 → web/src/App.tsx:256
+web:/ceph	변경	ceph-setup	source web/src/App.tsx:238 → web/src/App.tsx:259
+web:/backups	변경	backups	source web/src/App.tsx:239 → web/src/App.tsx:260
+web:/backups/:id/files	변경	file-restore	source web/src/App.tsx:242 → web/src/App.tsx:263
+web:/backup-jobs	변경	backup-jobs	source web/src/App.tsx:246 → web/src/App.tsx:267
+web:/backup-stores	변경	backup-stores	source web/src/App.tsx:250 → web/src/App.tsx:271
+web:/dr-plans	변경	dr-plans	source web/src/App.tsx:254 → web/src/App.tsx:275
+web:/dr-plans/-new	변경	dr-plans	source web/src/App.tsx:255 → web/src/App.tsx:276
+web:/dr-plans/:name	변경	dr-plans	source web/src/App.tsx:256 → web/src/App.tsx:277
+web:/dr-runs/:id	변경	dr-runs	source web/src/App.tsx:257 → web/src/App.tsx:278
+web:/networks	변경	networks	source web/src/App.tsx:259 → web/src/App.tsx:280
+web:/sdn	변경	sdn-setup	source web/src/App.tsx:264 → web/src/App.tsx:285
+web:/routers	변경	sdn-routers	source web/src/App.tsx:274 → web/src/App.tsx:295
+web:/floating-ips	변경	floating-ips	source web/src/App.tsx:278 → web/src/App.tsx:299
+web:/load-balancers	변경	load-balancers	source web/src/App.tsx:283 → web/src/App.tsx:304
+web:/tls-certificates	변경	lb-tls	source web/src/App.tsx:287 → web/src/App.tsx:308
+web:/port-mirrors	변경	port-mirroring	source web/src/App.tsx:297 → web/src/App.tsx:318
+web:/networks/topology	변경	network-topology	source web/src/App.tsx:308 → web/src/App.tsx:329
+web:/security-groups	변경	security-groups	source web/src/App.tsx:312 → web/src/App.tsx:333
+web:/security-groups/:name	변경	security-groups	source web/src/App.tsx:313 → web/src/App.tsx:334
+web:/flows	변경	flow-observe	source web/src/App.tsx:314 → web/src/App.tsx:335
+web:/flow-suggestions	변경	flow-suggestions	source web/src/App.tsx:315 → web/src/App.tsx:336
+web:/flow-suggestions/:name	변경	flow-suggestions	source web/src/App.tsx:316 → web/src/App.tsx:337
+web:/nodes	변경	nodes	source web/src/App.tsx:317 → web/src/App.tsx:338
+web:/nodes/:name	변경	nodes	source web/src/App.tsx:319 → web/src/App.tsx:340
+web:/capacity-planning	변경	capacity	source web/src/App.tsx:323 → web/src/App.tsx:344
+web:/gpu	변경	gpu-pools	source web/src/App.tsx:333 → web/src/App.tsx:354
+web:/node-groups	변경	node-groups	source web/src/App.tsx:341 → web/src/App.tsx:362
+web:/ha-groups	변경	ha-groups	source web/src/App.tsx:349 → web/src/App.tsx:370
+web:/ha-checks	변경	ha-checks	source web/src/App.tsx:353 → web/src/App.tsx:374
+web:/ha-checks/:name	변경	ha-check-conditions	source web/src/App.tsx:358 → web/src/App.tsx:379
+web:/ha-preview	변경	ha-simulation	source web/src/App.tsx:370 → web/src/App.tsx:391
+web:/placement-rules	변경	placement-rules	source web/src/App.tsx:381 → web/src/App.tsx:402
+web:/placement	변경	optimal-placement	source web/src/App.tsx:385 → web/src/App.tsx:406
+web:/tasks	변경	tasks	source web/src/App.tsx:388 → web/src/App.tsx:409
+web:/learn	추가	screen-learning	web/src/App.tsx:412
+web:/activity	변경	home-attention	source web/src/App.tsx:391 → web/src/App.tsx:425
+web:/alerts	변경	alerts	source web/src/App.tsx:402 → web/src/App.tsx:436
+web:/diagnose	변경	diagnose	source web/src/App.tsx:405 → web/src/App.tsx:439
+web:/alerts/rules/-new	변경	alert-rule-builder	source web/src/App.tsx:417 → web/src/App.tsx:451
+web:/audit	변경	audit-log	source web/src/App.tsx:421 → web/src/App.tsx:455
+web:/history	변경	config-history	source web/src/App.tsx:433 → web/src/App.tsx:467
+web:/apply-sets	변경	apply-sets	source web/src/App.tsx:434 → web/src/App.tsx:468
+web:/apply-sets/:name	변경	apply-sets	source web/src/App.tsx:435 → web/src/App.tsx:469
+web:/remotes	변경	remotes	source web/src/App.tsx:436 → web/src/App.tsx:470
+web:/fleet	변경	fleet-view	source web/src/App.tsx:439 → web/src/App.tsx:473
+web:/fleet/search	변경	fleet-view	source web/src/App.tsx:440 → web/src/App.tsx:474
+web:/fleet/moves	변경	fleet-move	source web/src/App.tsx:441 → web/src/App.tsx:475
+web:/fleet/connections	변경	remotes	source web/src/App.tsx:443 → web/src/App.tsx:477
+web:/remotes/:name	변경	remote-proxy	source web/src/App.tsx:447 → web/src/App.tsx:481
+web:/settings	변경	settings-ui	source web/src/App.tsx:461 → web/src/App.tsx:495
+web:/settings/notifications	변경	notification-targets	source web/src/App.tsx:476 → web/src/App.tsx:510
+web:/settings/ai	변경	ai-settings	source web/src/App.tsx:484 → web/src/App.tsx:518
+web:/settings/security	변경	two-factor	source web/src/App.tsx:488 → web/src/App.tsx:522
+web:/settings/certificates	변경	acme-certificates	source web/src/App.tsx:492 → web/src/App.tsx:526
+web:/settings/key-providers	변경	key-providers	source web/src/App.tsx:495 → web/src/App.tsx:529
+web:/security	변경	security-baseline	source web/src/App.tsx:506 → web/src/App.tsx:540
+web:/settings/license	변경	license	source web/src/App.tsx:517 → web/src/App.tsx:551
+web:/settings/users	변경	users	source web/src/App.tsx:523 → web/src/App.tsx:557
+web:/settings/realms	변경	auth-realms	source web/src/App.tsx:527 → web/src/App.tsx:561
+web:/settings/permissions	변경	permission-screens	source web/src/App.tsx:531 → web/src/App.tsx:565
+web:/settings/roles	변경	permission-screens	source web/src/App.tsx:535 → web/src/App.tsx:569
+web:/settings/groups	변경	user-groups	source web/src/App.tsx:539 → web/src/App.tsx:573
+web:/settings/account	변경	two-factor	source web/src/App.tsx:543 → web/src/App.tsx:577
+web:/settings/tokens	변경	api-tokens	source web/src/App.tsx:547 → web/src/App.tsx:581
+web:/*	변경	web-shell	source web/src/App.tsx:554 → web/src/App.tsx:588

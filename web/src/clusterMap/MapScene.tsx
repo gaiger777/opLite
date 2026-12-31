@@ -101,7 +101,7 @@ const DEFAULT_SIZE = { width: 960, height: 560 };
 /** 끌기로 본 움직임(px) — 이보다 많이 움직였으면 누르기가 아니다 */
 const CLICK_SLOP = 4;
 
-/** 그림이 연 것(열쇠: `node:`·`unplaced`·`vm:`·`more:`·`hidden:`·`ghost:`·화살표·`port:`·`rail:`) */
+/** 그림이 연 것(열쇠: `node:`·`unplaced`·`vm:`·`more:`·`hidden:`·`ghost:`·`copy:`·화살표·`port:`·`rail:`) */
 export interface MapOpen {
   key: string;
   /** 서랍을 닫으면 초점을 돌려줄 그림의 원소(노드 `<g>`) */
@@ -759,7 +759,7 @@ const Piece = memo(function Piece({
           fillOpacity={piece.stale && face !== "top" ? 0.55 : undefined}
           stroke={outline}
           strokeWidth={outline ? 1.2 : undefined}
-          strokeDasharray={tone === "ghost" ? "3 2" : undefined}
+          strokeDasharray={tone === "ghost" || tone === "copy" ? "3 2" : undefined}
           aria-hidden
         />
       );

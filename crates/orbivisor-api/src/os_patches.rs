@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::extract::{Path as UrlPath, Query, State};
@@ -52,6 +52,8 @@ const MAX_OUTPUT: u64 = 32 << 20;
 const MAX_GUEST_NAMES: usize = 50_000;
 /// 고른 패치 파일이 바뀌었는지 보는 간격
 const SOURCE_POLL: Duration = Duration::from_secs(5);
+/// 다른 노드가 메모리에 둔 공지를 받는 시간
+const REPORT_TIMEOUT: Duration = Duration::from_secs(5);
 /// 결과를 쓰지 못했을 때 쉬는 시간
 const WRITE_RETRY: Duration = Duration::from_secs(60);
 
@@ -163,6 +165,9 @@ fn shown(e: &str) -> String {
     cmd::shown_error(e, MAX_ERROR)
 }
 
+/// 이 노드의 지난 확인(CVE의 설명까지). 크기 때문에 상태에는 설명 없이 쓴다.
+pub type LastOsPatches = Arc<Mutex<Option<OsPatchReport>>>;
+
 /// 이 노드의 OS 패치. 확인은 한 번에 하나만 돈다.
 pub struct OsPatches {
     pub config: OsPatchConfig,
@@ -172,6 +177,7 @@ pub struct OsPatches {
     files: Option<PatchFiles>,
     /// 확인·설치·패치 파일의 마운트를 한 번에 하나로 한다.
     lock: tokio::sync::Mutex<()>,
+    last: LastOsPatches,
 }
 
 impl OsPatches {
@@ -181,7 +187,13 @@ impl OsPatches {
             units,
             files: None,
             lock: tokio::sync::Mutex::new(()),
+            last: LastOsPatches::default(),
         }
+    }
+
+    pub fn with_last(mut self, last: LastOsPatches) -> Self {
+        self.last = last;
+        self
     }
 
     pub fn with_files(mut self, files: PatchFiles) -> Self {
@@ -325,8 +337,12 @@ impl OsPatches {
         cluster: &Cluster,
         node: Uuid,
     ) -> Result<Option<String>, String> {
-        let report = self.check().await;
-        let error = report.error.clone();
+        let full = self.check().await;
+        let error = full.error.clone();
+        let report = full.without_flaws();
+        if error.is_none() {
+            *self.last.lock().unwrap() = Some(full);
+        }
         change_status(cluster, node, |status| {
             let old = status.os_patches.take().unwrap_or_default();
             status.os_patches = Some(old.followed_by(report.clone()));
@@ -514,6 +530,54 @@ pub(crate) fn check_supported(node: &Node) -> Result<(), ApiError> {
         ));
     }
     Ok(())
+}
+
+/// 노드의 OS에 설치하지 않은 보안 공지의 목록. 노드의 `status.os_patches`와 같고 CVE마다의 설명(`flaws`)이 더 있다: 설명은 그 노드가 지난 확인에서
+/// 읽어 메모리에만 둔다. 그 노드에 닿지 못하거나 켜고 아직 확인하지 않았거나 옛 버전이면 `flaws` 없이 준다. 확인한 적이 없으면 `checked_at`이 없다.
+#[utoipa::path(get, path = "/nodes/{key}/os-patches", tag = "nodes",
+    params(("key" = String, Path, description = "node id or name")),
+    responses((status = 200, body = OsPatchReport), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn get_node_os_patches(
+    State(state): State<Arc<AppState>>,
+    _principal: Principal,
+    UrlPath(key): UrlPath<String>,
+) -> Result<Json<OsPatchReport>, ApiError> {
+    let node = lookup::<NodeSpec>(&state.cluster, &key)?;
+    let brief = node.status.os_patches.clone().unwrap_or_default();
+    if brief.advisories.is_empty() {
+        return Ok(Json(brief));
+    }
+    let full = match last_report(&state, &node).await {
+        Ok(r) => r.filter(|r| r.checked_at == brief.checked_at),
+        Err(e) => {
+            tracing::debug!(node = %node.name, error = %e, "cannot read the CVE descriptions");
+            None
+        }
+    };
+    let advisories = full.map_or(brief.advisories, |r| r.advisories);
+    Ok(Json(OsPatchReport {
+        advisories,
+        ..brief
+    }))
+}
+
+/// 노드가 지난 확인에서 본 것(CVE의 설명까지)
+async fn last_report(state: &AppState, node: &Node) -> Result<Option<OsPatchReport>, String> {
+    if node.id == state.node {
+        let own = state.os_packages.as_ref();
+        return Ok(own
+            .ok_or("this node does not patch its OS")?
+            .patches()
+            .await);
+    }
+    if !node.status.online {
+        return Err("offline".into());
+    }
+    let (peers, addr) = crate::node_logs::peer_of(state, node).map_err(|e| e.message)?;
+    let report = peers
+        .os_patches(NodeId(node.id), &addr, REPORT_TIMEOUT)
+        .await;
+    report.map_err(|s| s.message().to_string())
 }
 
 /// 노드의 보안 공지를 지금 확인할 Task(`node-os-patch-check`, 그 노드에서 돈다)를 돌려준다(202). 결과는 Node

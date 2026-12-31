@@ -76,7 +76,7 @@ export function focusText(sel: MapSelection): string {
   }
 }
 
-/** 장면 열쇠 → 고른 것("+N"은 그 노드, 유령·화살표는 그 VM, 배치 안 됨 판은 없음) */
+/** 장면 열쇠 → 고른 것("+N"은 그 노드, 유령·대기 VM·화살표는 그 VM, 배치 안 됨 판은 없음) */
 export function selectionOf(key: string, scene: MapScene): MapSelection | null {
   const [kind, ...parts] = key.split(":");
   const rest = parts.join(":");
@@ -85,6 +85,7 @@ export function selectionOf(key: string, scene: MapScene): MapSelection | null {
       return { kind: "node", id: rest };
     case "vm":
     case "ghost":
+    case "copy":
       return { kind: "vm", id: rest };
     case "more":
     case "hidden":

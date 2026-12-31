@@ -13,7 +13,6 @@ import { Toaster } from "@/components/ui/sonner";
 import { PageTabs } from "@/layout/PageTabs";
 import { type PageViews, PageViewsContext } from "@/layout/pageViews";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { DensityProvider } from "@/lib/density";
 import { ThemeProvider } from "@/lib/theme";
 import { apiUrl, server } from "@/test/server";
 import { VmActionHost } from "@/vms/VmActionHost";
@@ -84,16 +83,14 @@ export function renderPage(
   const queryClient = createQueryClient();
   const result = render(
     <ThemeProvider>
-      <DensityProvider>
-        <TooltipProvider>
-          <QueryClientProvider client={queryClient}>
-            <AuthProvider>
-              <RouterProvider router={router} />
-            </AuthProvider>
-            <Toaster />
-          </QueryClientProvider>
-        </TooltipProvider>
-      </DensityProvider>
+      <TooltipProvider>
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider>
+            <RouterProvider router={router} />
+          </AuthProvider>
+          <Toaster />
+        </QueryClientProvider>
+      </TooltipProvider>
     </ThemeProvider>,
   );
   return { ...result, router, queryClient };

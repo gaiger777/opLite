@@ -12,7 +12,6 @@ import { navTitleKey } from "@/components/PageHeader";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import i18n from "@/i18n";
 import { GROUPS, navOf, pageTitleKey } from "@/layout/nav";
-import { DensityProvider } from "@/lib/density";
 import { ThemeProvider } from "@/lib/theme";
 import { ADMIN, mockLists } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
@@ -87,15 +86,13 @@ function open(url: string) {
   const router = createMemoryRouter(appRoutes, { initialEntries: [url] });
   render(
     <ThemeProvider>
-      <DensityProvider>
-        <TooltipProvider>
-          <QueryClientProvider client={createQueryClient()}>
-            <AuthProvider>
-              <RouterProvider router={router} />
-            </AuthProvider>
-          </QueryClientProvider>
-        </TooltipProvider>
-      </DensityProvider>
+      <TooltipProvider>
+        <QueryClientProvider client={createQueryClient()}>
+          <AuthProvider>
+            <RouterProvider router={router} />
+          </AuthProvider>
+        </QueryClientProvider>
+      </TooltipProvider>
     </ThemeProvider>,
   );
 }

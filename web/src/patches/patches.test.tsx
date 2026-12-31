@@ -52,8 +52,19 @@ const KERNEL = {
   severity: "critical",
   title: "kernel security update",
   issued: "2026-12-29",
-  cves: ["CVE-2026-1111"],
-  cves_total: 1,
+  cves: ["CVE-2025-68192", "CVE-2025-21737"],
+  cves_total: 3,
+  flaws: [
+    { cve: "CVE-2025-68192" },
+    {
+      cve: "CVE-2025-21737",
+      summary: "kernel: ceph: fix memory leak in ceph_mds_auth_match()",
+    },
+    {
+      cve: "CVE-2026-2222",
+      summary: "kernel: kernel: Privilege escalation via use-after-free in SMC subsystem",
+    },
+  ],
   packages: [{ name: "kernel-core", fixed: "6.12.0-200" }],
   packages_total: 3,
 };
@@ -122,6 +133,9 @@ function serve({ nodes = [], vms = [], isos = [], source, upgrades = [] }: Site)
     http.post(apiUrl("/cluster-upgrades"), ({ request }) => record(request, {})),
     http.patch(apiUrl("/settings"), ({ request }) => record(request, {}, 200)),
     http.post(apiUrl("/os-patches/vms"), run),
+    http.get(apiUrl("/nodes/:key/os-patches"), ({ params }) =>
+      HttpResponse.json(nodes.find((n) => n.name === params.key)!.status.os_patches!),
+    ),
     http.post(apiUrl("/nodes/:key/os-patches/check"), run),
     http.post(apiUrl("/vms/:key/os-patches/check"), run),
   );
@@ -167,6 +181,10 @@ it("names the OS and picks the most urgent step", () => {
   expect(nextStep([node("a")], [])).toBe("waiting");
   expect(nextStep([node("a", report({ advisories_missing: true }))], [])).toBe("noAdvisories");
   expect(nextStep([node("a", report())], [vm("x", report())])).toBe("done");
+  // 오래된 패치 파일로 "최신"이라고 하지 않는다.
+  const made = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+  expect(nextStep([node("a", report({ source_made: made(29) }))], [])).toBe("done");
+  expect(nextStep([node("a", report({ source_made: made(31) }))], [])).toBe("oldFile");
 });
 
 it("says how old the patch file is", async () => {
@@ -229,10 +247,57 @@ it("shows what is missing on each node, the reasons, and the advisories", async 
   const user = userEvent.setup();
   await user.click(within(rows[1]!).getByRole("button", { name: /Show advisories/ }));
   const list = await screen.findByRole("dialog");
+  await within(list).findByText("CVE-2025-21737");
   expect(list).toHaveTextContent("RLSA-2026:1001");
-  expect(list).toHaveTextContent("CVE-2026-1111");
   expect(list).toHaveTextContent("kernel-core → 6.12.0-200");
   expect(list).toHaveTextContent("and 2 more");
+  await expectNoAxeViolations(list);
+});
+
+it("explains where each vulnerability is, what is wrong, and what it can do", async () => {
+  serve({
+    nodes: [node("node-a", report({ advisories: [KERNEL] } as never, { critical: 1 }))],
+  });
+  renderPage(<PatchesPage />, { path: "/patches" });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: /Show advisories/ }));
+  const list = await screen.findByRole("dialog");
+  const ceph = (await within(list).findByText("CVE-2025-21737")).closest("li")!;
+  expect(ceph).toHaveTextContent("Ceph storage client");
+  expect(ceph).toHaveTextContent("Memory leak");
+  expect(ceph).toHaveTextContent("Each repetition leaves less memory available");
+  // 공지에 적히지 않은 피해는 어림한 것임을 알린다
+  expect(ceph).toHaveTextContent("typical for this kind of vulnerability");
+  expect(ceph).toHaveTextContent("ceph: fix memory leak in ceph_mds_auth_match()");
+  expect(within(ceph).getByRole("link", { name: /CVE-2025-21737 at NVD/ })).toHaveAttribute(
+    "href",
+    "https://nvd.nist.gov/vuln/detail/CVE-2025-21737",
+  );
+  // 피해가 큰 것이 먼저, 설명이 없는 것이 맨 뒤다
+  const cves = within(list)
+    .getAllByText(/^CVE-\d+-\d+$/)
+    .map((e) => e.textContent);
+  expect(cves).toEqual(["CVE-2026-2222", "CVE-2025-21737", "CVE-2025-68192"]);
+  expect(list).toHaveTextContent("Privilege escalation — An ordinary user may gain");
+  expect(list).toHaveTextContent("The advisory does not describe this vulnerability");
+  expect(list).toHaveTextContent("a reboot is needed after installing");
+
+  await user.type(within(list).getByRole("searchbox"), "21737");
+  expect(within(list).queryByText("CVE-2026-2222")).toBeNull();
+  within(list).getByText("CVE-2025-21737");
+  await user.type(within(list).getByRole("searchbox"), "x");
+  expect(within(list).getByRole("status")).toHaveTextContent("No vulnerabilities match");
+});
+
+it("says how to get the descriptions when only the CVE numbers are known", async () => {
+  const bare = { ...KERNEL, flaws: undefined };
+  serve({ nodes: [node("node-a", report({ advisories: [bare] } as never, { critical: 1 }))] });
+  renderPage(<PatchesPage />, { path: "/patches" });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: /Show advisories/ }));
+  const list = await screen.findByRole("dialog");
+  await within(list).findByText("CVE-2025-21737");
+  expect(list).toHaveTextContent('Select "Check now" in the menu to show them');
 });
 
 it("shows which VMs stop before patching the nodes, and schedules it", async () => {
@@ -309,6 +374,26 @@ it("patches the chosen VMs with a snapshot, from the newest patch file when offl
       source: PATCH_ISO.name,
     },
   });
+});
+
+it("checks a guest again with the patch file of its last check, or with a chosen source", async () => {
+  const web = vm("web", report({ source: PATCH_ISO.id }));
+  const sent = serve({ nodes: [node("node-a", report())], vms: [web], isos: [PATCH_ISO] });
+  renderPage(<PatchesPage />, { path: "/patches", url: "/patches?tab=guests" });
+  const user = userEvent.setup();
+  const act = async (name: string) => {
+    await user.click(await screen.findByRole("button", { name: "Actions for web" }));
+    await user.click(await screen.findByRole("menuitem", { name }));
+  };
+  await act("Check now");
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]!.body).toEqual({ source: PATCH_ISO.name });
+  await act("Check with another source");
+  const dialog = await screen.findByRole("dialog");
+  await user.selectOptions(within(dialog).getByLabelText("Patch source"), "");
+  await user.click(within(dialog).getByRole("button", { name: "Check now" }));
+  await waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent[1]!.body).toEqual({});
 });
 
 it("explains the offline steps and chooses the source of the nodes", async () => {

@@ -117,7 +117,16 @@ export interface LayoutOptions {
 }
 
 export type TileTone =
-  "running" | "stopped" | "busy" | "failed" | "migrating" | "more" | "hidden" | "ghost" | "fold";
+  | "running"
+  | "stopped"
+  | "busy"
+  | "failed"
+  | "migrating"
+  | "more"
+  | "hidden"
+  | "copy"
+  | "ghost"
+  | "fold";
 
 export type BarTone = "running" | "busy" | "failed" | "stopped";
 
@@ -141,11 +150,11 @@ export type NodeTag =
 
 export interface TileCell {
   /**
-   * `vm:<id>` · `more:<노드 열쇠>` · `hidden:<노드 열쇠>` · `ghost:<VM id>`(옮겨 오는 VM의 미리 보기) · `fold:<노드 열쇠>`
-   * (꺼진 VM 덩어리 — 누르면 펼치고 접음)
+   * `vm:<id>` · `more:<노드 열쇠>` · `hidden:<노드 열쇠>` · `ghost:<VM id>`(옮겨 오는 VM의 미리 보기) · `copy:<VM id>`
+   * (무중단 이중화의 대기 VM) · `fold:<노드 열쇠>`(꺼진 VM 덩어리 — 누르면 펼치고 접음)
    */
   key: string;
-  kind: "vm" | "more" | "hidden" | "ghost" | "fold";
+  kind: "vm" | "more" | "hidden" | "copy" | "ghost" | "fold";
   vm: string | null;
   /** 칸 번호(이름 순 자리) — 층 = ⌊index / 칸 수⌋ */
   index: number;
@@ -291,7 +300,9 @@ export interface NodeItem {
   box: Box;
   heat: Heat;
   tags: NodeTag[];
+  /** VM 수 — 무중단 이중화의 대기 VM은 세지 않는다(`copies`) */
   counts: Counts;
+  copies: number;
   grid: TileGrid | null;
   /** 요약 단계의 상태 막대(수가 있는 것만) */
   bars: Bar[];
@@ -513,16 +524,17 @@ interface CellPlan {
 }
 
 /**
- * 칸 계획: 이름 순 VM, 넘치면 마지막 칸 앞까지 VM과 "+N", 읽을 수 없는 VM이 있으면 "+N 볼 수 없음", 남는 칸에 옮겨 오는
- * VM의 유령 타일. 앞의 것의 자리는 뒤의 것이 바뀌어도 그대로다.
+ * 칸 계획: 이름 순 VM, 넘치면 마지막 칸 앞까지 VM과 "+N", 읽을 수 없는 VM이 있으면 "+N 볼 수 없음", 무중단 이중화의 대기
+ * VM(늘 보인다), 남는 칸에 옮겨 오는 VM의 유령 타일. 앞의 것의 자리는 뒤의 것이 바뀌어도 그대로다.
  */
 function planCells(
   vms: readonly MapVm[],
   hidden: number,
+  copies: readonly MapVm[],
   incoming: readonly MapVm[],
   max: number,
 ): CellPlan[] {
-  const extra = hidden > 0 ? 1 : 0;
+  const extra = (hidden > 0 ? 1 : 0) + copies.length;
   const fits = vms.length + extra <= max;
   const shown = fits ? vms.length : max - 1 - extra;
   const plan: CellPlan[] = vms.slice(0, shown).map((vm) => ({ kind: "vm", vm, count: 1 }));
@@ -531,6 +543,9 @@ function planCells(
   }
   if (hidden > 0) {
     plan.push({ kind: "hidden", vm: null, count: hidden });
+  }
+  for (const vm of copies) {
+    plan.push({ kind: "copy", vm, count: 1 });
   }
   for (const vm of incoming) {
     if (plan.length >= max) {
@@ -551,17 +566,18 @@ interface NodePlan {
 function nodePlan(
   vms: readonly MapVm[],
   hidden: number,
+  copies: readonly MapVm[],
   incoming: readonly MapVm[],
   limit: number,
   open: boolean,
 ): NodePlan {
-  if (vms.length + (hidden > 0 ? 1 : 0) <= limit) {
-    return { plan: planCells(vms, hidden, incoming, limit), dense: false, fold: null };
+  if (vms.length + copies.length + (hidden > 0 ? 1 : 0) <= limit) {
+    return { plan: planCells(vms, hidden, copies, incoming, limit), dense: false, fold: null };
   }
   const on = vms.filter((vm) => tileTone(vm) !== "stopped");
   const off = vms.length - on.length;
   return {
-    plan: planCells(open ? vms : on, hidden, incoming, DENSE_MAX),
+    plan: planCells(open ? vms : on, hidden, copies, incoming, DENSE_MAX),
     dense: true,
     fold: off > 0 ? { count: off, open } : null,
   };
@@ -620,8 +636,8 @@ function makeGrid(
       key:
         p.kind === "vm"
           ? `vm:${vm!.id}`
-          : p.kind === "ghost"
-            ? `ghost:${vm!.id}`
+          : p.kind === "ghost" || p.kind === "copy"
+            ? `${p.kind}:${vm!.id}`
             : `${p.kind}:${owner}`,
       kind: p.kind,
       vm: vm?.id ?? null,
@@ -799,8 +815,12 @@ export function layoutCluster(model: ClusterModel, opts: LayoutOptions = {}): Ma
   const by = opts.group ?? { kind: "zone" };
   const onNode = new Map<string, MapVm[]>();
   const incoming = new Map<string, MapVm[]>();
+  const copies = new Map<string, MapVm[]>();
   const unplaced: MapVm[] = [];
   for (const vm of model.vms) {
+    if (vm.copy) {
+      copies.set(vm.copy, [...(copies.get(vm.copy) ?? []), vm]);
+    }
     if (vm.node === null) {
       unplaced.push(vm);
       continue;
@@ -821,6 +841,7 @@ export function layoutCluster(model: ClusterModel, opts: LayoutOptions = {}): Ma
         nodePlan(
           onNode.get(n.id) ?? [],
           n.hiddenVms,
+          copies.get(n.id) ?? [],
           incoming.get(n.id) ?? [],
           MAX_CELLS,
           open.has(`node:${n.id}`),
@@ -1032,6 +1053,7 @@ export function layoutCluster(model: ClusterModel, opts: LayoutOptions = {}): Ma
         heat: n.witness ? "unknown" : heatTone(n.load),
         tags: nodeTags(n),
         counts: c,
+        copies: copies.get(n.id)?.length ?? 0,
         grid,
         bars: n.witness ? [] : bars(box, c),
         stack: (grid?.layers ?? 0) * (grid?.h ?? 0),
@@ -1054,7 +1076,7 @@ export function layoutCluster(model: ClusterModel, opts: LayoutOptions = {}): Ma
 
   if (unplaced.length > 0) {
     // 노드 블록 한 변 안에 촘촘히(많으면 꺼진 VM을 접음)
-    const np = nodePlan(unplaced, 0, [], PER_LAYER, open.has("unplaced"));
+    const np = nodePlan(unplaced, 0, [], [], PER_LAYER, open.has("unplaced"));
     const inner = NODE - 2 * TRAY_PAD;
     const fitted = denseGrid(
       "unplaced",
@@ -1093,6 +1115,7 @@ export function layoutCluster(model: ClusterModel, opts: LayoutOptions = {}): Ma
       heat: "unknown",
       tags: [],
       counts: counts(unplaced),
+      copies: 0,
       grid,
       bars: [],
       stack: grid.h,

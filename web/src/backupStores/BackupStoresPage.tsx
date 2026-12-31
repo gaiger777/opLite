@@ -261,7 +261,6 @@ export function BackupStoresPage() {
           <EmptyState
             title={t("backupStores.empty.title")}
             description={t("backupStores.empty.description")}
-            diagram="dedupStore"
             help="backupStores.page"
           />
         }

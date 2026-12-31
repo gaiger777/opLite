@@ -519,7 +519,7 @@ pub(crate) enum FolderCmd {
         /// 하위 폴더에 포함된 것도
         #[arg(long)]
         deep: bool,
-        /// 이 종류만(쉼표로: vm, template, network, router, floating-ip, load-balancer, storage-pool, node, node-group)
+        /// 이 종류만(쉼표로: vm, template, network, router, floating-ip, load-balancer, storage-pool, shared-folder, s3-bucket, node, node-group)
         #[arg(long)]
         kinds: Option<String>,
         /// 이름에 이 문자열이 포함된 것만
@@ -531,7 +531,8 @@ pub(crate) enum FolderCmd {
 #[derive(Subcommand)]
 pub(crate) enum MembersCmd {
     /// 리소스를 폴더 `DEST`로 이동한다(`/`는 트리의 최상위). 항목은 `vm/NAME`·`network/NAME`·`router/NAME`·
-    /// `floating-ip/NAME`(`fip/NAME`)·`storage-pool/NAME`(`pool/NAME`)·`node/NAME`·`node-group/NAME`이고 모두 같은
+    /// `floating-ip/NAME`(`fip/NAME`)·`storage-pool/NAME`(`pool/NAME`)·`shared-folder/NAME`(`share/NAME`)·
+    /// `s3-bucket/NAME`(`bucket/NAME`)·`node/NAME`·`node-group/NAME`이고 모두 같은
     /// 트리여야 한다(네트워크·라우터·유동 IP는 네트워크 트리, 노드·노드 그룹은 호스트 트리). 공간(`workspace:/team-a`)에는
     /// 여러 트리의 항목을 함께 이동할 수 있다. 항목마다 결과를 표시한다.
     Move {
@@ -556,7 +557,7 @@ pub(crate) enum QuotaCmd {
 /// 리소스 항목 `vm/web`의 (API 종류, 트리, 이름)
 fn member_item(s: &str) -> anyhow::Result<(&'static str, &'static str, &str)> {
     let (kind, key) = s.split_once('/').with_context(|| {
-        format!("expected KIND/NAME (vm/web, network/lan, router/r1, fip/f1, lb/web, network-migration/m1, storage-pool/fast), got {s:?}")
+        format!("expected KIND/NAME (vm/web, network/lan, router/r1, fip/f1, lb/web, network-migration/m1, storage-pool/fast, shared-folder/docs, s3-bucket/logs), got {s:?}")
     })?;
     let (api, tree) = match kind {
         "vm" => ("vm", "vm"),
@@ -566,11 +567,13 @@ fn member_item(s: &str) -> anyhow::Result<(&'static str, &'static str, &str)> {
         "load-balancer" | "lb" => ("load-balancer", "network"),
         "network-migration" => ("network-migration", "network"),
         "storage-pool" | "pool" => ("storage-pool", "storage"),
+        "shared-folder" | "share" => ("shared-folder", "storage"),
+        "s3-bucket" | "bucket" => ("s3-bucket", "storage"),
         "node" => ("node", "host"),
         "node-group" => ("node-group", "host"),
         _ => bail!(
             "unknown kind {kind:?} in {s:?}; use vm, network, router, floating-ip, load-balancer, \
-             network-migration, storage-pool, node or node-group"
+             network-migration, storage-pool, shared-folder, s3-bucket, node or node-group"
         ),
     };
     if key.is_empty() {
@@ -1075,6 +1078,8 @@ pub(crate) async fn grant_target(client: &Client, s: &str) -> anyhow::Result<Val
         "router" => "routers",
         "floating-ip" => "floating-ips",
         "load-balancer" => "load-balancers",
+        "shared-folder" => "shares",
+        "s3-bucket" => "buckets",
         "node" => "nodes",
         "node-group" => "node-groups",
         _ => "storage-pools",
@@ -1095,7 +1100,7 @@ fn folder_arg(s: &str) -> Option<&str> {
 /// 객체 인자 `vm/web`의 (API 종류, 이름)
 fn object_arg(s: &str) -> anyhow::Result<(&'static str, &str)> {
     let (kind, key) = s.split_once('/').with_context(|| {
-        format!("expected root, a folder (/teamA), vm/NAME, network/NAME, router/NAME, floating-ip/NAME, load-balancer/NAME or storage-pool/NAME, got {s:?}")
+        format!("expected root, a folder (/teamA), vm/NAME, network/NAME, router/NAME, floating-ip/NAME, load-balancer/NAME, storage-pool/NAME, shared-folder/NAME or s3-bucket/NAME, got {s:?}")
     })?;
     let kind = match kind {
         "vm" => "vm",
@@ -1104,11 +1109,13 @@ fn object_arg(s: &str) -> anyhow::Result<(&'static str, &str)> {
         "floating-ip" | "fip" => "floating-ip",
         "load-balancer" | "lb" => "load-balancer",
         "storage-pool" | "pool" => "storage-pool",
+        "shared-folder" | "share" => "shared-folder",
+        "s3-bucket" | "bucket" => "s3-bucket",
         "node" => "node",
         "node-group" => "node-group",
         _ => bail!(
             "unknown kind {kind:?} in {s:?}; use folder, vm, network, router, floating-ip, load-balancer, \
-             storage-pool, node or node-group"
+             storage-pool, shared-folder, s3-bucket, node or node-group"
         ),
     };
     if key.is_empty() {
@@ -1207,6 +1214,8 @@ impl Names {
             ("router", "/routers?live=false"),
             ("floating-ip", "/floating-ips"),
             ("load-balancer", "/load-balancers?live=false"),
+            ("shared-folder", "/shares"),
+            ("s3-bucket", "/buckets"),
         ] {
             if grants.iter().any(|g| g["spec"]["target"]["kind"] == kind) {
                 objects.push((kind, list(path).await));
@@ -1600,7 +1609,8 @@ pub(crate) enum GrantCmd {
         /// 내장 역할(admin·operator·viewer·auditor)이나 사용자 정의 역할
         #[arg(long)]
         role: String,
-        /// `root`, 폴더(`/teamA`, `network:/lan`), `vm/NAME`, `network/NAME`, `storage-pool/NAME`
+        /// `root`, 폴더(`/teamA`, `network:/lan`), `vm/NAME`, `network/NAME`, `storage-pool/NAME`, `shared-folder/NAME`,
+        /// `s3-bucket/NAME`
         #[arg(long)]
         on: String,
         /// 하위 폴더와 그 안의 객체로 상속하지 않는다(폴더 자체에만 적용).
@@ -2074,6 +2084,14 @@ mod tests {
             member_item("pool/fast").unwrap(),
             ("storage-pool", "storage", "fast")
         );
+        assert_eq!(
+            member_item("share/docs").unwrap(),
+            ("shared-folder", "storage", "docs")
+        );
+        assert_eq!(
+            member_item("s3-bucket/logs").unwrap(),
+            ("s3-bucket", "storage", "logs")
+        );
         assert!(member_item("volume/x").is_err());
         // 리뷰 1 웹 M4: 라우터·유동 IP는 네트워크 트리에서 옮긴다.
         assert_eq!(
@@ -2138,6 +2156,10 @@ mod tests {
             ("storage-pool", "fast")
         );
         assert_eq!(object_arg("node/n1").unwrap(), ("node", "n1"));
+        assert_eq!(
+            object_arg("shared-folder/docs").unwrap(),
+            ("shared-folder", "docs")
+        );
         assert!(object_arg("host/n1").is_err());
         assert_eq!(
             parse_external("corp:cn=ops,dc=example").unwrap(),

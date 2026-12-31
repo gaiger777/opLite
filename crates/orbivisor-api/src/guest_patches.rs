@@ -745,8 +745,10 @@ impl GuestPatches {
         let status = match self.status(vm.id).await {
             Ok(s) => s,
             // 명령을 모르는 에이전트에는 확인을 시작하지 않고 까닭만 적는다.
+            // 고른 패치 파일은 남긴다: 지우면 다음 확인이 폐쇄망의 게스트에서 저장소를 찾는다.
             Err(f) => {
-                self.record_failure(vm.id, None, &f, OsPatchReport::default())
+                let source = vm.status.os_patches.as_ref().and_then(|r| r.source);
+                self.record_failure(vm.id, source, &f, OsPatchReport::default())
                     .await;
                 return self.config.retry;
             }
@@ -780,7 +782,11 @@ impl GuestPatches {
             Ok(r) => until(r.reboot_required),
             Err(f) => {
                 tracing::debug!(vm = %vm.id, error = %f.message, "cannot check a guest for security updates");
-                self.config.retry
+                match f.problem {
+                    // 폐쇄망의 게스트가 밖으로 나가는 접속을 한 시간마다 시도하지 않게 한다.
+                    OsPatchProblem::Unreachable => self.config.check_interval,
+                    _ => self.config.retry,
+                }
             }
         }
     }
@@ -1219,10 +1225,16 @@ pub(crate) async fn run_many(
 pub struct OsPackageNames {
     pub host: Option<crate::os_patches::OsPatchConfig>,
     pub guests: Option<Arc<GuestPatches>>,
+    /// 노드 자신의 지난 확인
+    pub last: crate::os_patches::LastOsPatches,
 }
 
 #[async_trait::async_trait]
 impl orbivisor_peer::OsPackagesSource for OsPackageNames {
+    async fn patches(&self) -> Option<OsPatchReport> {
+        self.last.lock().unwrap().clone()
+    }
+
     async fn names(&self, os: &str) -> Result<OsPackagesReply, String> {
         let names = match &self.host {
             Some(c) if c.os().is_some_and(|o| o.slug() == os) => c.package_names().await?,

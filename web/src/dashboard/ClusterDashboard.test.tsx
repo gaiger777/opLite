@@ -889,7 +889,7 @@ it("counts suspicious and failed-verification backups as a warning", async () =>
   const protection = await screen.findByRole("group", { name: "Protection (backup)" });
   await waitFor(() => expect(protection).toHaveAttribute("data-tone", "warning"));
   expect(protection).toHaveTextContent(
-    "1 schedule24 h: 2 ok · 0 failed · 1 suspicious · 1 failed verification",
+    "1 schedule24 h: 2 ok · 0 failed · 1 possible ransomware · 1 failed verification",
   );
 });
 

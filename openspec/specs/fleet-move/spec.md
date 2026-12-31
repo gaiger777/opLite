@@ -1,6 +1,6 @@
 # fleet-move
 
-> 기준 main `419a61f6` (2026-12-30) · 도메인 mobility · 계보 계획 90, 91, 94, 106, 194 · 안내서 `docs/guide/fleet.md#라이브로-옮기기`, `docs/guide/fleet.md#콜드-마이그레이션`, `docs/guide/fleet.md#모르는-확정-풀기in_doubt`
+> 기준 main `1100a375` (2026-12-31) · 도메인 mobility · 계보 계획 90, 91, 94, 106, 194 · 안내서 `docs/guide/fleet.md#라이브로-옮기기`, `docs/guide/fleet.md#콜드-마이그레이션`, `docs/guide/fleet.md#모르는-확정-풀기in_doubt`
 
 ## Purpose
 
@@ -14,6 +14,11 @@
 
 API는 `POST /vms/{key}/fleet-migrate`, `POST /vms/{key}/fleet-move`, `POST /vms/{key}/fleet-migrate/resolve`를 그 VM에 권한 `vm.fleet_move`가 있는 사용자에게만
 허락하고, 앞의 둘은 원격 클러스터를 읽을 권한도 요구해야 한다(SHALL).
+
+#### Scenario: 다른 클러스터로 이동할 때의 공유 폴더
+
+- **WHEN** VM에 이 클러스터의 공유 폴더가 붙어 있는데 다른 클러스터로 옮기거나 라이브 마이그레이션을 요청한다
+- **THEN** `share_attached`로 거절한다. 공유 폴더 연결을 먼저 해제해야 한다
 
 #### Scenario: operator의 요청
 
@@ -602,6 +607,11 @@ CLI는 `orbivisorctl vm fleet-migrate`에서 `--wait`를 줄 때만, `orbivisorc
 
 웹의 VM 옮기기 대화상자는 그 VM에 `vm.fleet_move`가 있고 모든 노드가 `fleet-migrate`를 알릴 때만 다른 클러스터를 고르게 하고, 대상의 미리 보기를 받은 뒤에만 보낼 수 있게 해야 한다(SHALL).
 
+#### Scenario: 원격의 공용으로 옮긴다
+
+- **WHEN** 원격의 대상 폴더로 공용을 고른다
+- **THEN** 빈 선택 값으로 두고 요청에 `folder`를 싣지 않는다. 특정 폴더를 고르면 경로를 표시하고 그 id를 보낸다
+
 #### Scenario: 대상이 켜진 채 옮기기를 막는다
 
 - **WHEN** 켜진 VM의 미리 보기를 대상이 거절하고, 꺼진 채 옮기면 되는 까닭이다
@@ -645,7 +655,7 @@ CLI는 `orbivisorctl vm fleet-migrate`에서 `--wait`를 줄 때만, `orbivisorc
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 옮기기는 VM의 vm.fleet_move와 원격 읽기 권한이 있어야 한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/fleet_move.rs::fleet_migrate_vm` `crates/orbivisor-types/src/authz.rs::VmFleetMove` | `crates/orbivisor-api/tests/fleet_incoming.rs::source_preview_asks_the_remote_and_maps_its_refusals` | 시험 |
+| 옮기기는 VM의 vm.fleet_move와 원격 읽기 권한이 있어야 한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/fleet_move.rs::fleet_migrate_vm` `crates/orbivisor-types/src/authz.rs::VmFleetMove` `crates/orbivisor-api/src/fleet_move.rs::check_source_vm` `crates/orbivisor-api/src/fleet_move.rs::fleet_move_vm` `crates/orbivisor-api/src/shares.rs::refuse` | `crates/orbivisor-api/tests/fleet_incoming.rs::source_preview_asks_the_remote_and_maps_its_refusals` `crates/orbivisor-api/tests/shares.rs::copies_need_share_use_and_the_vm_stays_in_its_cluster` | 시험 |
 | 이 클러스터의 모든 노드가 fleet-migrate를 알릴 때만 옮긴다 | `crates/orbivisor-api/src/fleet_move.rs::require_identity_feature` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/node.rs::FLEET_MIGRATE` `crates/orbivisor-api/src/permissions.rs::check_privilege_features` | `crates/orbivisor-api/tests/fleet_incoming.rs::source_preview_asks_the_remote_and_maps_its_refusals` | 시험 |
 | 대상이 모르는 기능이 필요한 VM은 보내지 않는다 | `crates/orbivisor-api/src/fleet_move.rs::check_remote_feature` | `crates/orbivisor-api/tests/fleet_incoming.rs::source_preview_asks_the_remote_and_maps_its_refusals` `crates/orbivisor-api/tests/fleet_move.rs::a_gpu_vm_waits_for_a_receiver_that_knows_gpus` | 시험 |
 | 켜진 채 옮기기는 다른 작업이 없는 실행 중인 VM만 받는다 | `crates/orbivisor-api/src/fleet_move.rs::check_source_vm` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_not_restoring` `crates/orbivisor-api/src/snapshots.rs::check_no_export_task` `crates/orbivisor-api/src/containers.rs::refuse` | `crates/orbivisor-api/tests/fleet_incoming.rs::source_checks_refuse_snapshots_and_stopped_vms` `crates/orbivisor-api/tests/fleet_incoming.rs::source_preview_asks_the_remote_and_maps_its_refusals` `crates/orbivisor-api/tests/gpu_moves.rs::fleet_migrate_refuses_gpu_vms` `crates/orbivisor-api/tests/confidential.rs::confidential_vm_is_never_migrated_live` | 시험 |
@@ -677,6 +687,10 @@ CLI는 `orbivisorctl vm fleet-migrate`에서 `--wait`를 줄 때만, `orbivisorc
 | 보내는 쪽 감사 | `crates/orbivisor-api/src/fleet_move.rs::fleet_migrate_vm` `crates/orbivisor-api/src/fleet_move.rs::fleet_move_vm` `crates/orbivisor-api/src/fleet_move.rs::resolve_fleet_migrate` `crates/orbivisor-api/src/tasks/fleet_migrate.rs::roll_back` `crates/orbivisor-api/src/tasks/fleet_move.rs::run` | — | 코드 |
 
 ## 확인 메모
+
+- **1100a375 대조** — 원격 대상이 공용이면 요청에서 folder가 빠지는 것을 확인했다. 미리 보기와 실행이 공유하는 본문을 대조했다. 실제 원격 이전은 미확인이다.
+
+- **439f0bb0 대조** — 다른 클러스터로 이동할 때의 공유 폴더 조건을 반영했다. 원격 연결 이전의 거절을 대조했다. 실제 두 클러스터를 사용한 전송은 미실행이다.
 
 - **이번 검토** — 받는 쪽 `crates/orbivisor-api/src/fleet_incoming.rs::prepare_target`도 장치 슬롯을 빈 목록으로 전달한다. 같은 클러스터의 이동에서만 USB 인계 절차를 쓴다.
 

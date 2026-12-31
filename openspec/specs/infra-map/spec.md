@@ -1,6 +1,6 @@
 # infra-map
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 web · 계보 계획 70, 75, 77, 80, 93, 101, 161 · 안내서 `docs/guide/web-ui.md#클러스터-지도-화면`
+> 기준 main `1100a375` (2026-12-31) · 도메인 web · 계보 계획 70, 75, 77, 80, 93, 101, 161 · 안내서 `docs/guide/web-ui.md#클러스터-지도-화면`
 
 ## Purpose
 
@@ -31,7 +31,7 @@
 - **THEN** 서랍 폭은 각각 화면 전체와 최대 `min(92vw, 100rem)`이고, 안쪽 그림 높이는 모두 `max(18rem, 100dvh - 15rem)`이다
 - **AND** 홈 안의 그림 높이는 휴대폰에서 16rem, 그 밖에서 26rem이다
 
-### Requirement: 홈에 놓인 맵은 고른 것만 알리고 쪽을 방해하지 않는다
+### Requirement: 홈 맵은 누른 원소를 홈에 알리고 쪽의 스크롤을 유지한다
 
 홈에 놓인 맵은 노드·VM·포트·레일을 그냥 누르면 맵 자체의 상세 서랍 대신 선택을 홈에 알리며, 쪽의 초점과 스크롤을 가로채지 않아야 한다(SHALL).
 
@@ -649,13 +649,19 @@
 
 ### Requirement: 범례는 접혀 있고 켠 층의 뜻만 보인다
 
-맵은 범례와 조작 안내를 단추로 펼치게 하고, 펼친 범례에는 타일·꼬리표의 뜻과 지금 켠 층의 뜻을 보여야 한다(SHALL).
+맵은 그림 아래에 마우스 안내를 항상 표시하고 범례는 접어 두며, 범례를 펼치면 타일·꼬리표와 켠 층의 뜻에 이어 키보드 안내를 따로 펼칠 수 있게 해야 한다(SHALL).
 
 #### Scenario: 부하 층을 끈다
 
 - **GIVEN** 범례를 펼쳤다
 - **WHEN** 부하 층을 끈다
 - **THEN** 부하 문턱 대신 윗면이 메모리 할당률이라는 줄이 보인다
+
+#### Scenario: 키보드 안내만 따로 펼친다
+
+- **WHEN** 큰 맵에서 "범례·조작 안내"를 누른다
+- **THEN** 범례와 "키보드로 조작"이 나타난다. 이를 한 번 더 펼치면 Tab으로 노드를 선택하고 화살표로 옮기며 `]`로 VM에 들어가는 방법이 보인다
+- **AND** 범례를 다시 접어도 그림의 `aria-describedby`는 화면 읽기용 키 안내를 가리키고 마우스 안내는 남는다
 
 #### Scenario: 홈의 짧은 읽는 법
 
@@ -705,7 +711,7 @@
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 큰 맵은 홈 위의 서랍이고 주소에 남는다 | `web/src/pages/DashboardPage.tsx::DashboardPage` `web/src/clusterMap/MapDrawer.tsx::MapDrawer` `web/src/components/ui/sheet.tsx::SheetContent` `web/src/components/ui/sizes.ts::SHEET_SIZE` `web/src/clusterMap/InfraMap.tsx::InfraMapBody` | `web/src/dashboard/NodesOverview.test.tsx` `web/e2e/vm.spec.ts` | 시험 |
-| 홈에 놓인 맵은 고른 것만 알리고 쪽을 방해하지 않는다 | `web/src/dashboard/HomeMap.tsx::HomeMap` `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/selection.ts::selectionOf` `web/src/components/iso/viewport.ts::useIsoViewport` `web/src/dashboard/NodesOverview.tsx::NodesOverview` | `web/src/clusterMap/ClusterMapPage.test.tsx` `web/src/dashboard/NodesOverview.test.tsx` | 시험 |
+| 홈 맵은 누른 원소를 홈에 알리고 쪽의 스크롤을 유지한다 | `web/src/dashboard/HomeMap.tsx::HomeMap` `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/selection.ts::selectionOf` `web/src/components/iso/viewport.ts::useIsoViewport` `web/src/dashboard/NodesOverview.tsx::NodesOverview` | `web/src/clusterMap/ClusterMapPage.test.tsx` `web/src/dashboard/NodesOverview.test.tsx` | 시험 |
 | 맵은 목록과 요약의 연속 변경을 1초 단위로 모은다 | `web/src/clusterMap/data.ts::useClusterMapData` `web/src/clusterMap/data.ts::useCoalesced` `web/src/clusterMap/data.ts::migrationProgress` `web/src/api/live.ts::useCluster` `web/src/alerts/alerts.ts::useAlerts` `web/src/clusterMap/InfraMap.tsx::InfraMapBody` | — | 코드 |
 | 노드와 VM 목록만 있으면 그린다 | `web/src/clusterMap/data.ts::useClusterMapData` `web/src/clusterMap/InfraMap.tsx::Body` `web/src/api/live.ts::useCluster` `web/src/alerts/alerts.ts::useAlerts` | `web/src/clusterMap/ClusterMapPage.test.tsx` | 시험 |
 | 노드 목록과 배치 요약의 읽기 권한을 따로 판단한다 | `web/src/auth/permissions.ts::Permissions` `web/src/api/live.ts::useList` `web/src/clusterMap/data.ts::useClusterMapData` | — | 코드 |
@@ -731,15 +737,18 @@
 | 보기와 거르기는 사용자마다 기억한다 | `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/InfraMap.tsx::parseGroup` `web/src/clusterMap/InfraMap.tsx::parseFilter` `web/src/clusterMap/InfraMap.tsx::parseLayers` `web/src/lib/prefs.ts::readUserPref` `web/src/lib/prefs.ts::storePref` `web/src/lib/prefsSync.ts::merge` | `web/src/clusterMap/ClusterMapPage.test.tsx` `web/src/lib/prefsSync.test.ts` | 시험 |
 | 휴대폰에서는 도구를 보기 설정 하나로 접는다 | `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/components/data-table/DataTable.tsx::useIsPhone` | `web/src/clusterMap/ClusterMapPage.test.tsx` `web/e2e/vm.spec.ts` | 시험 |
 | 동작 줄이기를 켠 사용자에게는 움직이지 않는다 | `web/src/clusterMap/MapScene.tsx::motionStyle` `web/src/clusterMap/MapScene.tsx::useReducedMotion` | `web/src/clusterMap/ClusterMapPage.test.tsx` `web/e2e/vm.spec.ts` | 시험 |
-| 범례는 접혀 있고 켠 층의 뜻만 보인다 | `web/src/clusterMap/Legend.tsx::Legend` `web/src/clusterMap/InfraMap.tsx::QuickLegend` | `web/src/clusterMap/ClusterMapPage.test.tsx` | 시험 |
+| 범례는 접혀 있고 켠 층의 뜻만 보인다 | `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/MapScene.tsx::MapScene` `web/src/clusterMap/i18n/ko.json` `web/src/clusterMap/Legend.tsx::Legend` `web/src/clusterMap/InfraMap.tsx::QuickLegend` | `web/src/clusterMap/ClusterMapPage.test.tsx` | 시험 |
 | 두 테마에서 맵의 기본색과 꼬리표의 대비를 확보한다 | `web/src/clusterMap/colors.ts::TILE_COLOR` `web/src/clusterMap/colors.ts::tagFill` `web/src/clusterMap/colors.ts::tagStroke` `web/src/clusterMap/MapScene.tsx::Piece` `web/src/components/iso/iso.ts::shade` `web/src/clusterMap/colors.ts::tagText` | `web/src/clusterMap/colors.test.ts` | 시험 |
 | 클러스터가 커도 그림의 원소 수를 묶는다 | `web/src/clusterMap/paths.ts::scenePaths` `web/src/clusterMap/paths.ts::elementCount` `web/src/clusterMap/MapScene.tsx::MapScene` `web/src/test/clusterMap.ts::bigCluster` `web/src/clusterMap/MapScene.tsx::NodeShape` | `web/src/clusterMap/MapScene.dom.test.tsx` `web/src/clusterMap/ClusterMapScene.perf.test.tsx` | 시험 |
 
 ## 확인 메모
 
+- `docs/guide/web-ui.md`의 인프라 지도 절은 상시 안내와 펼치는 키 설명을 구분한다. 같은 문서 키보드 절의 “그림 아래 한 줄” 설명은 이 구분을 반영하지 않는다.
+
 [차이 대장](../../README.md#6-차이-대장) · `D-1365`~`D-1377` · `Q-1916`~`Q-1922`
 
 - **계보**:
+  - `935c6bdd`에서 홈과 큰 맵에 마우스 안내를 추가하고 키보드 안내는 범례 안에서 한 번 더 펼치게 했다. `docs/guide/web-ui.md`의 ‘인프라 지도’와 대조했다.
   - 계획 70(설계 `docs/superpowers/specs/2026-11-24-cluster-view-design.md`)이 판·블록·타일·부하 색·세 단계·기억을, 계획 75가 홈의 맵과 `homeLayers`를,
     계획 77-8이 촘촘한 격자와 꺼진 VM 띠, 접힌 범례를, 계획 80이 화면 대신 홈의 서랍(`/?map=1`)을 정했다.
   - 번호 없는 계획 `docs/superpowers/plans/2026-12-04-infra-map-upgrade.md`가 층과 상관없는 장애 꼬리표, 노드마다의 묶음, 부하 층을 껐을 때의
@@ -763,12 +772,13 @@
   - 자세히 단계의 CPU·메모리는 윗면에 있다 — 노드 이름 아래 둘째 줄에 붙인다. `web/src/clusterMap/MapScene.tsx::nodeLabel`
   - 200대를 넘으면 판 하나만 보기를 권한다 — 판을 고르지 않았을 때만 권하고 미배치 판은 선택지에서 뺀다. `web/src/clusterMap/InfraMap.tsx::InfraMapBody`
 - **시험이 없는 시나리오**(저장소의 시험에서 개별 조건을 직접 확인하지 않는 경우):
+  - 화면 시험은 홈과 큰 맵의 마우스 안내 및 큰 맵에서 키보드 설명을 펼친 결과를 확인한다. 범례를 접은 뒤의 설명 연결은 코드로 확인했고 화면 읽기 프로그램으로 듣지는 않았다.
   - 서랍·홈의 구체적인 폭과 높이, 767.5px의 도구, 재시도와 실패 후 남는 자료, 긴 랙과 위임 권한 조합은 코드로 확인했다.
   - 점선의 채움과 선 모양, 오프라인 빨간 선의 면별 차이, 덮인 경고 표식과 배치 안 됨 판의 작은 칸은 코드로 확인했다.
   - 초과·숨김 동시 표시, 64칸 포화, 6칸 합산, 확대 단계 건너뛰기, 고정·실행 위치 차이, 할당률 반올림은 임시 Vitest로 확인했다. 저장소의 회귀 시험과는 별개다.
   - 경보 ID와 이름이 다를 때, 얼림과 하드웨어 경고, 판을 고른 뒤의 안내, 강조가 겹친 불투명도, 저장 실패와 동기화 복원 조합은 코드로 확인했다.
   - 큰 맵은 홈 위의 서랍이고 주소에 남는다: "가리키는 주소로 연 서랍을 닫는다".
-  - 홈에 놓인 맵은 고른 것만 알리고 쪽을 방해하지 않는다: "홈에서 휠을 굴리거나 세로로 쓴다".
+  - 홈 맵은 누른 원소를 홈에 알리고 쪽의 스크롤을 유지한다: "홈에서 휠을 굴리거나 세로로 쓴다".
   - 노드와 VM 목록만 있으면 그린다: "목록을 읽지 못하거나 노드가 없다".
   - 노드는 묶기마다 판으로 나뉜다: 열이 많아야 8인 것.
   - 붐비는 노드의 꺼진 VM은 띠 하나로 접는다: 띠를 누르는 것(시험은 펼친 배치를 직접 만들거나 주소의 초점으로 펼친다)과 "맵을 다시 연다".
@@ -786,6 +796,7 @@
   - 로그인 시 설정 병합과 서버에 변경을 보내는 규칙 — `user-preferences`
   - 스토리지·네트워크·HA·추천 층과 층의 기본값, 마이그레이션·추천·실시간 작업의 화살표, 작업 띠 — `infra-map-layers`
   - `?focus=`로 가리키기, Esc의 차례, 누르기·키보드·확대 단추, 카드·서랍·목록 보기, 화면 읽기 이름의 전체 — `infra-map-controls`
+  - 홈과 큰 맵에서 마우스 안내의 항목을 고르는 기준 — `infra-map-controls`
   - 끌거나 `m`으로 옮기기 — `live-migration`, 대기 노드의 모습 — `node-standby`, 하드웨어 상태의 값 — `hardware-health`
   - 배치 요약과 추천의 셈 — `optimal-placement`, 노드별 현황의 보기 고르기와 자세히 판 — `home-nodes`, 옛 `/cluster/map`을 넘기기 — `web-shell`,
     맵을 여는 팔레트 명령 — `command-palette`

@@ -2210,6 +2210,40 @@ async fn a_scheduled_snapshot_replaces_the_oldest_one_it_took() {
         .map(|s| s["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["by-hand", "auto-2"]);
+
+    // 상한까지 찬 것이 일정의 것이면(보존 수를 줄인 뒤) 그것을 지우고 찍는다.
+    let mut status = c
+        .env
+        .cluster
+        .get::<orbivisor_types::share::ShareSpec>(id)
+        .unwrap()
+        .unwrap()
+        .status;
+    let left = (0..98).map(|n| orbivisor_types::share::ShareSnapshot {
+        name: format!("old-{n}"),
+        created_at: n,
+        scheduled: true,
+    });
+    status.snapshots.extend(left);
+    c.env
+        .cluster
+        .update_status::<orbivisor_types::share::ShareSpec>(id, &status)
+        .await
+        .unwrap();
+    let op = TaskOp::ShareSnapshotCreate {
+        name: "auto-3".into(),
+        scheduled: true,
+    };
+    let task = c.run(op, id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    let (_, share) = c.admin.get("/shares/docs").await;
+    let names: Vec<&str> = share["status"]["snapshots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["by-hand", "auto-3"]);
 }
 
 /// S3(계획 195)의 풀이 모두 있는 Ceph의 풀 목록

@@ -50,7 +50,13 @@ impl GuestAgentSource for Guests {
 impl OsPackagesSource for Guests {
     async fn names(&self, os: &str) -> Result<OsPackagesReply, String> {
         let guests = self.0.get().cloned();
-        OsPackageNames { host: None, guests }.names(os).await
+        let last = Default::default();
+        let names = OsPackageNames {
+            host: None,
+            guests,
+            last,
+        };
+        names.names(os).await
     }
 }
 
@@ -208,6 +214,8 @@ async fn a_check_records_the_counts_and_keeps_the_list_on_the_node() {
     assert_eq!(status, StatusCode::OK, "{full}");
     assert!(!full["advisories"].as_array().unwrap().is_empty(), "{full}");
     assert_eq!(full["counts"], serde_json::to_value(r.counts).unwrap());
+    let flaw = &full["advisories"][0]["flaws"][0]["summary"];
+    assert!(flaw.as_str().unwrap().starts_with("kernel: "), "{full}");
     assert!(disk_calls(&env).is_empty());
 
     // 폐쇄망에 가져갈 스크립트에 게스트의 패키지도 든다(이상한 이름은 뺀다).
@@ -587,5 +595,19 @@ async fn running_guests_are_checked_by_themselves() {
     assert_eq!(
         (after.source, after.checked_at),
         (Some(file), kept.checked_at)
+    );
+
+    // 에이전트가 답하지 못해도 고른 패치 파일은 남는다.
+    give(&env, closed, None);
+    let agent = GuestPatchAgent::spawn(patches.clone());
+    while brief(&env, closed).problem.is_none() {
+        assert!(tokio::time::Instant::now() < deadline + WAIT);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    agent.shutdown().await;
+    let after = brief(&env, closed);
+    assert_eq!(
+        (after.source, after.problem),
+        (Some(file), Some(OsPatchProblem::AgentOld))
     );
 }

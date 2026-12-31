@@ -18,6 +18,11 @@ const MAX_PARSED: usize = 5_000;
 /// 공지 하나에 담는 CVE·패키지 수(넘친 수는 `*_total`로 안다)
 pub const MAX_ITEMS: usize = 12;
 const MAX_TEXT: usize = 160;
+/// 공지 하나와 보고 하나에 담는 CVE 설명의 수
+const MAX_FLAWS: usize = 300;
+const MAX_REPORT_FLAWS: usize = 2_000;
+/// CVE 설명 한 줄의 길이
+const MAX_SUMMARY: usize = 300;
 
 /// 패키지 관리자
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,6 +127,18 @@ pub struct FixedPackage {
     pub fixed: String,
 }
 
+/// 공지가 고치는 취약점 하나
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OsFlaw {
+    /// `CVE-2025-21737`
+    pub cve: String,
+    /// 배포판 공지에 적힌 한 줄 설명(`kernel: ceph: fix memory leak in ceph_mds_auth_match()`). 공지가 설명하지 않은 CVE는 비어 있다.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub summary: String,
+}
+
 /// 아직 설치하지 않은 보안 공지
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -145,6 +162,10 @@ pub struct OsAdvisory {
     /// CVE 수(자르기 전)
     #[serde(default)]
     pub cves_total: u32,
+    /// CVE마다의 설명. 커서 노드·VM의 상태에는 없고 `GET /nodes/{key}/os-patches`·`GET /vms/{key}/os-patches`에만 있다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub flaws: Vec<OsFlaw>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub packages: Vec<FixedPackage>,
@@ -253,6 +274,11 @@ impl OsPatchReport {
         let truncated = list.len() > MAX_ADVISORIES;
         let reboot = (list.iter().flat_map(|a| &a.packages)).any(|p| needs_reboot(&p.name));
         list.truncate(MAX_ADVISORIES);
+        let mut room = MAX_REPORT_FLAWS;
+        for a in &mut list {
+            a.flaws.truncate(room);
+            room -= a.flaws.len();
+        }
         Self {
             checked_at: Some(now),
             manager: Some(manager),
@@ -332,6 +358,15 @@ impl OsPatchReport {
         Self::assembled(PackageManager::Apt, (list, packages), all, now)
     }
 
+    /// CVE의 설명을 뺀 것. 노드의 상태에는 이것만 둔다: 공지 하나에 수십 줄이라 노드 목록이 커진다.
+    pub fn without_flaws(&self) -> Self {
+        let mut brief = self.clone();
+        for a in &mut brief.advisories {
+            a.flaws = Vec::new();
+        }
+        brief
+    }
+
     /// 공지를 뺀 것. VM의 상태에는 이것만 둔다(목록은 VM이 도는 노드에 있다).
     pub fn summary(&self) -> Self {
         Self {
@@ -405,11 +440,23 @@ pub fn needs_reboot(name: &str) -> bool {
 
 /// 한 줄로 만든 글(제어 문자를 빼고 [`MAX_TEXT`]자까지)
 fn clean(s: &str) -> String {
+    cut(s, MAX_TEXT)
+}
+
+fn cut(s: &str, max: usize) -> String {
     s.trim()
         .chars()
         .filter(|c| !c.is_control())
-        .take(MAX_TEXT)
+        .take(max)
         .collect()
+}
+
+/// 공지 설명의 `* kernel: ceph: fix memory leak … (CVE-2025-21737)` 한 줄 → (설명, CVE들). 꼴이 다르면 None
+fn flaw_line(line: &str) -> Option<(&str, impl Iterator<Item = &str>)> {
+    let text = line.trim().strip_prefix("* ")?;
+    let (summary, ids) = text.split_at(text.find("(CVE-")?);
+    let ids = ids.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'));
+    Some((summary, ids.filter(|w| w.starts_with("CVE-"))))
 }
 
 /// `name-[epoch:]version-release.arch` → (이름, 버전-릴리스). 꼴이 다르면 None
@@ -454,6 +501,7 @@ pub fn parse_dnf(info: &str, list: &str) -> (Vec<OsAdvisory>, u32) {
             issued: None,
             cves: Vec::new(),
             cves_total: 0,
+            flaws: Vec::new(),
             packages: Vec::new(),
             packages_total: 0,
         });
@@ -513,6 +561,23 @@ pub fn parse_dnf(info: &str, list: &str) -> (Vec<OsAdvisory>, u32) {
                     if a.cves.len() < MAX_ITEMS {
                         a.cves.push(clean(v));
                     }
+                    if a.flaws.len() < MAX_FLAWS {
+                        a.flaws.push(OsFlaw {
+                            cve: clean(v),
+                            summary: String::new(),
+                        });
+                    }
+                }
+            }
+            "Description" => {
+                if let Some(a) = now.as_deref_mut()
+                    && let Some((summary, ids)) = flaw_line(v)
+                {
+                    for id in ids {
+                        if let Some(f) = a.flaws.iter_mut().find(|f| f.cve == id) {
+                            f.summary = cut(summary, MAX_SUMMARY);
+                        }
+                    }
                 }
             }
             _ => {}
@@ -531,6 +596,7 @@ pub fn parse_apt(simulate: &str) -> (Vec<OsAdvisory>, u32) {
         issued: None,
         cves: Vec::new(),
         cves_total: 0,
+        flaws: Vec::new(),
         packages: vec![FixedPackage {
             name: clean(u.name),
             fixed: clean(u.version),
@@ -577,6 +643,57 @@ mod tests {
         assert_eq!(core.fixed, "6.12.0-264.22.1.el10_3");
         // 설명 안의 "Security Fix(es): … (CVE-…)"는 CVE로 세지 않는다.
         assert!(r.advisories.iter().all(|a| a.cves_total < 200));
+        // CVE는 모두 있고, 공지가 설명한 것은 그 설명이 붙는다.
+        assert_eq!(k.flaws.len(), k.cves_total as usize);
+        assert_eq!(
+            k.flaws[0],
+            OsFlaw {
+                cve: "CVE-2026-46280".into(),
+                summary: "kernel: lib: test_hmm: evict device pages on file close to avoid use-after-free".into(),
+            }
+        );
+        let bluez = &r.advisories[1].flaws;
+        assert_eq!(bluez.iter().filter(|f| f.summary.is_empty()).count(), 3);
+        assert!(bluez[2].summary.starts_with("bluez: Stack Overflow in"));
+        // 상태에는 설명을 두지 않는다.
+        let brief = r.without_flaws();
+        assert!(brief.advisories.iter().all(|a| a.flaws.is_empty()));
+        assert_eq!(brief.advisories[0].cves, k.cves);
+        assert!(!serde_json::to_string(&brief).unwrap().contains("flaws"));
+    }
+
+    /// 설명은 바깥에서 온 글이다: 한 줄에 CVE가 여럿일 수 있고, 목록에 없는 CVE나 꼴이 다른 줄은 버리며, 길이와 수를 자른다.
+    #[test]
+    fn flaw_summaries_are_matched_by_cve_and_cut() {
+        let bar = "=".repeat(79);
+        let long = "x".repeat(5000);
+        let info = format!(
+            "{bar}\n  Low: a\n{bar}\n  Update ID: X-1\n       CVEs: CVE-2026-1\n           : CVE-2026-2\n           \
+             : CVE-2026-3\nDescription: Two at once\n           : * a: b\u{1b}[31m: both (CVE-2026-1, CVE-2026-2)\n           \
+             : * a: other (CVE-2026-9)\n           : no bullet (CVE-2026-3)\n           : * {long} (CVE-2026-3)\n",
+        );
+        let list = "X-1 Low/Sec. a-1-2.noarch\n";
+        let a = &parse_dnf(&info, list).0[0];
+        let texts: Vec<_> = a.flaws.iter().map(|f| f.summary.as_str()).collect();
+        assert_eq!(
+            texts,
+            ["a: b[31m: both", "a: b[31m: both", &long[..MAX_SUMMARY]]
+        );
+
+        let many = |id: usize| {
+            let cves: String = (0..MAX_FLAWS + 5)
+                .map(|i| format!("       CVEs: CVE-2026-{i}\n"))
+                .collect();
+            format!("{bar}\n  Low: a\n{bar}\n  Update ID: X-{id}\n{cves}")
+        };
+        let info: String = (0..20).map(many).collect();
+        let list: String = (0..20)
+            .map(|i| format!("X-{i} Low/Sec. a-1-2.noarch\n"))
+            .collect();
+        let r = OsPatchReport::found(PackageManager::Dnf, parse_dnf(&info, &list).0, 1);
+        assert_eq!(r.advisories[0].flaws.len(), MAX_FLAWS);
+        let all: usize = r.advisories.iter().map(|a| a.flaws.len()).sum();
+        assert_eq!(all, MAX_REPORT_FLAWS);
     }
 
     #[test]

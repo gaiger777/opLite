@@ -26,6 +26,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useClusterFeature } from "@/flows/feature";
 import { errorMessage } from "@/i18n/errors";
 import { isIso } from "@/isos/isos";
+import { AdvisoriesSheet } from "@/patches/AdvisoriesSheet";
 import { FilesTab } from "@/patches/FilesTab";
 import {
   guests,
@@ -44,7 +45,7 @@ import {
   vmState,
 } from "@/patches/model";
 import { NodePatchDialog } from "@/patches/NodePatchDialog";
-import { AdvisoriesSheet, Counts, RebootCell, StateCell } from "@/patches/parts";
+import { Counts, RebootCell, StateCell } from "@/patches/parts";
 import { VmPatchDialog } from "@/patches/VmPatchDialog";
 import { Progress, unfinished, useUpgrades } from "@/settings/ClusterUpgradeSection";
 import { trackTask } from "@/tasks/tasks";
@@ -79,6 +80,7 @@ function Summary({ states }: { states: readonly PatchState[] }) {
   const unknown = count((s) => s === "off" || s === "noAgent");
   const never = count((s) => s === "never");
   const blind = count((s) => s === "noAdvisories");
+  const outdated = count((s) => s === "oldFile");
   return [
     t("patches.tile.need", { count: count(need), total: states.length }),
     reboot > 0 && t("patches.tile.reboot", { count: reboot }),
@@ -86,6 +88,7 @@ function Summary({ states }: { states: readonly PatchState[] }) {
     unknown > 0 && t("patches.tile.unknown", { count: unknown }),
     never > 0 && t("patches.tile.never", { count: never }),
     blind > 0 && t("patches.tile.noAdvisories", { count: blind }),
+    outdated > 0 && t("patches.tile.oldFile", { count: outdated }),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -197,8 +200,8 @@ function reportColumns<T>(
   ];
 }
 
-/** 패치 파일을 붙여 게스트를 확인한다(네트워크가 없는 게스트). */
-function CheckWithFile({
+/** 원본을 골라 게스트를 확인한다: 게스트의 저장소, 또는 붙여 볼 패치 파일(네트워크가 없는 게스트). */
+function CheckWithSource({
   vm,
   files,
   onClose,
@@ -214,31 +217,31 @@ function CheckWithFile({
       title={t("patches.checkFile.title", { name: vm.name })}
       description={t("patches.checkFile.text")}
       submitLabel={t("patches.check")}
-      submitDisabled={file === ""}
       onClose={onClose}
       onSubmit={async () => {
         const task = await call(
           api.POST("/vms/{key}/os-patches/check", {
             params: { path: { key: vm.id } },
-            body: { source: file },
+            body: file === "" ? {} : { source: file },
           }),
         );
         trackTask(task, t("tasks.op.vm-os-patch-check", { target: vm.name }));
       }}
     >
-      {files.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t("patches.checkFile.none")}</p>
-      ) : (
-        <Field id="check-file" label={t("patches.checkFile.file")}>
-          <NativeSelect id="check-file" value={file} onChange={(e) => setFile(e.target.value)}>
-            {files.map((name) => (
-              <NativeSelectOption key={name} value={name}>
-                {name}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        </Field>
-      )}
+      <Field
+        id="check-source"
+        label={t("patches.vm.source")}
+        help={files.length === 0 ? t("patches.checkFile.none") : undefined}
+      >
+        <NativeSelect id="check-source" value={file} onChange={(e) => setFile(e.target.value)}>
+          <NativeSelectOption value="">{t("patches.vm.repositories")}</NativeSelectOption>
+          {files.map((name) => (
+            <NativeSelectOption key={name} value={name}>
+              {name}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      </Field>
     </FormDialog>
   );
 }
@@ -295,13 +298,15 @@ export function PatchesPage() {
   const vmReason = mine.some((vm) => !vmBlock(vm)) ? null : "patches.noVms";
   const unreachable = nodes.some((n) => n.status.os_patches?.problem === "unreachable");
 
-  async function check(path: "node" | "vm", id: string, name: string) {
+  async function check(path: "node" | "vm", id: string, name: string, source?: string) {
     const key = { params: { path: { key: id } } };
     try {
       const task =
         path === "node"
           ? await call(api.POST("/nodes/{key}/os-patches/check", key))
-          : await call(api.POST("/vms/{key}/os-patches/check", { ...key, body: {} }));
+          : await call(
+              api.POST("/vms/{key}/os-patches/check", { ...key, body: source ? { source } : {} }),
+            );
       trackTask(task, t(`tasks.op.${path}-os-patch-check`, { target: name }));
     } catch (err) {
       toast.error(errorMessage(t, err));
@@ -363,7 +368,7 @@ export function PatchesPage() {
       cell: (vm) => {
         const block = vmBlock(vm);
         const why = block && t(`patches.block.${block}`);
-        const cannotCheck = block === "off" || block === "noAgent" ? why : null;
+        const cannotCheck = block === "off" || block === "noAgent" || block === "ft" ? why : null;
         return (
           <RowActions
             name={vm.name}
@@ -387,11 +392,15 @@ export function PatchesPage() {
                 id: "check",
                 label: t("patches.check"),
                 reason: cannotCheck,
-                onSelect: () => void check("vm", vm.id, vm.name),
+                // 지난번에 패치 파일로 확인한 게스트(폐쇄망)는 그 파일로 다시 확인한다.
+                onSelect: () => {
+                  const last = vm.status.os_patches?.source;
+                  void check("vm", vm.id, vm.name, isos.find((v) => v.id === last)?.name);
+                },
               },
               canPatch(vm) && {
-                id: "checkWithFile",
-                label: t("patches.checkWithFile"),
+                id: "checkWith",
+                label: t("patches.checkWith"),
                 reason: cannotCheck,
                 onSelect: () => setChecking(vm),
               },
@@ -611,7 +620,7 @@ export function PatchesPage() {
         />
       )}
       {checking && (
-        <CheckWithFile
+        <CheckWithSource
           vm={checking}
           files={guestFiles.map((f) => f.name)}
           onClose={() => setChecking(null)}

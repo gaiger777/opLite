@@ -512,6 +512,29 @@ it("shows Apply to a folder operator who may migrate the VM in its folder", asyn
   expect(await within(sheet).findByRole("button", { name: "Apply" })).toBeVisible();
 });
 
+it("shows the standby of a fault tolerant VM in the list, the node drawer and the VM drawer", async () => {
+  const web = VMS.find((vm) => vm.name === "web")!;
+  const ft = { epoch: 1, state: { kind: "protected" }, secondary: B.id, replicas: [] } as never;
+  mockCluster({
+    vms: VMS.map((vm) => (vm === web ? { ...vm, status: { ...vm.status, ft } } : vm)),
+  });
+  const user = userEvent.setup();
+  renderPage(<ClusterMapPage />, { path: "/cluster/map" });
+  const map = await picture();
+  // 노드 서랍의 VM 목록에 "대기"
+  await user.click(await within(map).findByRole("button", { name: /^Node n2,.*1 FT standby/ }));
+  const node = await screen.findByRole("dialog");
+  expect(within(node).getByTitle(/^The standby/)).toHaveTextContent("Standby");
+  // 대기 VM을 누르면 그 VM의 서랍 — 어느 노드가 활성이고 대기인지
+  await user.click(within(node).getByRole("button", { name: "web" }));
+  const sheet = await screen.findByRole("dialog", { name: "web" });
+  expect(within(sheet).getByText("Active n1 · Standby n2")).toBeVisible();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await user.click(screen.getByRole("radio", { name: "List" }));
+  expect(await screen.findByText("Standby (FT) · active on n1")).toBeVisible();
+});
+
 it("has no keyboard control: nodes are out of the tab order and ignore keys", async () => {
   mockCluster();
   renderPage(<ClusterMapPage />, { path: "/cluster/map" });

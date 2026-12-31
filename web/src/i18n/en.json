@@ -532,14 +532,10 @@
   "header": {
     "language": "Language",
     "theme": "Theme",
-    "themeSystem": "System",
     "themeLight": "Light",
     "themeDark": "Dark",
     "account": "Account",
-    "logout": "Sign out",
-    "density": "Density",
-    "densityComfortable": "Comfortable",
-    "densityCompact": "Compact"
+    "logout": "Sign out"
   },
   "roles": {
     "admin": "Administrator",
@@ -1813,6 +1809,7 @@
       "header": "Fault tolerance",
       "primary": "Active",
       "secondary": "Standby",
+      "pair": "Active {{active}} · Standby {{standby}}",
       "state": {
         "unprotected": "Not protected",
         "seeding": "Making the standby",
@@ -2013,9 +2010,11 @@
     "chooseSecurityGroup": "Choose a security group",
     "newDataTitle": "What this backup newly wrote to the store (pieces no other backup shares) and the VM disk size",
     "filter": {
-      "label": "Lock / suspicion",
-      "locked": "Locked",
-      "suspicious": "Suspicious"
+      "label": "Protection",
+      "locked": "Locked against deletion",
+      "suspicious": "Possible ransomware",
+      "lockedHint": "Nobody, administrators included, can delete these backups until the date that was set. This keeps an intruder from deleting the backups too. Select a backup name to see when the lock ends and why it was set.",
+      "suspiciousHint": "These backups seem to have been made after ransomware in the VM encrypted its files. A backup is marked when far more data changed than usual and the new data does not compress. If you restore it, the files may already be encrypted. Select a backup name to see why it was marked and what to do next."
     },
     "sheet": {
       "openNamed": "Details of {{name}}",
@@ -2068,7 +2067,9 @@
       "resultYears": "Locked until {{date}} (about {{count}} years)."
     },
     "suspicion": {
-      "badge": "Suspicious",
+      "badge": "Possible ransomware",
+      "none": "This backup is not marked as possible ransomware. The amount of changed data and how well it compresses are compared with earlier clean backups. With fewer than 3 clean backups to compare, no judgement is made.",
+      "nonePool": "This backup was not checked. Only backups in a backup store are checked. To have them checked, back up this VM to a backup store.",
       "dismissedBadge": "Marked as a false alarm",
       "section": "Ransomware suspicion",
       "reason": "{{change}} of the disk changed (usual {{usualChange}}) and the new data barely compresses (size left after compression {{ratio}}, usual {{usualRatio}}).",
@@ -2150,7 +2151,7 @@
       "clean": "Clean",
       "dismissed": "Clean (false alarm)",
       "after-suspicion": "After suspicion",
-      "suspicious": "Suspicious",
+      "suspicious": "Possible ransomware",
       "verify-failed": "Verify failed",
       "boot-failed": "Boot failed",
       "broken-chain": "Broken chain"
@@ -5416,7 +5417,6 @@
     "notTarget": "Cannot move to {{node}}",
     "create": "Create: {{what}}",
     "theme": "Theme: {{theme}}",
-    "density": "Density: {{density}}",
     "bigMap": "Infrastructure map (full size)",
     "setupGuide": "Show the setup guide again",
     "askAi": "Ask AI: {{question}}"
@@ -5483,16 +5483,14 @@
     "addresses": "Addresses",
     "viewDeleted": "View {{name}} deleted.",
     "noMatch": "Nothing matches the search or filter.",
+    "noMatchOf_one": "Nothing matches the search or filter ({{count}} item in all).",
+    "noMatchOf_other": "Nothing matches the search or filter ({{count}} items in all).",
+    "filterAll": "{{name}}: all",
     "details": "Show details for {{name}}",
     "more": "Details",
     "detailsOnly": "only under Details",
     "clearFilter": "Clear filter {{name}}",
     "savedViews": "Saved views",
-    "density": "Row density",
-    "densityOf": {
-      "comfortable": "Comfortable",
-      "compact": "Compact"
-    },
     "filterBy": "Filter by {{name}}",
     "pendingRows_one": "Show {{count}} new row",
     "pendingRows_other": "Show {{count}} new rows",
@@ -7979,8 +7977,8 @@
       "rulesOffLine": "No alert rule is turned on",
       "alertsSilent_one": "{{count}} node did not answer",
       "alertsSilent_other": "{{count}} nodes did not answer",
-      "suspect_one": "{{count}} suspicious",
-      "suspect_other": "{{count}} suspicious",
+      "suspect_one": "{{count}} possible ransomware",
+      "suspect_other": "{{count}} possible ransomware",
       "verifyFailed_one": "{{count}} failed verification",
       "verifyFailed_other": "{{count}} failed verification",
       "haHelpLine": "Checks whether the remaining nodes could take over and restart every HA-protected VM if one node suddenly failed.",
@@ -8113,6 +8111,8 @@
     "nodeCounts": "Running {{running}} · Stopped {{stopped}} · Failed {{failed}}",
     "nodeRowName": "Node {{node}}",
     "nodeNoVms": "No VMs",
+    "nodeStandby": "Standby {{n}}",
+    "ftCopy": "Takes over without a reboot if the active node {{node}} fails.",
     "nodeCapacity": "Node capacity",
     "nodeAllocatable": "Allocatable · {{sub}}",
     "nodeOn": "({{on}} running)",
