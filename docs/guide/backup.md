@@ -1981,7 +1981,8 @@ orbivisorctl dr replica show web1-1f0c2a9b      # 복구 지점마다 때·일�
 orbivisorctl dr replica pause|resume|sync-now web1-1f0c2a9b
 ```
 
-- **토큰.** 복제에는 prod 원격의 토큰이 그 VM들에 `backup.create`만 가지면 된다. 계획된 이전도 하려면 `vm.power`(VM 정지)를, 원격 화면에서
+- **토큰.** 복제에는 prod 원격의 토큰이 그 VM들에 `backup.create`만 가지면 된다. 토큰의 대상은 VM 하나보다 그 VM들이 든 폴더로 한다:
+  되돌리기로 돌아온 VM은 이름은 같아도 id가 새것이라, VM 하나를 대상으로 한 토큰은 그 뒤로 그 VM을 보지 못한다. 계획된 이전도 하려면 `vm.power`(VM 정지)를, 원격 화면에서
   prod의 상태를 보려면 `cluster.read`를 더한다. 디스크 내용을 모두 읽을 수 있는 토큰이므로 다른 데 쓰지 않는다.
 - **네트워크.** dr의 노드가 prod **노드마다**의 API 주소(8006)에 닿아야 한다. 데이터는 VM이 있는 노드가 바로 준다. 등록할 때 고정한 CA의
   인증서가 아니면 아무것도 보내지 않는다.
@@ -1999,7 +2000,8 @@ orbivisorctl dr replica pause|resume|sync-now web1-1f0c2a9b
 - **풀이 차면.** 85%부터는 디스크만 맞추고 새 복구 지점을 만들지 않으며, 95%부터는 복제를 멈춘다. 가득 차서 이미 있는 복구 지점까지
   망가지는 일을 막는다.
 - **멈추는 때.** prod에 그 VM이 없거나, 같은 이름의 **다른** VM으로 바뀌었거나, 토큰에 권한이 없으면 `failed`가 되고 까닭을 보인다.
-  복구 지점은 그대로 남는다. 닿지 않는 동안은 30초부터 최대 10분 간격으로 다시 시도한다.
+  복구 지점은 그대로 남는다. 닿지 않는 동안은 30초부터 최대 10분 간격으로 다시 시도한다. 회차 중에 dr의 노드가 죽으면 다음 회차가 prod에
+  열린 채 남은 세션을 닫고 잇는다.
 - **지우기.** 계획에서 VM을 빼거나, 풀을 바꾸거나, 복제를 끄거나, 계획을 지우면 복구 지점도 없어지므로 409 `dr_replicas_remain`으로 먼저
   알린다. 지우려면 `delete_replicas=true`(`--delete-replicas`)로 다시 보낸다. dr의 복제 볼륨은 직접 붙이거나 지울 수 없다(409
   `replica_volume`).
@@ -2328,11 +2330,12 @@ orbivisorctl dr run web-tier-test-1764205200 --watch     # 이름이나 id, 바�
    orbivisorctl dr plan create web-back --source dr --pool local --group web=web1,web2 --replicate-every 1m --overwrite-vms web1,web2
    ```
 
-   웹은 "새 DR 계획"의 **기존 VM 디스크 사용**이다. 첫 회차는 1 MiB마다의 해시를 견주어 달라진 조각만 받는다. 켜져 있는 VM, 스냅샷이 있는
-   등 지울 수 없는 VM, 풀이 다른 VM은 거절한다(409 `dr_overwrite_refused`와 VM 삭제의 오류들). 옛 VM은 dr과의 세션이 열린 **뒤에**
+   웹은 "새 DR 계획"의 **기존 VM 디스크 사용**이다. 첫 회차는 1 MiB마다의 해시를 견주어 달라진 조각만 받는다. 켜져 있는 VM, 사용자가 만든
+   스냅샷이 있는 등 지울 수 없는 VM, 풀이 다른 VM은 거절한다(장애 조치가 남긴 시점의 스냅샷은 VM과 함께 지운다)(409 `dr_overwrite_refused`와 VM 삭제의 오류들). 옛 VM은 dr과의 세션이 열린 **뒤에**
    지우므로 dr에 닿지 않으면 그대로 남는다. 크기나 암호화 여부가 맞는 디스크가 없으면 VM을 두고 처음부터 받으며 `warning`으로 알린다.
 3. 복구 지점이 생기면 `dr failover web-back --mode planned --confirm web-back`으로 돌아온다: dr의 VM을 끄고 마지막 바뀐 곳을 받아 시작한다.
-4. dr의 원래 계획은 `dr replica resume <이름> --overwrite`로 다시 prod에서 받게 한다(dr의 꺼진 VM을 지우고 그 디스크를 이어 쓴다).
+4. dr의 원래 계획은 `dr replica resume <이름> --overwrite`로 다시 prod에서 받게 한다(dr의 꺼진 VM과 장애 조치가 남긴
+   스냅샷을 지우고 그 디스크를 이어 쓴다. 사용자가 만든 스냅샷이 있으면 409 `vm_has_snapshots`다).
 
 **백업 사본을 쓰는 계획**은 이 순서다:
 

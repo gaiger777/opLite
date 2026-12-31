@@ -3181,6 +3181,15 @@ pub async fn delete_vm(
 
 /// 지울 수 있는 VM인지: 꺼져 있고, 템플릿이 아니고, 스냅샷도 도는 Task도 없다.
 pub(crate) fn check_deletable(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
+    check_deletable_with(state, vm, 0)
+}
+
+/// [`check_deletable`]과 같되, 부르는 쪽이 VM과 함께 지울 스냅샷 `along`개는 세지 않는다.
+pub(crate) fn check_deletable_with(
+    state: &AppState,
+    vm: &Vm,
+    along: usize,
+) -> Result<(), ApiError> {
     // 되돌리기 Task가 블록 백엔드의 기반 스냅샷을 풀어야 낡은 `opl-base`가 남지 않는다(계획 58 §3).
     if vm.spec.template {
         return Err(ApiError::conflict(
@@ -3198,7 +3207,7 @@ pub(crate) fn check_deletable(state: &AppState, vm: &Vm) -> Result<(), ApiError>
     if !is_stopped(vm) {
         return Err(vm_running(vm, "delete"));
     }
-    let snapshots = count_snapshots(state, vm.id)?;
+    let snapshots = count_snapshots(state, vm.id)?.saturating_sub(along);
     if snapshots > 0 {
         return Err(ApiError::conflict(
             "vm_has_snapshots",

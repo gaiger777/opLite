@@ -83,6 +83,8 @@ curl -sX POST $URL/api/v1/vms/web01/backup-sessions -H "authorization: Bearer $T
 
 이름은 `[a-z0-9-]` 1~32자, VM마다 4개까지다(넘으면 세션이 실패하며 쓰고 있는 이름을 알린다). 주지 않으면 기본 사슬이다.
 
+한 사슬에는 세션을 하나만 연다. 백업 도구가 읽다가 죽으면 그 세션은 리스(기본 10분)가 끝날 때까지 열려 있다. 다시 시작한 도구는 `GET /backup-sessions?target=<VM id>&open=true`로 자기 사슬의 열린 세션을 찾아 `DELETE`로 닫고 새로 연다.
+
 ## 체크포인트를 잃었을 때 다른 조각만 받기
 
 `GET …/disks/{i}/hashes?offset=&length=`는 디스크를 1 MiB씩 셈한 SHA-256을 준다. 앞 사본의 해시와 견주어 다른 조각만 받으면, 체크포인트가 없어도 네트워크로는 바뀐 만큼만 보낸다. 노드는 데이터가 있는 구역을 모두 읽는다.

@@ -513,7 +513,7 @@
       },
       "suspicious": "변경량 급증",
       "overwriteTitle": "{{vm}} 복제 재개",
-      "overwriteDescription": "장애 조치로 복구한 VM을 삭제하고 그 디스크에 {{source}}의 데이터를 다시 복제합니다. 달라진 데이터만 전송합니다.",
+      "overwriteDescription": "장애 조치로 복구한 VM과 그 복구 지점 스냅샷을 삭제하고, 디스크에 {{source}}의 데이터를 다시 복제합니다. 달라진 데이터만 전송합니다. 직접 생성한 스냅샷이 있으면 먼저 삭제하세요.",
       "overwriteImpact": "이 클러스터에서 삭제되고 디스크 내용을 덮어쓸 VM: {{vm}}",
       "overwriteConfirm": "VM 삭제 후 복제 재개",
       "lose": "복구 지점과 복제 디스크가 삭제될 VM: {{vms}}",

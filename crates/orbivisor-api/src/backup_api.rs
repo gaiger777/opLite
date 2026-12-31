@@ -619,6 +619,9 @@ pub struct SessionListParams {
     /// 모든 사용자의 세션(루트 `cluster.admin`)
     #[serde(default)]
     pub all: bool,
+    /// 끝나지 않은 세션만
+    #[serde(default)]
+    pub open: bool,
 }
 
 /// 백업 API 세션(자기 것, `all`이면 모두 — 루트 `cluster.admin`), 새것부터
@@ -638,6 +641,7 @@ pub async fn list_backup_sessions(
         .into_iter()
         .filter(|t| params.all || owner_of(t) == Some(principal.user))
         .filter(|t| params.target.is_none_or(|x| x == t.spec.target))
+        .filter(|t| !(params.open && t.status.state.is_finished()))
         .map(|t| view_of(&state, &t))
         .collect();
     out.sort_by_key(|s| std::cmp::Reverse(s.id));

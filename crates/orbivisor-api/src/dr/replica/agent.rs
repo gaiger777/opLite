@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::Storage;
-use orbivisor_types::backup_api::DataInfo;
+use orbivisor_types::backup_api::{DataInfo, parse_checkpoint};
 use orbivisor_types::cluster::ClusterSpec;
 use orbivisor_types::disk_key::Purpose;
 use orbivisor_types::dr::replica::{
@@ -621,12 +621,12 @@ impl Round<'_> {
                     vm.name
                 ));
             } else {
-                crate::vms::check_deletable(&self.agent.state, &vm).map_err(refused)?;
+                super::failover::check_overwritable(&self.agent.state, &vm).map_err(refused)?;
                 super::failover::update_spec(cluster, self.id, |s| s.volumes = heads.clone())
                     .await
                     .map_err(retry)?;
                 tracing::info!(vm = %vm.name, "deleting the old VM; its disks receive the replica");
-                crate::vms::delete_checked(&self.agent.state, &vm, Some(vm.revision))
+                super::failover::delete_overwritten(&self.agent.state, &vm)
                     .await
                     .map_err(refused)?;
             }
@@ -867,7 +867,7 @@ impl Round<'_> {
         Ok(())
     }
 
-    /// 시점에 없는 스냅샷(지난 시점, 끊긴 회차)을 지운다. 운영 쪽에서 뺀 디스크(`sources`에 없음)는 담은 시점이 다 지났을 때 복제에서
+    /// 시점에 없는 스냅샷(지난 시점, 끊긴 회차, 옛 VM의 백업 기준)을 지운다. 운영 쪽에서 뺀 디스크(`sources`에 없음)는 담은 시점이 다 지났을 때 복제에서
     /// 빼고, 그 볼륨은 리더가 치운다([`super::keeper`]).
     async fn sweep(&self, pool: &StoragePool, sources: &[Option<Uuid>]) -> Result<(), RoundError> {
         let storage = &self.agent.storage;
@@ -880,11 +880,13 @@ impl Round<'_> {
             let tags = storage.snapshot_tags(pool, v.id, v.spec.format).await;
             let mut points = 0;
             for tag in tags.map_err(retry)? {
-                let Some(id) = parse_point_tag(&tag) else {
-                    continue;
-                };
-                if replica.status.points.iter().any(|p| p.id == id) {
+                let point = parse_point_tag(&tag);
+                if replica.status.points.iter().any(|p| Some(p.id) == point) {
                     points += 1;
+                    continue;
+                }
+                // 넘겨받은 디스크에는 옛 VM의 백업 기준이 남아 있다. 머리로는 백업 세션을 열지 못하므로 쓰는 곳이 없다.
+                if point.is_none() && parse_checkpoint(&tag).is_none() {
                     continue;
                 }
                 storage

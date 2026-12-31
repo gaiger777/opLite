@@ -10,12 +10,11 @@ use orbivisor_types::storage::{Volume, VolumeSpec};
 use orbivisor_types::vm::{Vm, VmSpec};
 use uuid::Uuid;
 
-use super::failover::update_spec;
+use super::failover::{check_overwritable, update_spec};
 use super::keeper;
 use crate::audit::AuditNote;
 use crate::error::ApiError;
 use crate::state::AppState;
-use crate::vms::check_deletable;
 
 /// 새 계획 `plan`이 복제하는 VM 가운데, 디스크를 덮어써도 된다고 요청이 이름 댄(쉼표로 나눔) 이 클러스터의 VM에서 시작하는 복제들.
 /// 넘겨받을 수 없으면 409다.
@@ -38,7 +37,7 @@ pub(crate) fn prepare(
         let vm = cluster
             .get_by_name::<VmSpec>(name)?
             .ok_or_else(|| ApiError::not_found(format!("VM {name:?} not found on this cluster")))?;
-        check_deletable(state, &vm)?;
+        check_overwritable(state, &vm)?;
         let refused = |why| ApiError::conflict("dr_overwrite_refused", why);
         let pool = v.pool.as_deref().unwrap_or(&plan.spec.pool);
         let disks = disks(cluster, &vm)?;

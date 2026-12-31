@@ -11,8 +11,8 @@ use axum::http::StatusCode as Http;
 use axum::response::IntoResponse;
 use common::{Client, Env, FakeStorage, TlsServer, WAIT, vm_request};
 use orbivisor_api::{ReplicaAgent, ReplicaAgentConfig, ReplicaKeeper, ReplicaKeeperConfig};
-use orbivisor_driver::{tpm_state_path, uefi_vars_path};
-use orbivisor_types::backup_api::parse_checkpoint;
+use orbivisor_driver::{Storage, tpm_state_path, uefi_vars_path};
+use orbivisor_types::backup_api::{checkpoint_name, parse_checkpoint};
 use orbivisor_types::dr::replica::{
     ReplicaFailover, ReplicaPhase, VmReplica, VmReplicaSpec, VmReplicaStatus, point_tag,
 };
@@ -21,6 +21,7 @@ use orbivisor_types::folder::{Folder, FolderSpec};
 use orbivisor_types::node::NodeSpec;
 use orbivisor_types::remote::RemoteSpec;
 use orbivisor_types::resource::Resource;
+use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::snapshot::SnapshotSpec;
 use orbivisor_types::storage::{PoolBackend, StoragePoolSpec, Volume, VolumeSpec};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec};
@@ -927,20 +928,23 @@ async fn a_failover_reuses_the_disks_and_keeps_older_points() {
         (status, &e["code"]),
         (StatusCode::CONFLICT, &json!("dr_recovered"))
     );
-    for s in &snapshots {
-        dr.env
-            .cluster
-            .delete::<SnapshotSpec>(s.id, None)
-            .await
-            .unwrap();
-    }
+    // 남긴 시점의 스냅샷은 VM과 함께 지우지만, 사용자가 만든 스냅샷이 있으면 거절한다.
+    let mine = json!({ "name": "before-patch" });
+    let task = ok(dr.admin.post("/vms/web-dr/snapshots", mine).await).await;
+    dr.admin.wait_task(&task).await;
+    let overwrite = format!("{resume}?overwrite=true");
+    let (status, e) = dr.admin.post(&overwrite, json!({})).await;
+    assert_eq!(
+        (status, &e["code"]),
+        (StatusCode::CONFLICT, &json!("vm_has_snapshots"))
+    );
+    assert!(e["message"].as_str().unwrap().contains("1 snapshot"), "{e}");
+    let task = ok(dr.admin.delete("/vms/web-dr/snapshots/before-patch").await).await;
+    dr.admin.wait_task(&task).await;
     let heads: Vec<Uuid> = disks(&dr, &vm).iter().map(|v| v.id).collect();
-    ok(dr
-        .admin
-        .post(&format!("{resume}?overwrite=true"), json!({}))
-        .await)
-    .await;
+    ok(dr.admin.post(&overwrite, json!({})).await).await;
     let r = dr.good_round().await;
+    assert!(dr.env.cluster.list::<SnapshotSpec>().unwrap().1.is_empty());
     assert_eq!((r.status.points.len(), r.status.failover), (1, None));
     let again: Vec<Uuid> = r.spec.volumes.iter().map(|d| d.volume).collect();
     assert_eq!(again, heads);
@@ -1205,6 +1209,15 @@ async fn a_reverse_plan_reuses_the_old_disks() {
     let prod = Prod::start(rbd()).await;
     let dr = Dr::empty(&prod).await;
     let old = dr.old_vm(prod.contents()).await;
+    // 옛 VM을 백업 API로 받던 도구가 남긴 기준 스냅샷은 지워진다. 그 이름이 아닌 것은 둔다.
+    let checkpoint = checkpoint_name(Some("dr"), Uuid::now_v7());
+    let pool = dr.env.cluster.get_by_name::<StoragePoolSpec>("shared");
+    let pool = pool.unwrap().unwrap();
+    for tag in [checkpoint.as_str(), "by-hand"] {
+        let format = ImageFormat::Qcow2;
+        let made = dr.storage.snapshot_create(&pool, old[0], format, tag);
+        made.await.unwrap();
+    }
     prod.storage.poke(prod.disks[0], 3 * MIB, &[5; 200]);
     let (status, e) = dr.plan("?overwrite_vms=db", json!({})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{e}");
@@ -1224,6 +1237,43 @@ async fn a_reverse_plan_reuses_the_old_disks() {
         let v = dr.env.cluster.get::<VolumeSpec>(id).unwrap().unwrap();
         assert_eq!(v.spec.replica_of, Some(r.id));
     }
+    let tags = dr.storage.snapshot_tags(&pool, old[0], ImageFormat::Qcow2);
+    let point = point_tag(r.status.points[0].id);
+    assert_eq!(tags.await.unwrap(), ["by-hand".to_owned(), point]);
+}
+
+/// 회차 중에 노드가 죽으면 운영 쪽 세션이 열린 채 남는다. 다음 회차는 리스를 기다리지 않고 그것을 닫고 연다. 남의 사슬은 둔다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_left_open_is_closed_by_the_next_round() {
+    let prod = Prod::start(rbd()).await;
+    let dr = Dr::start(&prod, json!({})).await;
+    let _agent = dr.agent();
+    dr.good_round().await;
+    let tasks = prod.env.cluster.list::<TaskSpec>().unwrap().1;
+    let ours = tasks.iter().find_map(|t| match &t.spec.op {
+        TaskOp::BackupApiSession { chain, .. } => chain.clone(),
+        _ => None,
+    });
+    let state = async |id: &str| {
+        let path = format!("/backup-sessions/{id}");
+        ok(prod.admin.get(&path).await).await["state"].clone()
+    };
+    let mut left = Vec::new();
+    for chain in [ours.unwrap().as_str(), "other"] {
+        let body = json!({ "chain": chain });
+        let opened = prod.admin.post("/vms/web/backup-sessions", body).await;
+        let id = ok(opened).await["id"].as_str().unwrap().to_string();
+        while state(&id).await != "ready" {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        left.push(id);
+    }
+    dr.good_round().await;
+    assert_eq!(state(&left[0]).await, "aborted");
+    assert_eq!(state(&left[1]).await, "ready");
+    let open = ok(prod.admin.get("/backup-sessions?open=true").await).await;
+    let open: Vec<_> = open.as_array().unwrap().iter().map(|s| &s["id"]).collect();
+    assert_eq!(open, [&json!(left[1])]);
 }
 
 /// 켜진 VM의 디스크는 넘겨받지 않는다: 요청에서도, 첫 회차 전에 켠 때에도.

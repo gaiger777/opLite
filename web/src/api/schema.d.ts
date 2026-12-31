@@ -48647,6 +48647,8 @@ export interface operations {
                 target?: string;
                 /** @description 모든 사용자의 세션(루트 `cluster.admin`) */
                 all?: boolean;
+                /** @description 끝나지 않은 세션만 */
+                open?: boolean;
             };
             header?: never;
             path?: never;

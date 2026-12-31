@@ -23,6 +23,9 @@ use uuid::Uuid;
 use crate::error::ApiError;
 use crate::state::AppState;
 
+/// 장애 조치가 VM에 남긴 시점의 스냅샷 설명. 사용자가 만든 스냅샷과 가린다.
+const KEPT_POINT: &str = "recovery point replicated from the source cluster";
+
 /// 이 프로세스에서 머리를 쓰는 것(회차, 장애 조치)들의 잠금. 복제마다 하나다.
 static HEADS: LazyLock<Mutex<HashMap<Uuid, Arc<AsyncMutex<()>>>>> = LazyLock::new(Mutex::default);
 
@@ -126,7 +129,7 @@ pub(super) fn check_resume(
     let why = match (recovering, vm) {
         (true, _) => "is being failed over; wait for the task to finish".to_string(),
         (false, Some(vm)) if overwrite && replica.status.phase == ReplicaPhase::Recovered => {
-            crate::vms::check_deletable(state, &vm)?;
+            check_overwritable(state, &vm)?;
             return Ok(Some(vm));
         }
         (false, Some(vm)) => format!(
@@ -139,6 +142,28 @@ pub(super) fn check_resume(
         "dr_recovered",
         format!("VM {:?} {why}", replica.spec.vm),
     ))
+}
+
+/// VM의 스냅샷 가운데 장애 조치가 남긴 시점. 사용자가 만든 것은 뺀다.
+fn kept_snapshots(cluster: &Cluster, vm: Uuid) -> Result<Vec<Uuid>, ClusterError> {
+    let (_, all) = cluster.list::<SnapshotSpec>()?;
+    let kept = |s: &&Snapshot| s.spec.vm == vm && s.spec.description == KEPT_POINT;
+    Ok(all.iter().filter(kept).map(|s| s.id).collect())
+}
+
+/// 복제가 디스크를 넘겨받으며 VM을 지워도 되는지. 장애 조치가 남긴 시점은 함께 지우므로 막지 않는다.
+pub(super) fn check_overwritable(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
+    let kept = kept_snapshots(&state.cluster, vm.id)?;
+    crate::vms::check_deletable_with(state, vm, kept.len())
+}
+
+/// 디스크를 넘겨받으려고 VM과 장애 조치가 남긴 시점을 지운다([`check_overwritable`]).
+pub(super) async fn delete_overwritten(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
+    check_overwritable(state, vm)?;
+    for id in kept_snapshots(&state.cluster, vm.id)? {
+        state.cluster.delete::<SnapshotSpec>(id, None).await?;
+    }
+    crate::vms::delete_checked(state, vm, Some(vm.revision)).await
 }
 
 /// 상태를 읽어 `change`로 바꾼다. 그사이 다른 쪽이 썼으면 다시 읽는다. 복제가 없어졌으면 `NotFound`다.
@@ -219,7 +244,7 @@ pub(crate) async fn finish(cluster: &Cluster, id: Uuid) -> Result<bool, ClusterE
                 name: snapshot_name(p.at),
                 parent,
                 memory: false,
-                description: "recovery point replicated from the source cluster".into(),
+                description: KEPT_POINT.into(),
                 scheduled: false,
                 vm_spec: vm.spec.clone(),
                 hardware: None,

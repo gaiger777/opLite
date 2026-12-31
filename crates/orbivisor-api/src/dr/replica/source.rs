@@ -152,6 +152,7 @@ impl SourceSession {
                 want.vm
             )));
         }
+        close_left(&client, vm.id, want.chain).await?;
         let body = OpenBackupSession {
             since: want.since,
             quiesce: Some(want.quiesce),
@@ -403,6 +404,25 @@ async fn wait(
         }
         tokio::time::sleep(POLL).await;
     }
+}
+
+/// VM의 이 사슬로 열린 채 남은 세션을 닫는다: 회차 중에 죽은 노드의 것으로, 두면 리스가 끝날 때까지 새 세션이 열리지 않는다.
+async fn close_left(client: &RemoteClient, vm: Uuid, chain: &str) -> Result<(), RoundError> {
+    let path = format!("/backup-sessions?target={vm}&open=true");
+    let left: Vec<SessionView> = client.get_json(&path).await.map_err(control)?;
+    for s in left.iter().filter(|s| s.chain.as_deref() == Some(chain)) {
+        tracing::info!(session = %s.id, "closing a backup session left open by an interrupted round");
+        abort(client, s.id).await;
+        let open = |s| {
+            matches!(
+                s,
+                SessionState::Starting | SessionState::Ready | SessionState::Closing
+            )
+        };
+        // 닫다 실패해도 끝난 것이다. 아직 열려 있으면 새 세션이 그 까닭을 알린다.
+        let _ = wait(client, s.id, CLOSE_WAIT, |s| !open(s)).await;
+    }
+    Ok(())
 }
 
 async fn abort(client: &RemoteClient, id: Uuid) {

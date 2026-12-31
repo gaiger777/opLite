@@ -513,7 +513,7 @@
       },
       "suspicious": "Unusual change",
       "overwriteTitle": "Resume replication of {{vm}}",
-      "overwriteDescription": "Deletes the VM recovered by the failover and replicates {{source}} over its disks again. Only the differences are sent.",
+      "overwriteDescription": "Deletes the VM recovered by the failover with its recovery point snapshots, and replicates {{source}} over its disks again. Only the differences are sent. Delete any snapshots you created first.",
       "overwriteImpact": "VM deleted on this cluster, with its disks overwritten: {{vm}}",
       "overwriteConfirm": "Delete VM and resume",
       "lose": "VMs that lose their recovery points and replica disks: {{vms}}",
