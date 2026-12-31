@@ -219,6 +219,33 @@ export function ContainerCreate() {
           <p>{c("about.what")}</p>
           <p className="text-muted-foreground">{c("about.manage")}</p>
         </div>
+        <table className="w-full text-left">
+          <caption className="mb-1 text-left font-medium">{c("versus.title")}</caption>
+          <thead>
+            <tr className="border-b text-muted-foreground">
+              <td />
+              <th scope="col" className="py-1 pr-4 font-medium">
+                {c("vm")}
+              </th>
+              <th scope="col" className="py-1 font-medium">
+                {c("versus.container")}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {(["memory", "devices", "kernel", "start", "image", "isolation", "move"] as const).map(
+              (k) => (
+                <tr key={k} className="border-b align-top last:border-0">
+                  <th scope="row" className="py-1 pr-4 font-normal whitespace-nowrap">
+                    {c(`versus.${k}.name`)}
+                  </th>
+                  <td className="py-1 pr-4 text-muted-foreground">{c(`versus.${k}.vm`)}</td>
+                  <td className="py-1">{c(`versus.${k}.container`)}</td>
+                </tr>
+              ),
+            )}
+          </tbody>
+        </table>
         <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-3">
           {(["use", "vm", "app"] as const).map((k) => (
             <div key={k} className="flex flex-col gap-1">
