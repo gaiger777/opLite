@@ -17,7 +17,7 @@
 
 ## 준비
 
-- 두 노드에 꾸러미 `orbivisor-qemu-ft`를 **같은 판으로** 깐다. 이중화한 VM만 이 QEMU로 돌고 나머지 VM은 원래 QEMU를 쓴다.
+- 두 노드에 꾸러미 `orbivisor-qemu-ft`를 **같은 버전으로** 깐다. 이중화한 VM만 이 QEMU로 돌고 나머지 VM은 원래 QEMU를 쓴다.
 - 두 노드에 KVM이 있어야 한다. 시험만 하려면 `orbivisord.toml`의 `[ft]`에 `allow_emulated = true`를 넣는다(아주 느리다).
 - Secondary 노드는 VM 메모리의 **두 배**를 쓴다. 디스크도 Secondary 노드에 같은 크기로 하나 더 만든다. 공간의 한도에는 이 몫까지 센다(vCPU와 디스크
   두 배, 메모리 세 배).
@@ -108,8 +108,18 @@ VM은 전원이 나갔다 켜진 것처럼 새로 켜진다. **되돌릴 수 없
 `orbivisord`를 업데이트하거나 다시 시작해도 VM은 이어지고 보호도 그대로다. 떠나는 데몬이 상대에게 알리고, 상대는 20초까지 기다린다. 그 20초 안에
 노드가 정말 죽으면 넘어가기가 그만큼 늦는다. 데몬이 알리지 못하고 갑자기 죽으면 노드가 죽은 것과 가릴 수 없어 상대가 이어 간다.
 
-`orbivisor-qemu-ft`의 버전을 올릴 때는 두 노드에 모두 깔고, 두 노드의 `orbivisord`를 차례로 다시 시작한 뒤(VM은 계속 돈다) VM을 껐다 켠다. 노드는 이 버전을
+`orbivisor-qemu-ft`의 버전을 올릴 때는 두 노드에 모두 깔고, 두 노드의 `orbivisord`를 차례로 다시 시작한다(VM은 계속 돈다). 노드는 이 버전을
 시작할 때 읽으므로, 다시 시작하지 않으면 두 노드의 버전이 달라 보여 이중화를 다시 시작하지 못하고 클러스터 업그레이드의 노드 비우기도 막힌다.
+
+돌던 VM의 두 쪽은 아직 옛 QEMU로 돈다. VM을 껐다 켜거나, 끄지 않고 다음 순서로 바꾼다. 단계마다 `orbivisorctl vm ft status web`의 `state`를 보고 넘어간다.
+
+```bash
+orbivisorctl vm ft pause web           # paused가 될 때까지 기다린다
+orbivisorctl vm ft resume web          # Secondary가 새 QEMU로 다시 만들어진다. protected가 될 때까지 기다린다
+orbivisorctl vm ft test-failover web   # 새 QEMU 쪽이 이어 가고, 반대쪽도 새 QEMU로 다시 만들어진다
+```
+
+풀어 둔 동안과 넘긴 직후에는 보호되지 않는다.
 
 ## 보안
 
