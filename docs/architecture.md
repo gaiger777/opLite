@@ -528,7 +528,7 @@ sequenceDiagram
 | `BackupJobScheduler` | 백업 작업 실행(진행은 Raft에 있어 새 리더가 잇는다), 대상(풀·저장소)마다 보존(잠긴 백업은 건너뛰고 `kept_locked`로 셈 — 계획 78), 저장소 작업의 `copy_to` 복사 줄 세우기, 백업 저장소의 GC·예약 검증·`verify_new` 검증 Task 만들기(계획 68) | 60초 | `backup_jobs.rs:346,395` |
 | `ReplicationScheduler` | 로컬 디스크 복제 Task 만들기(원본 노드당 2개까지) | 60초 | `replication.rs:175-183,320` |
 | `Balancer` | 부하 불균형 재기, 추천 게시 또는 자동 마이그레이션(계획 53) | 틱 10초, 실행 300초, 리더 된 뒤 첫 실행 60초 안 | `balancer.rs:34,50-57,121` |
-| `AlertEngine`(리더 몫) | `node_offline`, `backup_job_failed`, SDN 조건, `backup_verify_failed`·`backup_store_unavailable`(계획 68), `dr_rpo_exceeded`·`dr_run_failed`·`dr_source_returned`(계획 76), `backup_suspicious`(계획 78) 알림. 상태는 `AlertRule.status`(Raft) | 5초 | `alerts/engine.rs:548-588` |
+| `AlertEngine`(리더 몫) | `node_offline`, `backup_job_failed`, SDN 조건, `backup_verify_failed`·`backup_store_unavailable`(계획 68), `dr_rpo_exceeded`·`dr_run_failed`·`dr_source_returned`(계획 76), `dr_replica_failed`(계획 196), `backup_suspicious`(계획 78) 알림. 상태는 `AlertRule.status`(Raft) | 5초 | `alerts/engine.rs:548-588` |
 | `VipManager` | VIP마다 들 노드 정하기(`VipHolder`) | 1초 | `vip.rs:34-38,226` |
 | 배치 현황 | 리스로 받은 노드 부하를 다른 노드에 RPC(`ReadPlacement`)로 알려 줌 | 캐시 1초 | `placement_board.rs:154`, `score.rs:299-342` |
 | `TelemetryReporter` | 텔레메트리 보고 | 틱 60초, 24시간마다 | `telemetry.rs:221-229,292` |
@@ -1397,6 +1397,13 @@ flowchart LR
   `progress_at`이 30분 넘게 그대로인 도는 실행("stalled" — `notified`에 음수 시각으로 적어 같은 멈춤에 한 번)을 본다(운영 VM을 꺼진 채 남긴
   취소한 계획된 이전도 알리고, 본문에 꺼진 채 남은 운영 VM·오래된 사본·라이브 복사 실패를 적음). `dr_source_returned`가
   `source_fence_pending`과 원격 상태(`RemotePoller`의 `reachable`)를 본다(§12.5). 보고 `GET /dr-plans/{key}/report`는 요청 때 다시 센다.
+- **연속 복제(계획 196, 기능 `dr-replication`).** 계획의 `replication`이 켜 있으면 리더의 지기(`dr/replica/keeper.rs`, 5초)가 VM마다
+  `VmReplica`를 만들고 맡을 노드를 정하며 남은 볼륨을 치운다. 회차는 맡은 노드의 에이전트(`agent.rs`)가 돈다: 운영 쪽에 백업 세션(공개 백업
+  API)을 열어(`source.rs`) 바뀐 구역만 머리 볼륨에 쓰고(`head.rs`), 스냅샷을 찍어 시점으로 적은 뒤 세션을 commit한다. 머리는 `replica_of`가
+  달려 있어 VM에 붙이거나 지울 수 없다(409 `replica_volume`). 시점은 백업 사본과 함께 복구 지점이 되고(`recovery_sources`), DR 엔진은 그것을
+  Task `replica-recover`로 되살린다: 시험은 시점을 새 볼륨으로 복사하고, 장애 조치는 머리를 시점으로 되돌려 VM에 넘긴다(`failover.rs`,
+  `tasks/replica_recover.rs`). 회차와 장애 조치는 노드 안 잠금 하나로 겹치지 않고, 끊긴 장애 조치는 리더가 마저 하거나 다시 돌린다. 되돌리기는
+  `reuse.rs`다. 시점의 VM 설정에는 cloud-init의 비밀이 있어 목록과 watch에서 뺀다.
 - **섞인 판.** 기능 `dr-plans`(계획·실행·설정 `dr_max_parallel`·DR 경보 조건)와 `restore-remap`(복원 맵)을 모든 온라인 노드가 알아야 쓴다
   (409 `cluster_upgrading`). 운영 쪽은 옛 판이어도 된다(지금 있는 API만 부름). 자세한 것은 [DR 계획 안내](guide/backup.md#dr-계획복구-계획),
   [설계](superpowers/specs/2026-11-27-dr-orchestration-design.md).

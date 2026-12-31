@@ -1981,7 +1981,8 @@ orbivisorctl dr replica show web1-1f0c2a9b      # 복구 지점마다 때·일�
 orbivisorctl dr replica pause|resume|sync-now web1-1f0c2a9b
 ```
 
-- **토큰.** prod 원격의 토큰은 그 VM들에 `backup.create`만 있으면 된다. 디스크 내용을 모두 읽을 수 있는 토큰이므로 다른 데 쓰지 않는다.
+- **토큰.** 복제에는 prod 원격의 토큰이 그 VM들에 `backup.create`만 가지면 된다. 계획된 이전도 하려면 `vm.power`(VM 정지)를, 원격 화면에서
+  prod의 상태를 보려면 `cluster.read`를 더한다. 디스크 내용을 모두 읽을 수 있는 토큰이므로 다른 데 쓰지 않는다.
 - **네트워크.** dr의 노드가 prod **노드마다**의 API 주소(8006)에 닿아야 한다. 데이터는 VM이 있는 노드가 바로 준다. 등록할 때 고정한 CA의
   인증서가 아니면 아무것도 보내지 않는다.
 - **풀.** dr의 풀은 스냅샷을 지원해야 한다. prod의 풀과 종류가 달라도 된다(Ceph → 로컬 qcow2). 공유 풀이면 받던 노드가 5분 넘게
@@ -2002,8 +2003,22 @@ orbivisorctl dr replica pause|resume|sync-now web1-1f0c2a9b
 - **지우기.** 계획에서 VM을 빼거나, 풀을 바꾸거나, 복제를 끄거나, 계획을 지우면 복구 지점도 없어지므로 409 `dr_replicas_remain`으로 먼저
   알린다. 지우려면 `delete_replicas=true`(`--delete-replicas`)로 다시 보낸다. dr의 복제 볼륨은 직접 붙이거나 지울 수 없다(409
   `replica_volume`).
+- **경보.** 회차가 3번 잇달아 실패하거나 `failed`로 멈추면 기본 규칙 `default-dr-replica-failed`(`dr_replica_failed`)가 계획마다 하나씩
+  알린다. 일시 중지한 복제와 장애 조치한 복제는 뺀다. 복구 지점의 나이는 그대로 `dr_rpo_exceeded`가 본다.
 - **API.** `GET /api/v1/dr-replicas[/{key}]`(`cluster.read`), `POST …/actions/pause|resume|sync`(`cluster.admin`). 모든 노드가 기능
-  `dr-replication`을 알아야 한다(아니면 409 `cluster_upgrading`).
+  `dr-replication`을 알아야 한다(아니면 409 `cluster_upgrading`). VM 설정(cloud-init 포함)은 목록에도 watch에도 나오지 않는다.
+
+복제하는 VM의 시험과 장애 조치는 이렇게 다르다:
+
+- **시험**은 복구 지점을 새 볼륨으로 **복사**해 격리망에서 시작한다. 디스크 크기만큼 걸리고 그만큼 풀에 자리가 있어야 한다. 그동안에도
+  복제는 이어진다.
+- **재해 장애 조치**는 복사하지 않는다. 복제 디스크를 고른 복구 지점으로 되돌려 그대로 VM의 디스크로 쓰므로 크기와 무관하게 곧 시작한다.
+  고른 것보다 앞의 복구 지점은 최대 5개까지 그 VM의 스냅샷으로 남는다 — 이미 상한 데이터였으면 더 앞으로 되돌린다. 그 복제는
+  `recovered`가 되어 더 받지 않는다.
+- **계획된 이전**은 백업하지 않는다. prod의 VM을 끄고 마지막 바뀐 곳만 받은 뒤 시작한다. 복제가 돌고 있지 않으면
+  `replica_not_running`, 토큰이 그 VM을 끌 수 없으면 `token_privilege`로 시작 전에 거절한다.
+- **장애 조치를 없던 일로.** dr의 VM을 버리고 다시 prod에서 받으려면 `orbivisorctl dr replica resume <이름> --overwrite`(웹은 "복제 재개"와
+  VM 이름 입력)다. 되살린 VM을 **지우고** 그 디스크에 이어 받으므로 달라진 조각만 온다. `--overwrite` 없이 부르면 409 `dr_recovered`다.
 
 ### 계획 만들기
 
@@ -2303,7 +2318,23 @@ orbivisorctl dr run web-tier-test-1764205200 --watch     # 이름이나 id, 바�
 
 ### 되돌리기(failback)와 reprotect
 
-자동 되돌리기는 없다. dr에서 돌던 VM을 prod로 돌려보내는 순서:
+자동 되돌리기는 없다. **연속 복제를 쓰면** 백업을 거치지 않고 돌아온다:
+
+1. prod가 돌아오면 dr에서 `dr fence-source`로 prod의 옛 VM을 멈춘다(지우지 않는다).
+2. prod에 dr을 원격으로 등록하고(그 VM들에 `backup.create`와 `vm.power`) 거꾸로 된 계획을 만들면서 옛 VM의 디스크를 쓰게 한다:
+
+   ```bash
+   # prod에서(admin). web1·web2의 옛 VM은 지워지고 그 디스크를 dr의 내용으로 맞춘다
+   orbivisorctl dr plan create web-back --source dr --pool local --group web=web1,web2 --replicate-every 1m --overwrite-vms web1,web2
+   ```
+
+   웹은 "새 DR 계획"의 **기존 VM 디스크 사용**이다. 첫 회차는 1 MiB마다의 해시를 견주어 달라진 조각만 받는다. 켜져 있는 VM, 스냅샷이 있는
+   등 지울 수 없는 VM, 풀이 다른 VM은 거절한다(409 `dr_overwrite_refused`와 VM 삭제의 오류들). 옛 VM은 dr과의 세션이 열린 **뒤에**
+   지우므로 dr에 닿지 않으면 그대로 남는다. 크기나 암호화 여부가 맞는 디스크가 없으면 VM을 두고 처음부터 받으며 `warning`으로 알린다.
+3. 복구 지점이 생기면 `dr failover web-back --mode planned --confirm web-back`으로 돌아온다: dr의 VM을 끄고 마지막 바뀐 곳을 받아 시작한다.
+4. dr의 원래 계획은 `dr replica resume <이름> --overwrite`로 다시 prod에서 받게 한다(dr의 꺼진 VM을 지우고 그 디스크를 이어 쓴다).
+
+**백업 사본을 쓰는 계획**은 이 순서다:
 
 1. **prod를 되살린다 — 먼저 막는다.** 아래 "재해 뒤 prod가 돌아올 때"대로 **먼저 `dr fence-source`로** prod의 옛 VM을 멈춘다(목록이
    빈다). 되돌리기는 원래 이름으로 복원하므로 그다음 그 VM들을 지우거나(데이터는 dr의 것이 새것이다) 이름을 비운다. fence 없이 옛 VM을
@@ -2384,6 +2415,9 @@ orbivisorctl dr run web-tier-test-1764205200 --watch     # 이름이나 id, 바�
 | 409 | `dr_no_active_run` | 취소할 실행이 없음 |
 | 409 | `dr_source_unreachable` | planned·fence-source인데 prod에 닿지 않음 |
 | 409 | `dr_no_recovered_vms` | reprotect할 되살린 VM이 없음 |
+| 409 | `dr_replicas_remain` | 계획을 바꾸거나 지우면 복구 지점을 잃는 VM이 있음(`details.vms` — `delete_replicas=true`) |
+| 409 | `dr_recovered` | 복제를 재개하려는 VM이 장애 조치로 되살린 VM을 갖고 있거나 되살리는 중(`overwrite=true`) |
+| 409 | `dr_overwrite_refused` | `overwrite_vms`의 VM의 디스크를 넘겨받을 수 없음(풀이 다르거나 노드가 오프라인) |
 | 412 | `revision_mismatch` | `plan set`의 `If-Match`가 어긋남 |
 
   VM 하나의 실패는 실행의 그 단계 `error`에 적는다: `no recovery point`, `dr_name_taken: …`, 복원·시작 Task의 오류, `timed out`, planned의
@@ -2393,12 +2427,12 @@ orbivisorctl dr run web-tier-test-1764205200 --watch     # 이름이나 id, 바�
 ### 웹
 
 보호 › 복제·재해 복구 › **DR(재해 복구)** 항목(`/dr-plans`, 실행 화면 `/dr-runs/<id>`도 이 항목)이다. 계획 목록은 운영 클러스터·VM
-수·RPO 지킴 막대·마지막 시험 RTO·도는 실행이고, 계획 화면은 개요(보호 상태 표·최근 시험·지난 장애 조치)·계획(편집)·실행(기록) 탭과
+수·RPO 지킴 막대·마지막 시험 RTO·도는 실행이고, 계획 화면은 개요(보호 상태 표·연속 복제 표·최근 시험·지난 장애 조치)·계획(편집)·실행(기록) 탭과
 "테스트"·"장애 조치"·"정리"·"실행 취소"·"다시 보호"·"계획 삭제" 단추다. 자세한 것은 [웹 화면 둘러보기](web-ui.md#dr-화면).
 
 ### 한계와 계획 76이 아직 하지 않는 것
 
-- 연속(블록 단위)·동기 복제(RPO 0)와 스토리지 배열 복제 연동이 없다. RPO는 백업 복제 간격이다.
+- 동기 복제(RPO 0)와 스토리지 배열 복제 연동이 없다. RPO는 [연속 복제](#연속-복제)의 간격(1분부터)이나 백업 복제 간격이다.
 - 자동 장애 조치(사이트 감시로 스스로 넘김)가 없다 — 분할 위험 때문에 사람이 누른다. 자동 되돌리기도 없다(위 순서).
 - 게스트 안 스크립트(복구 뒤 명령), DNS 바꾸기, 외부 로드밸런서 연동, 보고서 PDF가 없다.
 - **IP 바꾸기는 cloud-init이 있는 게스트만이다.** cloud-init이 없는 게스트(Windows 등)는 IP가 그대로이고, 지금은 경고도 남기지 않는다

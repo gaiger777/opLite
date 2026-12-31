@@ -94,7 +94,7 @@ curl -s "$DATA/disks/0/hashes?offset=0" -H "x-backup-ticket: $TICKET"
 
 `offset`은 1 MiB의 배수여야 한다. 디스크 끝의 조각은 남은 길이만 셈한다.
 
-## 펌웨어 상태(UEFI 변수, TPM)
+## 펌웨어 상태(UEFI 변수, TPM)와 VM 설정
 
 디스크만으로는 부팅 항목·Secure Boot 키와 TPM에 봉인한 비밀(BitLocker·LUKS 키)이 빠진다. 세션을 `{"firmware":true}`로 열면 디스크와 같은 때의 상태를 함께 받는다.
 
@@ -103,6 +103,7 @@ curl -s "$DATA/firmware/uefi-vars" -H "x-backup-ticket: $TICKET" -o uefi-vars.fd
 curl -s "$DATA/firmware/tpm" -H "x-backup-ticket: $TICKET" -o tpm2-00.permall
 ```
 
+- `vm-spec`은 그 시점의 VM 설정(JSON)이다. `GET /vms`와 달리 cloud-init의 비밀번호 해시와 user-data를 `********`로 가리지 않는다: 가린 값으로 되살리면 게스트의 비밀번호가 그 글자로 바뀐다. 비밀로 다룬다.
 - 세션 정보의 `firmware`가 받을 수 있는 것의 이름이다. VM에 없거나 `firmware` 없이 연 세션이면 404 `no_firmware`다.
 - **TPM 상태는 비밀이다.** 이 파일과 디스크 사본을 함께 가진 사람은 게스트의 디스크 암호화를 풀 수 있다. 읽을 수 있는 사람만 보게 두고(0600), 디스크 사본과 다른 곳에 두거나 암호화한다. 노드는 달라고 한 세션에서만 읽어 메모리에 두고 세션이 끝나면 지운다. 읽을 때마다 감사 로그에 남는다.
 - 암호화 VM(`spec.encryption`)의 TPM 상태는 이 클러스터의 키로 잠겨 있어 다른 곳에서 열 수 없으므로 주지 않는다(409 `tpm_encrypted`).
