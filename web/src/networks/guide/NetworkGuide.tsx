@@ -26,12 +26,7 @@ function TopicBody({ topic }: { topic: GuideTopic }) {
     <div className="flex flex-col gap-3">
       <h3 className="text-base font-semibold">{t(`${key}.name`)}</h3>
       <div className="rounded-lg border bg-card p-3">
-        <Zoomable
-          title={t(`${key}.name`)}
-          description={t(`${key}.alt`)}
-          className="max-w-[560px]"
-          large={<GuideDiagram topic={topic} />}
-        >
+        <Zoomable className="max-w-[560px]">
           <GuideDiagram topic={topic} />
         </Zoomable>
       </div>

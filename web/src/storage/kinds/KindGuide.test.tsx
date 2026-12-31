@@ -34,11 +34,4 @@ it("recommends a storage type from three questions and compares the types", asyn
     "qcow2 disks only",
   );
   await expectNoAxeViolations(container);
-  // 작은 그림은 눌러서 크게 본다(사용자 2027-01-01).
-  await user.click(within(table).getByRole("button", { name: "Enlarge: NFS" }));
-  const large = await screen.findByRole("dialog", { name: "NFS" });
-  expect(within(large).getByRole("img")).toHaveAccessibleName(/NFS server/);
-  await expectNoAxeViolations(large);
-  await user.keyboard("{Escape}");
-  expect(screen.queryByRole("dialog")).toBeNull();
 });

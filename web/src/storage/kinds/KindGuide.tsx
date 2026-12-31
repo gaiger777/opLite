@@ -156,7 +156,10 @@ export function KindGuide({ canCreate }: { canCreate: boolean }) {
                 </th>
                 {POOL_KINDS.map((k) => (
                   <th key={k} scope="col" className="px-3 py-2 text-left align-bottom font-medium">
-                    <KindPicture kind={k} className="mb-1 w-36" />
+                    <KindPicture
+                      kind={k}
+                      className="mb-1 w-36 origin-top hover:scale-150 [th:last-child>&]:origin-top-right"
+                    />
                     {t(`pools.kinds.${k}`)}
                   </th>
                 ))}
