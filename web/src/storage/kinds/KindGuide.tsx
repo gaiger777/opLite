@@ -7,7 +7,7 @@ import { Link } from "react-router";
 
 import { Button } from "@/components/ui/button";
 import { POOL_KINDS, type PoolKind } from "@/storage/create/pool";
-import { KindDiagram } from "@/storage/kinds/KindDiagram";
+import { KindPicture } from "@/storage/kinds/KindDiagram";
 import { type Answers, CAPABILITIES, type Cell, recommend, TABLE } from "@/storage/kinds/kinds";
 import { usePoolKindStrings } from "@/storage/kinds/strings";
 
@@ -118,7 +118,7 @@ export function KindGuide({ canCreate }: { canCreate: boolean }) {
           data-advice={advice.kind}
           className="flex flex-wrap items-center gap-4 rounded-md bg-muted/50 px-3 py-3"
         >
-          <KindDiagram kind={advice.kind} className="h-auto w-64 shrink-0" />
+          <KindPicture kind={advice.kind} className="w-64 shrink-0" />
           <div className="flex min-w-0 flex-1 flex-col gap-1 text-sm">
             <p className="font-medium">
               {t("poolKinds.advice", { kind: t(`pools.kinds.${advice.kind}`) })}
@@ -156,7 +156,7 @@ export function KindGuide({ canCreate }: { canCreate: boolean }) {
                 </th>
                 {POOL_KINDS.map((k) => (
                   <th key={k} scope="col" className="px-3 py-2 text-left align-bottom font-medium">
-                    <KindDiagram kind={k} className="mb-1 h-auto w-36" />
+                    <KindPicture kind={k} className="mb-1 w-36" />
                     {t(`pools.kinds.${k}`)}
                   </th>
                 ))}
