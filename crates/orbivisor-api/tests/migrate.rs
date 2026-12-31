@@ -98,6 +98,7 @@ async fn add_node(env: &Env, name: &str) -> Uuid {
         bgp: Vec::new(),
         evpn: None,
         usb: Vec::new(),
+        boot_id: None,
     };
     env.cluster.create(&node).await.unwrap();
     node.id

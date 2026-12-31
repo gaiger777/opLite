@@ -435,6 +435,7 @@ fn folder(name: &str, parent: Option<uuid::Uuid>) -> orbivisor_types::folder::Fo
             kind: FolderKind::Vm,
             parent,
             quota: None,
+            trusted_hosts: false,
         },
     );
     f.name = f.id.to_string();

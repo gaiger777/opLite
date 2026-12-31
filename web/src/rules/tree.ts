@@ -618,6 +618,7 @@ export function subjectOf(kind: LeafKind): Subject {
     case "usb_disconnected":
     case "share_failed":
     case "ransomware_suspected":
+    case "vm_trust_violated":
       return "vm";
     case "share_nearly_full":
       return "shared_folder";
@@ -729,6 +730,7 @@ export const TREE_KINDS = [
   "backup_suspicious",
   "ransomware_suspected",
   "remediation_waiting",
+  "vm_trust_violated",
   "recovery_check_failed",
   "recovery_proof_failed",
   "recovery_proof_overdue",

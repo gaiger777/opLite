@@ -403,6 +403,7 @@ async fn record_node(
             lockdown,
             security,
             attestation,
+            boot_id: crate::host::boot_id(),
             exec_watch,
             ca,
             // 드라이버가 살핀 기밀 컴퓨팅 능력(계획 106 §3). x86_64 KVM 노드가 아니면(위트니스 포함) 없다.

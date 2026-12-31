@@ -320,6 +320,7 @@ mod tests {
             pinned: false,
             node_group: Some("gpu-a100".into()),
             mode: Strictness::Soft,
+            trusted_host: false,
         });
         let json = serde_json::to_value(&vm).unwrap();
         assert_eq!(

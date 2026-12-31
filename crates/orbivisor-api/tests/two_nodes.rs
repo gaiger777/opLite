@@ -686,6 +686,7 @@ fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, Nod
         bgp: Vec::new(),
         evpn: None,
         usb: Vec::new(),
+        boot_id: None,
     };
     r
 }

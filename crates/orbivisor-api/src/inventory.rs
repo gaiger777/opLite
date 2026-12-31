@@ -1540,6 +1540,7 @@ mod tests {
                 kind,
                 parent,
                 quota: None,
+                trusted_hosts: false,
             },
         );
         f.id = fid;

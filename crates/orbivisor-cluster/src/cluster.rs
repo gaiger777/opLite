@@ -957,6 +957,45 @@ impl Cluster {
             .and_then(|c| c.spec.restore_hold))
     }
 
+    /// 노드 `node`가 `spec`의 VM을 지금 켜면 안 되는 까닭(계획 205 §4): 신뢰를 요구하는 VM이거나 모드가 `enforce`인데 노드의 이번 부팅
+    /// `boot_id`가 신뢰되지 않는다. `spec`이 없으면 모드만 본다(키 전달).
+    pub fn trust_refusal(
+        &self,
+        node: uuid::Uuid,
+        boot_id: Option<&str>,
+        spec: Option<&orbivisor_types::vm::VmSpec>,
+    ) -> Result<Option<String>, ClusterError> {
+        use orbivisor_types::host_trust::{HostTrustMode, NodeTrustSpec, TrustFolders};
+        use orbivisor_types::node::{NodeSpec, TRUST_PLACEMENT, all_have};
+        let mode = self
+            .get_by_name::<orbivisor_types::settings::SettingsSpec>(
+                orbivisor_types::settings::SETTINGS_NAME,
+            )?
+            .map(|s| s.spec.host_trust().mode)
+            .unwrap_or_default();
+        let need = match spec {
+            Some(spec) => {
+                let folders = self.list::<orbivisor_types::folder::FolderSpec>()?.1;
+                TrustFolders::new(&folders).requirement(spec)
+            }
+            None => None,
+        };
+        // 업그레이드 중에는 부팅 id를 모르는 리더가 있을 수 있다: `enforce`만으로는 전처럼 막지 않는다.
+        let enforced = mode == HostTrustMode::Enforce
+            && all_have(&self.list::<NodeSpec>()?.1, TRUST_PLACEMENT);
+        if need.is_none() && !enforced {
+            return Ok(None);
+        }
+        if mode == HostTrustMode::Off {
+            return Ok(Some("host trust is off".into()));
+        }
+        let status = self.get::<NodeTrustSpec>(node)?.map(|t| t.status);
+        Ok(match boot_id {
+            Some(_) => status.unwrap_or_default().doubt(boot_id),
+            None => Some("this node cannot tell which boot it is running".into()),
+        })
+    }
+
     // ---- 계량 곁 장부(계획 87-2) ----
 
     fn ledger(&self) -> Result<&Arc<crate::metering::Ledger>, ClusterError> {

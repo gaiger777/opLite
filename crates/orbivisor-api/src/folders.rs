@@ -251,6 +251,10 @@ pub struct CreateFolderRequest {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub quota: Option<FolderQuota>,
+    /// 하위의 모든 VM을 신뢰된 노드에서만 켠다(계획 205). 호스트 신뢰가 켜져 있어야 한다(409 `host_trust_off`).
+    #[serde(default)]
+    #[schema(default)]
+    pub trusted_hosts: bool,
 }
 
 /// 폴더를 만든다. 부모(없으면 루트)의 `inventory.folder`가 있어야 한다. 부모가 없으면 404, 이 종류를 받지 못하는
@@ -287,7 +291,11 @@ pub async fn create_folder(
         kind,
         parent: req.parent,
         quota: req.quota.filter(|q| !q.is_empty()),
+        trusted_hosts: req.trusted_hosts,
     };
+    if spec.trusted_hosts {
+        crate::trust_placement::require_host_trust(&state.cluster)?;
+    }
     require_quota_feature(&state, spec.quota.as_ref())?;
     spec.validate(id)
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
@@ -367,6 +375,11 @@ pub struct FolderPatch {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub kind: Option<FolderKind>,
+    /// 하위의 모든 VM을 신뢰된 노드에서만 켤지(계획 205). 위에서 정하는 규칙이므로 할당량처럼 부모(없으면 루트) 쪽의
+    /// `inventory.folder`가 있어야 한다. 켜려면 호스트 신뢰가 켜져 있어야 한다(409 `host_trust_off`).
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub trusted_hosts: Option<bool>,
 }
 
 /// 폴더의 이름·부모·할당량·종류를 바꾼다. 이름·종류는 그 폴더의 `inventory.folder`, 부모는 그 폴더와 새 부모(없으면
@@ -472,6 +485,21 @@ pub async fn patch_folder(
             changes.push("quota".into());
             spec.quota = quota;
         }
+    }
+    if let Some(on) = req
+        .trusted_hosts
+        .filter(|on| *on != folder.spec.trusted_hosts)
+    {
+        if on {
+            crate::trust_placement::require_host_trust(&state.cluster)?;
+        }
+        // 옮기면서 바꾸면 옛 부모와 새 부모 모두에서 본다(옮겨서 규칙을 벗지 못하게).
+        for parent in [folder.spec.parent, spec.parent] {
+            let at = parent_target(parent);
+            require_at(&state, &principal, Privilege::InventoryFolder, at)?;
+        }
+        changes.push(format!("trusted-hosts={on}"));
+        spec.trusted_hosts = on;
     }
     if spec == folder.spec {
         return Ok(Json(folder));

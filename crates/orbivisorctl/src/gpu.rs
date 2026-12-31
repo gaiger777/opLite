@@ -803,7 +803,7 @@ impl VmGpuArgs {
     }
 }
 
-/// `placement`를 쓰되, 남은 것이 없으면(고정 아님·그룹 없음) 칸을 뺀다.
+/// `placement`를 쓰되, 남은 것이 없으면(고정 아님·그룹 없음·신뢰 요구 없음) 칸을 뺀다.
 pub(crate) fn set_placement(spec: &mut Value, mut placement: Map<String, Value>) {
     if placement.get("pinned") == Some(&json!(false)) {
         placement.remove("pinned");

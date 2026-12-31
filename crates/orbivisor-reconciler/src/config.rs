@@ -79,6 +79,8 @@ pub struct ReconcilerConfig {
     /// VM을 켠 뒤(tap이 생긴 뒤) 깨우는 노드 내장 DHCP 에이전트(계획 107 §5.3 — 게스트의 첫 DHCP 요청을 놓치지 않게). 없으면
     /// 에이전트가 제 주기로 tap을 찾는다.
     pub dhcp_wake: Option<Arc<tokio::sync::Notify>>,
+    /// 이 노드의 이번 부팅 id(계획 205). 신뢰된 노드를 요구하는 VM은 이 부팅이 확인된 뒤에만 켠다.
+    pub boot_id: Option<String>,
 }
 
 /// 노드가 가진 게스트 도구 ISO의 자리와 판
@@ -133,6 +135,7 @@ impl ReconcilerConfig {
             free_page_reporting: false,
             keys: None,
             dhcp_wake: None,
+            boot_id: None,
         }
     }
 }

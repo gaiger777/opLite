@@ -1758,6 +1758,7 @@ orbivisorctl alert rule delete cpu-hot           # 그 규칙의 활성 경보�
 | `recovery_proof_overdue`(API) | 정기 복구 테스트가 `max_age_days` 안에 증명하지 못한 VM이 있음(일정마다 하나) | **리더** | 복구 테스트 일정 |
 | `ransomware_suspected`(API) | VM에 열린 [랜섬웨어 인시던트](backup.md#랜섬웨어-대응)가 있음(문구에 까닭과 격리 상태, 종료하면 풀림) | **리더** | VM(`vms`로 거름) |
 | `remediation_waiting`(API) | 승인을 기다리는 [AI 조치 제안](assistant.md#경보가-울리면-먼저-조사하기ai-조치-제안)이 있음(제안마다 하나, 문구에 조치와 대상, 승인하거나 거부하면 풀림) | **리더** | 조치 제안 |
+| `vm_trust_violated`(API) | [신뢰된 호스트를 요구하는 VM](security.md#신뢰된-호스트에서만-켤-vm)이 신뢰되지 않은 노드에서 돎(VM마다 하나, 문구에 노드와 까닭, 신뢰된 노드로 옮기거나 노드가 다시 신뢰되면 풀림) | **리더** | VM(`vms`로 거름) |
 | `dr_source_returned`(API) | 재해 장애 조치 뒤 운영 클러스터가 다시 닿는데 되살린 VM이 운영 쪽에서 아직 멈추지 않음(두 벌 위험 — [fence-source](backup.md#재해-뒤-prod가-돌아올-때두-벌-막기)) | **리더** | 복구 계획 |
 | `node_joined`(API) | 노드가 클러스터에 합류함(계획 79 — 합류 토큰은 노드 루트와 같으므로 모르는 합류를 알아차리게). 합류를 받은 API가 노드 라벨 `orbivisor.io/joined-at`과 감사 줄을 남기고, 합류 뒤 1시간 참이라 한 번 울리고 풀린다(클러스터를 만든 첫 노드와 이 판 전에 합류한 노드는 울리지 않음). **실수 합류**(모르는 사이 토큰을 쓴 합류)를 알리는 장치다 — 악의 있는 합류자는 멤버가 된 뒤 리더가 보기(5초) 전에 자기 노드 라벨이나 규칙을 지울 수 있다. 그런 경우는 감사 로그(`node join …`)으로 본다. 노드를 PUT으로 고칠 때 라벨을 비워 보내도 경보가 조용히 풀린다 | **리더** | 노드 |
 | `--condition ha_capacity_insufficient [--level insufficient\|degraded]` | HA 대비(N+1)가 모자람(계획 81): 이 노드가 죽으면 켜지 못하는 HA VM이 있음(`insufficient`, 기본), `degraded`면 그에 더해 옮겨 받은 노드의 메모리 넘침·95 % 넘는 추정 사용·`ha_may_violate` 규칙 위반에도. 리더 HA 관리자가 10초마다 미리 고른 결과(`ha readiness`와 같음)로 보고, 문구에 "If svc02 fails, 2 HA VMs cannot start (db1: 이유; web4: 이유)"처럼 무엇이 왜 못 켜지는지 적는다. 리더가 복구 중이거나 결과가 낡았으면 그대로 둔다 | **리더** | 노드(죽는 쪽) |

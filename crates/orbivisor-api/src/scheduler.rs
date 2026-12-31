@@ -89,9 +89,11 @@ pub struct Inventory {
     pub node_groups: Vec<NodeGroup>,
     /// 폴더 id → 부모(계획 101 — 예약 `for: folder`의 하위 트리 판정). 그런 예약이 있는 그룹이 없으면 읽지 않아 비어 있다.
     pub folder_parents: BTreeMap<Uuid, Option<Uuid>>,
-    /// 호스트 신뢰 `enforce`(계획 105 §3.5)에서 VM을 새로 받지 못하는 노드(판정이 `trusted`가 아님) → 까닭. 모드가
-    /// enforce가 아니면 비었다.
+    /// 호스트 신뢰의 모드와 지금 신뢰되지 않은 노드 → 까닭(모드가 off면 비었다). `enforce`면 모든 VM에(계획 105 §3.5), 아니면
+    /// 신뢰를 요구하는 VM에만(계획 205) 건다([`Inventory::not_trusted`]).
+    pub trust_mode: orbivisor_types::host_trust::HostTrustMode,
     pub untrusted: BTreeMap<Uuid, String>,
+    pub trust_folders: orbivisor_types::host_trust::TrustFolders,
     /// 공유 폴더(계획 194). VM에 붙인 것의 풀을 찾는 데 쓴다.
     pub shares: Vec<SharedFolder>,
     /// 아직 만들지 않은 볼륨(계획 175 컨테이너 루트): 풀을 쓸 수 있으면 어느 노드에든 만들 수 있다.
@@ -223,18 +225,15 @@ impl Inventory {
             ..Self::default()
         };
         inv.rules.extend(proxy_rules(&inv.vms));
+        let folders = cluster.list::<orbivisor_types::folder::FolderSpec>()?.1;
+        inv.trust_folders = orbivisor_types::host_trust::TrustFolders::new(&folders);
         if inv.node_groups.iter().any(|g| {
             g.spec
                 .reserve
                 .as_ref()
                 .is_some_and(|r| r.for_ == ReserveFor::Folder)
         }) {
-            inv.folder_parents = cluster
-                .list::<orbivisor_types::folder::FolderSpec>()?
-                .1
-                .into_iter()
-                .map(|f| (f.id, f.spec.parent))
-                .collect();
+            inv.folder_parents = folders.iter().map(|f| (f.id, f.spec.parent)).collect();
         }
         let settings = cluster
             .get_by_name::<SettingsSpec>(SETTINGS_NAME)?
@@ -244,12 +243,11 @@ impl Inventory {
             .as_ref()
             .and_then(|s| s.memory_reclaim)
             .is_some_and(|r| r.enabled);
-        let trust_mode = settings.as_ref().map(|s| s.host_trust().mode);
-        inv.untrusted = crate::host_trust::untrusted_nodes(
-            cluster,
-            trust_mode.unwrap_or_default(),
-            &inv.nodes,
-        )?;
+        inv.trust_mode = settings
+            .as_ref()
+            .map(|s| s.host_trust().mode)
+            .unwrap_or_default();
+        inv.untrusted = crate::host_trust::untrusted_nodes(cluster, inv.trust_mode, &inv.nodes)?;
         // 업그레이드 중에는 작업자도 CPU를 보지 않는다(카탈로그·기준도 아직 없다).
         if all_have(&inv.nodes, CPU_MODELS) {
             inv.cpu_catalogs = node_catalogs(cluster, &inv.nodes)?;
@@ -268,14 +266,22 @@ impl Inventory {
         Ok(inv)
     }
 
-    /// 호스트 신뢰 `enforce`에서 노드가 VM을 새로 받지 못하면 그 까닭(`node_untrusted`, 계획 105 §3.5)
-    pub(crate) fn not_trusted(&self, node: &Node) -> Option<String> {
-        self.untrusted.get(&node.id).map(|why| {
-            format!(
-                "node {:?} is not trusted: {why} (node_untrusted: host trust is enforced)",
-                node.name
-            )
-        })
+    /// 노드가 신뢰되지 않아 `spec`의 VM을 새로 받지 못하면 그 까닭(`node_untrusted`): 호스트 신뢰가 `enforce`거나(계획 105 §3.5) VM이나
+    /// 폴더가 신뢰된 노드를 요구한다(계획 205).
+    pub(crate) fn not_trusted(&self, spec: &VmSpec, node: &Node) -> Option<String> {
+        use orbivisor_types::host_trust::HostTrustMode;
+        let rule = match self.trust_mode {
+            HostTrustMode::Enforce => "host trust is enforced".to_string(),
+            _ => self.trust_folders.requirement(spec)?.to_string(),
+        };
+        let why = match self.trust_mode {
+            HostTrustMode::Off => "host trust is off",
+            _ => self.untrusted.get(&node.id)?,
+        };
+        Some(format!(
+            "node {:?} is not trusted: {why} (node_untrusted: {rule})",
+            node.name
+        ))
     }
 
     /// 노드 `node`의 CPU 해석 문맥. 작업자가 켤 때 쓰는 것과 같은 규칙이다([`CpuContext::from_parts`]) — 그래야 고른
@@ -2458,7 +2464,7 @@ fn base_fits(
     if let Some(why) = no_container(spec, inv, node, skip, assign) {
         return Err(why);
     }
-    if let Some(why) = inv.not_trusted(node) {
+    if let Some(why) = inv.not_trusted(spec, node) {
         return Err(why);
     }
     if let Some(kek) = missing_kek(spec, inv, node) {
@@ -2876,6 +2882,7 @@ mod tests {
             },
         );
         n.status = NodeStatus {
+            boot_id: None,
             ovn_pins: Vec::new(),
             os_patches: None,
             san: None,
@@ -6066,6 +6073,7 @@ mod tests {
             pinned: false,
             node_group: Some(group.into()),
             mode,
+            trusted_host: false,
         });
         spec
     }

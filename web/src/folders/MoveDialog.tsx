@@ -22,6 +22,7 @@ import {
   nodeAccepts,
   nodeTarget,
   pathOf,
+  requiresTrust,
   rootKind,
 } from "@/inventory/model";
 import { refreshLbs } from "@/lb/lb";
@@ -245,6 +246,10 @@ export function MoveDialog({
   );
   const able = asked.filter((i) => !failed.has(`${i.kind}/${i.key}`));
   const over = quotaOver(preview.data);
+  // 폴더의 신뢰된 호스트 요구(계획 205)에서 벗어나는 VM
+  const untrusted = requiresTrust(inv, dest)
+    ? []
+    : able.filter((i) => i.kind === "vm" && requiresTrust(inv, i.folder));
 
   async function submit() {
     const results = await moveItems(
@@ -291,6 +296,11 @@ export function MoveDialog({
         </p>
       )}
       <MovePreviewBox preview={preview.data} items={asked} pending={preview.isFetching} />
+      {untrusted.length > 0 && (
+        <p role="note" className="text-sm break-keep text-warning-fg">
+          {t("inventory.move.trustLost", { count: untrusted.length })}
+        </p>
+      )}
       {over && (
         <p role="alert" className="text-sm text-danger-fg">
           {t("inventory.move.blocked")}

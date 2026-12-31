@@ -238,6 +238,9 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_remediation() {
         require_feature(&state.cluster, orbivisor_types::node::AI_REMEDIATION)?;
     }
+    if spec.condition.is_trust_placement() {
+        require_feature(&state.cluster, orbivisor_types::node::TRUST_PLACEMENT)?;
+    }
     if spec.condition.is_recovery_check() {
         require_feature(&state.cluster, orbivisor_types::node::RECOVERY_CHECK)?;
     }

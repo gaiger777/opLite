@@ -187,6 +187,11 @@ export function buildInventory(all: readonly Folder[] | undefined): Inventory {
   return { byId, children };
 }
 
+/** 이 폴더(없으면 공용)에 있는 VM이 폴더 때문에 신뢰된 호스트를 요구하는지(계획 205) */
+export function requiresTrust(inv: Inventory, id: string | null | undefined): boolean {
+  return id != null && ancestors(inv, id).some((f) => f.spec.trusted_hosts === true);
+}
+
 /** 폴더 id → 조상(맨 위부터, 자기 포함). 볼 수 없는 조상에서 끊는다. */
 export function ancestors(inv: Inventory, id: string): Folder[] {
   const out: Folder[] = [];

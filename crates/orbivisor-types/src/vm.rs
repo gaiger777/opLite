@@ -323,6 +323,10 @@ pub struct VmPlacement {
     #[serde(default, skip_serializing_if = "crate::gpu::Strictness::is_hard")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub mode: crate::gpu::Strictness,
+    /// 신뢰된 노드에서만 켜고, 노드가 신뢰를 잃으면 신뢰된 노드로 옮긴다(계획 205). 거짓이면 쓰지 않아 옛 노드도 푼다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub trusted_host: bool,
 }
 
 /// 재시작·옮기기 횟수의 최댓값.

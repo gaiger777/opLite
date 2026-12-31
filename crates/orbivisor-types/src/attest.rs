@@ -405,6 +405,7 @@ mod tests {
                 at: 1,
                 identity: None,
                 activation: None,
+                boot_id: None,
             }
         }
 

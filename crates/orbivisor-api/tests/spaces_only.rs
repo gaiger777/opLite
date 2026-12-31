@@ -31,6 +31,7 @@ async fn kind_folder(
             kind,
             parent,
             quota,
+            trusted_hosts: false,
         },
     );
     folder.id = id;

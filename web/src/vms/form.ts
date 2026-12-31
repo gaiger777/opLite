@@ -271,6 +271,8 @@ export interface VmFormValues {
   agentKind: Schemas["AgentKind"];
   /** 균형 조정기가 옮기지 않는다(`placement.pinned`). 끄면 `placement`를 보내지 않는다. */
   pinned: boolean;
+  /** 신뢰된 호스트에서만 시작한다(`placement.trusted_host`, 계획 205). 끄면 보내지 않는다. */
+  trustedHost: boolean;
   /** 컨테이너의 설정(계획 175). VM이면 없음 */
   container?: Schemas["ContainerSpec"];
   /** 만든 뒤 곧바로 시작한다(만들 때만). */
@@ -339,6 +341,7 @@ export function emptyForm(machine: VmFormValues["machine"], folder = ""): VmForm
     confidential: "",
     guestOs: "",
     pinned: false,
+    trustedHost: false,
     start: true,
   };
 }
@@ -405,6 +408,7 @@ export function fromVm(vm: Vm): VmFormValues {
     guestOs: s.guest_os ?? "",
     ...agentFields(s.guest_agent),
     pinned: s.placement?.pinned ?? false,
+    trustedHost: s.placement?.trusted_host ?? false,
     ...(s.container && { container: s.container }),
     start: false,
   };
@@ -959,8 +963,13 @@ export function toSpec(
         ...(v.agentKind !== "auto" && { kind: v.agentKind }),
       },
     }),
-    // 고정하지 않으면 보내지 않는다(서버도 `pinned: false`를 저장하지 않고, 옛 클러스터는 이 필드를 모른다).
-    ...(v.pinned && { placement: { pinned: true } }),
+    // 끈 것은 보내지 않는다(서버도 `false`를 저장하지 않고, 옛 클러스터는 이 필드를 모른다).
+    ...((v.pinned || v.trustedHost) && {
+      placement: {
+        ...(v.pinned && { pinned: true }),
+        ...(v.trustedHost && { trusted_host: true }),
+      },
+    }),
     // 끈 `nesting`과 일반 격리는 서버처럼 빈 칸이다. 강한 격리는 `nesting`을 받지 않는다.
     ...(v.container && {
       container:
@@ -1014,6 +1023,7 @@ export function keepUnedited(current: VmSpec, spec: VmSpec): VmSpec {
   );
   const placement = { ...current.placement };
   delete placement.pinned;
+  delete placement.trusted_host;
   const instanceId = current.cloud_init?.instance_id;
   return {
     ...rest,

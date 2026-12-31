@@ -208,6 +208,35 @@ VM 스펙 `hardened: true`(거짓이면 쓰지 않는다 — 옛 노드도 VM을
 - PCR: `pcrs`(0~23, 겹침 없이, 24개까지). 기본 0~7. 부트 로더가 커널과 커널 인자를 8·9에 재는 배포판이면 더한다. 목록을 바꾸면
   노드는 다시 승인할 때까지 `untrusted`다.
 
+### 신뢰된 호스트에서만 켤 VM
+
+`enforce`는 모든 VM에 걸린다. 중요한 VM에만 걸려면 **VM이나 공간마다** 신뢰된 호스트를 요구한다(계획 205, 기능 `trust-placement`). 모드가
+`audit`이어도 듣는다. 설계는 [신뢰 기반 배치](../superpowers/specs/2027-01-01-plan205-trust-placement-design.md).
+
+```bash
+orbivisorctl vm set db --trusted-host true          # VM 하나(vm create --trusted-host도). false로 끈다
+orbivisorctl folder trusted-hosts /team-a true      # 공간과 그 하위의 모든 VM(folder create --trusted-hosts도)
+orbivisorctl vm get db                              # "trusted host: required by folder team-a, met"
+```
+
+- **켜기**: 요구가 있는 VM은 `trusted`인 노드에서만 켜지고, 그런 노드로만 옮겨 간다(만들기·HA 복구·비우기·균형 조정·복원 모두). 갈 곳이 없으면
+  켜지 않고 까닭을 말한다(409 `no_node`). 공간의 요구는 VM에서 끌 수 없다. VM을 공간 밖으로 옮기면 없어지며, 옮기기 창이 알린다.
+- **다시 부팅한 노드**: 노드는 **이번 부팅의** quote를 리더가 확인한 뒤에야 요구가 있는 VM을 켠다(`waiting for a trusted host`). 정상 노드면
+  부팅하고 1분 안에 끝난다. `enforce`면 모든 VM이 그렇다. 데몬만 다시 시작하면 도는 VM은 그대로다.
+- **신뢰를 잃으면**: 요구가 있는 도는 VM은 신뢰된 노드로 라이브 마이그레이션한다. 노드마다 한 번에 하나, 이름순이다. `untrusted`와 `unapproved`(승인
+  취소)는 바로, `unavailable`과 `unknown`은 10분 뒤에 옮긴다. 갈 곳이 없거나 라이브로 옮길 수 없으면 **멈추지 않고** 그대로 돌리며 경보
+  `vm_trust_violated`(기본 규칙 `default-vm-trust-violated`, critical)가 울린다.
+- **요구를 켤 때 VM이 이미 신뢰되지 않은 노드에서 돌면** 그 VM도 바로 옮긴다. 공간에서 켤 때는 화면이 옮겨질 VM을 먼저 보인다.
+- **모드 끄기**: 요구가 있는 VM이 있으면 `off`로 바꾸지 못한다(409 `trust_required`, `details.vms`). `--force`로 끄면 그 VM은 한 번 멈춘 뒤 다시
+  켜지지 않는다. 모드가 `off`면 요구를 새로 켤 수도 없다(409 `host_trust_off`).
+- **암호화 키**: `enforce`면 신뢰되지 않은 노드에 디스크 암호화 키(KEK)를 주지 않는다. 이미 받은 키는 거두지 못한다.
+- **권한**: VM의 요구는 `vm.config`, 공간의 요구는 **부모** 쪽의 `inventory.folder`다(공간 관리자가 위에서 정한 요구를 끄지 못하게).
+- **감사**: 위반의 시작과 끝 `vm.trust_violated`·`vm.trust_restored`, 옮기기 `vm.trust_move`. VM이 언제 신뢰되지 않은 노드에서 돌았는지 남는다.
+- 신뢰된 노드는 두 대 이상 둔다. 한 대뿐이면 그 노드가 죽을 때 요구가 있는 VM을 켤 곳이 없다.
+
+**막지 못하는 것**: 노드의 검사는 그 노드의 orbivisord가 한다. 켜진 채 root가 된 공격자는 이 검사를 건너뛰고 이미 가진 디스크를 열 수 있고,
+옮겨 온 VM의 메모리도 이미 손댔을 수 있다. 호스트에서 메모리까지 지키려면 [기밀 VM](#기밀-vm)을 쓴다.
+
 ### TPM 준비
 
 - 노드에 TPM 2.0(칩이나 펌웨어 TPM)과 `tpm2-tools`가 있어야 한다(`apt install tpm2-tools` · `dnf install tpm2-tools`). orbivisord가
@@ -494,6 +523,9 @@ orbivisorctl vm attestation web        # tech·node·started·measurement·host 
   "바뀜"). 루트 `cluster.admin`에게만 "승인…"(노드 이름을 다시 침)·"재승인…"·"승인 취소…". 모드가 off면 그 뜻과 설정 링크.
 - **노드 › 보안 › 실행 파일 감시** 카드(감시가 켜진 노드): 폴더로 묶은 모르는 파일(찾기, 폴더째로 고르기, "N개 승인…", 모든 노드 확인란),
   승인한 파일(거두기).
+  신뢰된 호스트를 요구하는 VM이 있으면 "승인 취소…" 창이 옮겨질 수를 보인다.
+- **VM 생성·고치기 › "신뢰된 호스트에서만 시작"**, **VM 개요 › 설정 › 신뢰된 호스트**(요구가 있을 때만): 충족·대기 중·위반, 요구가 온 곳, 까닭,
+  옮기지 못하는 까닭. **인벤토리의 공간 메뉴 › "신뢰된 호스트만 사용"**.
 - **노드 목록**: "호스트 신뢰" 칩 열(모드가 off면 없음, 풍선에 까닭).
 - **설정 › 일반 › 호스트 신뢰** 카드(위트니스 아닌 모든 노드가 `host-trust`를 알 때): 모드(끔·감사·강제 — 강제 경고), PCR 목록(서버와
   같은 검사). 강제로 바꿀 때 400 `untrusted_nodes`면 노드와 까닭을 보이고 "그래도 강제"를 묻는다. 보안 점검의 `host-trust` 칩이 이

@@ -10,6 +10,9 @@ import { clusterHas } from "@/storage/san";
 type Schemas = components["schemas"];
 export type TrustVerdict = Schemas["TrustVerdict"];
 export type TrustView = Schemas["NodeTrustView"];
+
+/** 신뢰 기반 배치(계획 205)를 아는 노드의 기능 이름 */
+export const TRUST_PLACEMENT = "trust-placement";
 export type HostTrustMode = Schemas["HostTrustMode"];
 
 /** 서버 `node::HOST_TRUST` — 위트니스 아닌 모든 노드가 알 때만 모드를 켤 수 있다(409 `feature_unavailable`) */

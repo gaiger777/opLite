@@ -188,6 +188,7 @@ async fn node_with(
         bgp: Vec::new(),
         evpn: None,
         usb: Vec::new(),
+        boot_id: None,
     };
     tweak(&mut node);
     env.cluster.create(&node).await.unwrap();

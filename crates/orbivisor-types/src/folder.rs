@@ -36,6 +36,10 @@ pub struct FolderSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub quota: Option<FolderQuota>,
+    /// 하위의 모든 VM을 신뢰된 노드에서만 켠다(계획 205). VM 폴더와 공간에만 둔다. 거짓이면 쓰지 않아 옛 노드도 푼다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub trusted_hosts: bool,
 }
 
 impl ResourceSpec for FolderSpec {
@@ -305,6 +309,8 @@ pub enum FolderError {
     QuotaDimension(QuotaDimension, &'static str),
     #[error("a folder cannot be its own parent")]
     OwnParent,
+    #[error("trusted hosts can only be required on a vm or workspace folder")]
+    TrustOnNonVm,
 }
 
 impl FolderSpec {
@@ -322,6 +328,9 @@ impl FolderSpec {
             {
                 return Err(FolderError::QuotaDimension(d, self.kind.as_str()));
             }
+        }
+        if self.trusted_hosts && !matches!(self.kind, FolderKind::Vm | FolderKind::Workspace) {
+            return Err(FolderError::TrustOnNonVm);
         }
         if self.parent == Some(id) {
             return Err(FolderError::OwnParent);
@@ -375,6 +384,7 @@ mod tests {
             kind,
             parent: None,
             quota: None,
+            trusted_hosts: false,
         }
     }
 

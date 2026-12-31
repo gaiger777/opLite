@@ -69,6 +69,9 @@ pub const TEMPLATE_NOT_STARTED: &str =
 pub const RESTORE_HOLD_NOT_STARTED: &str = "the cluster was restored from a state backup and is in restore hold; \
      start the VM by hand or confirm the restore";
 
+/// 신뢰된 노드에서만 켤 VM을 이 노드가 아직 켜지 않은 까닭의 앞부분(계획 205)
+pub const TRUST_NOT_STARTED: &str = "waiting for a trusted host";
+
 /// HA VM을 켜거나 이어서 실행하기 전에 리스를 기다리는 동안의 status
 const HA_WAITING: &str = "waiting for the cluster majority before starting an HA VM";
 /// 리스를 잃어 HA VM을 끈 뒤 리스를 기다리는 동안의 status
@@ -845,6 +848,16 @@ impl Worker {
             .map_or(true, |h| h.is_some_and(|h| !h.started.contains(&self.id)))
     }
 
+    /// 신뢰된 노드에서만 켤 VM인데 이 노드의 이번 부팅이 아직 신뢰되지 않으면 그 까닭(계획 205 §4). 읽지 못하면 켜지 않는다.
+    fn trust_held(&self, vm: &Vm) -> Option<String> {
+        let boot = self.config.boot_id.as_deref();
+        let refusal = self
+            .cluster
+            .trust_refusal(self.config.node, boot, Some(&vm.spec))
+            .unwrap_or_else(|e| Some(format!("cannot read the host trust state: {e}")));
+        refusal.map(|why| format!("{TRUST_NOT_STARTED}: {why}"))
+    }
+
     /// HA VM을 켜거나 멈춘 QEMU를 이어서 실행해도 되는지 본다: 리스가 살아 있고 watchdog가 켜져
     /// 있어야 한다. 안 되면 status에 남길 이유를 돌려주고, 펜싱이 있는 노드면 잠시 뒤 다시 본다
     /// (실패로 세지 않는다). 리스가 바뀌면 reconciler가 따로 깨운다.
@@ -1392,6 +1405,14 @@ impl Worker {
                     status.phase = VmPhase::Stopped;
                     status.pid = None;
                     status.last_error = Some(RESTORE_HOLD_NOT_STARTED.into());
+                    self.wake(now + self.config.retry_interval);
+                    return Ok(status);
+                }
+                if let Some(why) = self.trust_held(vm) {
+                    self.backoff = None;
+                    status.phase = VmPhase::Stopped;
+                    status.pid = None;
+                    status.last_error = Some(why);
                     self.wake(now + self.config.retry_interval);
                     return Ok(status);
                 }

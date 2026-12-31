@@ -618,6 +618,7 @@ async fn resolve_folder(
                     kind: FolderKind::Vm,
                     parent: cur,
                     quota: None,
+                    trusted_hosts: false,
                 };
                 spec.validate(id).map_err(|e| e.to_string())?;
                 let mut f: Resource<FolderSpec, _> = Resource::new(id.to_string(), spec);
@@ -1653,6 +1654,7 @@ mod tests {
                 kind,
                 parent: None,
                 quota: None,
+                trusted_hosts: false,
             };
             let mut f: Resource<FolderSpec, _> = Resource::new(fid.to_string(), spec);
             f.id = fid;

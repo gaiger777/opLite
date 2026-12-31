@@ -660,6 +660,9 @@ pub enum AlertCondition {
     /// AI가 낸 조치 제안이 사람의 승인을 기다림(계획 204 — 기능 `ai-remediation`, 리더, 대상 조치 제안). 승인·거절하거나 기한이 지나면
     /// 풀린다. 값 글은 조치와 대상.
     RemediationWaiting,
+    /// 신뢰된 노드를 요구하는 VM이 신뢰되지 않은 노드에서 돎(계획 205 — 기능 `trust-placement`, 리더, 대상 VM). 신뢰된 노드로 옮기거나 노드를
+    /// 다시 승인하면 풀린다. 값 글은 요구가 온 곳과 노드, 까닭.
+    VmTrustViolated,
     /// 노드가 불안정함(계획 117 §b — 기능 `ha-flap`, 리더가 노드 상태 `unstable`로 평가, 대상 노드): 플랩 창 안의 리스 끊김이
     /// 문턱(설정 `ha_flap`, 기본 10분에 3번) 이상이다. 창이 지나 끊김이 문턱 아래로 줄면 풀린다. 값 글은 끊김 수.
     NodeUnstable,
@@ -1027,6 +1030,7 @@ impl AlertCondition {
             Self::RecoveryProofOverdue => "recovery_proof_overdue",
             Self::RansomwareSuspected => "ransomware_suspected",
             Self::RemediationWaiting => "remediation_waiting",
+            Self::VmTrustViolated => "vm_trust_violated",
             Self::NodeUnstable => "node_unstable",
             Self::RemoteTokenExpiring { .. } => "remote_token_expiring",
             Self::RealmCredentialExpiring { .. } => "realm_credential_expiring",
@@ -1445,6 +1449,16 @@ impl AlertCondition {
         matches!(self, Self::RemediationWaiting)
     }
 
+    /// 계획 205 조건(기능 `trust-placement`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_trust_placement(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_trust_placement());
+        }
+        matches!(self, Self::VmTrustViolated)
+    }
+
     /// 계획 117 조건(기능 `ha-flap`)인지. 트리면 잎 가운데 하나라도
     pub fn is_ha_flap(&self) -> bool {
         if self.is_tree() {
@@ -1654,6 +1668,7 @@ impl AlertCondition {
             | Self::RecoveryProofOverdue
             | Self::RansomwareSuspected
             | Self::RemediationWaiting
+            | Self::VmTrustViolated
             | Self::NodeUnstable
             | Self::RemoteTokenExpiring { .. }
             | Self::RealmCredentialExpiring { .. }
@@ -1748,7 +1763,7 @@ impl AlertCondition {
             Self::GpuPoolExhausted => SubjectKind::GpuPool,
             Self::RecoveryCheckFailed => SubjectKind::RecoveryCheck,
             Self::RecoveryProofFailed | Self::RecoveryProofOverdue => SubjectKind::RecoveryProof,
-            Self::RansomwareSuspected => SubjectKind::Vm,
+            Self::RansomwareSuspected | Self::VmTrustViolated => SubjectKind::Vm,
             Self::RemediationWaiting => SubjectKind::Remediation,
             // 노드·풀의 예측도 울리지만(대상 종류는 경보마다) 규칙의 대표 대상은 클러스터다.
             Self::CapacityRunway { .. } | Self::S3Down => SubjectKind::Cluster,
@@ -1851,6 +1866,7 @@ impl AlertCondition {
             || self.is_recovery_proof()
             || self.is_ransomware()
             || self.is_remediation()
+            || self.is_trust_placement()
             || self.is_ft()
             || matches!(
                 self,
@@ -3312,6 +3328,10 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             rule(AlertCondition::RemediationWaiting, Severity::Warning, 0),
         ),
         (
+            "default-vm-trust-violated",
+            rule(AlertCondition::VmTrustViolated, Severity::Critical, 0),
+        ),
+        (
             "default-backup-suspicious",
             rule(AlertCondition::BackupSuspicious, Severity::Critical, 0),
         ),
@@ -4205,6 +4225,24 @@ mod tests {
         assert_eq!(rule.unwrap().1.severity, Severity::Critical);
     }
 
+    /// 계획 205: 신뢰 요구를 어긴 VM은 리더가 VM마다 평가하고, 기본 규칙은 critical이다.
+    #[test]
+    fn trust_placement_condition() {
+        let c = AlertCondition::VmTrustViolated;
+        assert_eq!(
+            serde_json::to_value(&c).unwrap(),
+            json!({ "kind": "vm_trust_violated" })
+        );
+        assert!(c.is_trust_placement() && !c.is_event());
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Vm);
+        assert!(!c.about_vms() && c.forbids_nodes());
+        let rules = default_safety_rules();
+        let rule = rules.iter().find(|(_, r)| r.condition == c);
+        assert_eq!(rule.unwrap().0, "default-vm-trust-violated");
+        assert_eq!(rule.unwrap().1.severity, Severity::Critical);
+    }
+
     /// 계획 204: 승인을 기다리는 조치 제안은 리더가 제안마다 평가하고, 조사 자신은 이 경보를 보지 않는다.
     #[test]
     fn remediation_condition() {
@@ -4526,7 +4564,7 @@ mod tests {
             }
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 70);
+        assert_eq!(rules.len(), 71);
         assert_eq!(
             rules
                 .iter()
@@ -4569,6 +4607,7 @@ mod tests {
             || s.condition.is_recovery_proof()
             || s.condition.is_ransomware()
             || s.condition.is_remediation()
+            || s.condition.is_trust_placement()
             || s.condition.is_memory_reclaim()
             || *n == "default-node-memory-low"
             || PLAN79_DEFAULT_RULES.contains(n)

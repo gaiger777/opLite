@@ -1324,6 +1324,15 @@ impl Engine {
                     }
                     None => continue,
                 },
+                AlertCondition::VmTrustViolated => match vm_trust_findings(self.cluster()) {
+                    Some(f) => self.subject_rule(
+                        now,
+                        &rule,
+                        f,
+                        "The VM no longer runs on an untrusted node.",
+                    ),
+                    None => continue,
+                },
                 AlertCondition::RemediationWaiting => match waiting_findings(self.cluster()) {
                     Some(f) => self.subject_rule(
                         now,
@@ -1718,6 +1727,7 @@ impl Engine {
         let proofs = all_have(nodes, orbivisor_types::node::RECOVERY_PROOF);
         let ransomware = all_have(nodes, orbivisor_types::node::RANSOMWARE_GUARD);
         let remediation = all_have(nodes, orbivisor_types::node::AI_REMEDIATION);
+        let trust = all_have(nodes, orbivisor_types::node::TRUST_PLACEMENT);
         let reclaim = all_have(nodes, orbivisor_types::node::MEMORY_RECLAIM);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
@@ -1755,6 +1765,7 @@ impl Engine {
                 && (proofs || !spec.condition.is_recovery_proof())
                 && (ransomware || !spec.condition.is_ransomware())
                 && (remediation || !spec.condition.is_remediation())
+                && (trust || !spec.condition.is_trust_placement())
                 && (reclaim || !spec.condition.is_memory_reclaim())
                 && (vm_ft || !spec.condition.is_ft())
         };
@@ -3011,6 +3022,46 @@ pub(super) fn ransomware_findings(
         }
     }
     Some(vms.into_values().collect())
+}
+
+/// 신뢰된 노드를 요구하는데 신뢰되지 않은 노드에서 도는 VM마다(계획 205) 참이다. 호스트 신뢰를 (강제로) 껐으면 요구하는 VM 모두다.
+pub(super) fn vm_trust_findings(c: &Cluster) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::host_trust::{HostTrustMode, NodeTrustSpec, TrustFolders};
+    let mode = crate::settings::current(c).ok()?.spec.host_trust().mode;
+    let folders = c.list::<orbivisor_types::folder::FolderSpec>().ok()?.1;
+    let folders = TrustFolders::new(&folders);
+    let trusts = c.list::<NodeTrustSpec>().ok()?.1;
+    let vms = c.list::<orbivisor_types::vm::VmSpec>().ok()?.1;
+    let finding = |vm: &orbivisor_types::vm::Vm| {
+        let need = folders.requirement(&vm.spec)?;
+        let trust = trusts.iter().find(|t| Some(t.id) == vm.status.node);
+        let running = vm
+            .status
+            .node
+            .is_some_and(|n| crate::host_trust::runs_on(vm, n));
+        let (broken, why) = match mode {
+            HostTrustMode::Off => (running, "host trust is off".to_string()),
+            _ => (
+                running && trust.is_some_and(|t| t.status.violating.contains(&vm.id)),
+                trust.and_then(|t| t.status.doubt(None)).unwrap_or_default(),
+            ),
+        };
+        let subject = AlertSubject {
+            kind: SubjectKind::Vm,
+            id: vm.id,
+            name: vm.name.clone(),
+            node: None,
+            port: None,
+            component: None,
+        };
+        let detail = format!(
+            "VM {} runs on node {}, which is not trusted: {why}. {need}; it moves when a trusted node has room.",
+            vm.name,
+            trust.map_or("", |t| t.name.as_str()),
+        );
+        Some((subject, broken, broken.then_some(detail)))
+    };
+    Some(vms.iter().filter_map(finding).collect())
 }
 
 /// 승인을 기다리는 조치 제안마다(계획 204) 참이다.

@@ -252,6 +252,7 @@ async fn signed(env: &AttestEnv, nonce: &str, selection: &[u8]) -> Result<NodeAt
         at: unix_ms(),
         identity: None,
         activation: None,
+        boot_id: crate::host::boot_id(),
     })
 }
 

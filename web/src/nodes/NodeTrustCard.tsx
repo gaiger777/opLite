@@ -261,6 +261,7 @@ export function NodeTrustCard({ node }: { node: Node }) {
         onOpenChange={(open) => setDialog(open ? "revoke" : null)}
         title={n("revokeTitle", { name: node.name })}
         description={n("revokeDescription")}
+        impact={view?.required_vms ? [n("revokeImpact", { count: view.required_vms })] : undefined}
         confirmLabel={n("revokeConfirm")}
         onConfirm={async () => {
           await call(

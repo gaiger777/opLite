@@ -633,7 +633,10 @@ impl State {
         // 다시 시작한 뒤 이미 답한 nonce에 다시 답하지 않게 저장된 attestation의 nonce를 둔다.
         let attest = config.attest.clone().map(|env| {
             let answered = match cluster.get::<NodeSpec>(node) {
-                Ok(Some(me)) => me.status.attestation.map(|a| a.nonce),
+                // 앞 부팅의 답이면 답하지 않은 것으로 본다(계획 205).
+                Ok(Some(me)) => (me.status.attestation)
+                    .filter(|a| a.boot_id == crate::host::boot_id())
+                    .map(|a| a.nonce),
                 _ => None,
             };
             AttestWatch::new(env, answered)

@@ -22,14 +22,18 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::attest;
+use orbivisor_types::folder::FolderSpec;
 use orbivisor_types::host_trust::{
     ApprovedFile, Challenge, Credential, ExecLogCheck, HostTrustMode, HostTrustSettings, KeyProof,
     MAX_APPROVED_FILES, MAX_UNKNOWN_FILES, MAX_UNKNOWN_FOLDERS, NodeExecWatch, NodeTrust,
-    NodeTrustSpec, NodeTrustStatus, TrustApproval, TrustVerdict, UnknownFile,
+    NodeTrustSpec, NodeTrustStatus, TrustApproval, TrustFolders, TrustVerdict, UnknownFile,
 };
-use orbivisor_types::node::{EXEC_WATCH, HOST_TRUST, Node, NodeSpec, TPM_IDENTITY};
+use orbivisor_types::node::{
+    EXEC_WATCH, HOST_TRUST, Node, NodeSpec, TPM_IDENTITY, TRUST_PLACEMENT, all_have,
+};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::tpm_identity::{self, CheckedIdentity, check_identity};
+use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
 use orbivisor_types::{ima, rpm_header};
 use ring::digest::{SHA256, digest};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -121,8 +125,8 @@ async fn run(
     let mut interval = tokio::time::interval(config.tick);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let ticker = HostTrustTicker {
-        state: state.clone(),
         timing: config.timing,
+        ..HostTrustTicker::new(state.clone())
     };
     let mut leading = false;
     loop {
@@ -153,6 +157,8 @@ async fn run(
 pub struct HostTrustTicker {
     state: Arc<AppState>,
     pub timing: TrustTiming,
+    /// 신뢰를 잃은 노드에서 옮기는 중이거나 옮길 곳을 찾지 못한 VM(계획 205)
+    holds: tokio::sync::Mutex<crate::trust_placement::Holds>,
 }
 
 impl HostTrustTicker {
@@ -160,6 +166,7 @@ impl HostTrustTicker {
         Self {
             state,
             timing: TrustTiming::default(),
+            holds: Default::default(),
         }
     }
 
@@ -187,6 +194,13 @@ impl HostTrustTicker {
         else {
             return false;
         };
+        // 신뢰를 요구하는 VM(계획 205)은 읽지 못하면 이번 틱을 거른다(위반을 푼 것으로 적지 않게).
+        let (Ok((_, vms)), Ok((_, folders))) =
+            (cluster.list::<VmSpec>(), cluster.list::<FolderSpec>())
+        else {
+            return false;
+        };
+        let folders = TrustFolders::new(&folders);
         let nodes: Vec<&Node> = nodes.iter().filter(|n| !n.spec.witness).collect();
         if nodes.is_empty() || !nodes.iter().all(|n| advertises(n)) {
             return false;
@@ -200,6 +214,7 @@ impl HostTrustTicker {
                 .challenge
                 .as_ref()
                 .is_none_or(|c| now - c.issued_at >= self.timing.challenge_every_ms)
+                || rebooted(&next, node)
             {
                 let Some(challenge) = new_challenge(now) else {
                     return wrote;
@@ -211,6 +226,9 @@ impl HostTrustTicker {
             let approved = existing.and_then(|t| t.spec.approved.as_ref());
             prove(&mut next, approved, node, &policy.pcrs, now);
             next = evaluate(&next, approved, node, &policy.pcrs, now, &self.timing);
+            settle(&mut next, node, now);
+            next.violating = violating(&next, node, &vms, &folders, now);
+            let after = next.clone();
             let result = match existing {
                 None => {
                     let mut trust: NodeTrust = Resource::new(&node.name, NodeTrustSpec::default());
@@ -227,14 +245,84 @@ impl HostTrustTicker {
                 }
             };
             match result {
-                Ok(_) => wrote = true,
+                Ok(_) => {
+                    wrote = true;
+                    self.record_violations(node, &prev, &after, &vms);
+                }
                 Err(e) => {
                     tracing::debug!(node = %node.name, error = %e, "cannot write the node trust")
                 }
             }
         }
+        crate::trust_placement::move_off(&self.state, &mut *self.holds.lock().await, now).await;
         wrote
     }
+
+    /// 위반의 시작과 끝을 감사에 남긴다(계획 205 §5).
+    fn record_violations(
+        &self,
+        node: &Node,
+        before: &NodeTrustStatus,
+        after: &NodeTrustStatus,
+        vms: &[Vm],
+    ) {
+        let name = |id: &Uuid| {
+            let vm = vms.iter().find(|v| v.id == *id);
+            vm.map_or_else(|| id.to_string(), |v| v.name.clone())
+        };
+        let write = |action: &str, id: &Uuid, why: String| {
+            let target = orbivisor_types::audit::AuditTarget {
+                kind: "vms".into(),
+                key: name(id),
+            };
+            let detail = format!("node {}: {why}", node.name);
+            (self.state.audit).record(crate::audit::system_entry(action, target, detail));
+        };
+        let why = after.doubt(None).unwrap_or_default();
+        for id in after
+            .violating
+            .iter()
+            .filter(|v| !before.violating.contains(v))
+        {
+            write("vm.trust_violated", id, why.clone());
+        }
+        for id in before
+            .violating
+            .iter()
+            .filter(|v| !after.violating.contains(v))
+        {
+            write(
+                "vm.trust_restored",
+                id,
+                "no longer on an untrusted node".into(),
+            );
+        }
+    }
+}
+
+/// 신뢰된 노드를 요구하는데 이 노드에서 도는 VM(id 순). 노드가 위반이 아니면 비었다.
+fn violating(
+    status: &NodeTrustStatus,
+    node: &Node,
+    vms: &[Vm],
+    folders: &TrustFolders,
+    now: i64,
+) -> Vec<Uuid> {
+    if !status.violates(now) {
+        return Vec::new();
+    }
+    let mut ids: Vec<Uuid> = vms
+        .iter()
+        .filter(|v| runs_on(v, node.id) && folders.requirement(&v.spec).is_some())
+        .map(|v| v.id)
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// VM의 QEMU가 그 노드에서 도는지
+pub(crate) fn runs_on(vm: &Vm, node: Uuid) -> bool {
+    vm.status.node == Some(node) && matches!(vm.status.phase, VmPhase::Running | VmPhase::Migrating)
 }
 
 /// 노드가 기능 `host-trust`를 알린다.
@@ -437,16 +525,17 @@ pub(crate) fn evaluate(
     next
 }
 
-/// enforce 모드일 때 VM을 새로 받지 못하는 노드(위트니스 빼고 판정이 `trusted`가 아닌 노드) → 까닭. 모드가 enforce가
-/// 아니면 비었다.
+/// 지금 신뢰되지 않은 노드(위트니스 빼고) → 까닭: 판정이 `trusted`가 아니거나, 모든 노드가 `trust-placement`를 알면 이번 부팅이 아직
+/// 확인되지 않았다(계획 205). 모드가 off면 비었다.
 pub(crate) fn untrusted_nodes(
     cluster: &Cluster,
     mode: HostTrustMode,
     nodes: &[Node],
 ) -> Result<BTreeMap<Uuid, String>, ClusterError> {
-    if mode != HostTrustMode::Enforce {
+    if mode == HostTrustMode::Off {
         return Ok(BTreeMap::new());
     }
+    let boots = all_have(nodes, TRUST_PLACEMENT);
     let trusts: BTreeMap<Uuid, NodeTrustStatus> = cluster
         .list::<NodeTrustSpec>()?
         .1
@@ -457,17 +546,34 @@ pub(crate) fn untrusted_nodes(
         .iter()
         .filter(|n| !n.spec.witness)
         .filter_map(|n| {
+            let boot = n.status.boot_id.as_deref().filter(|_| boots);
             let status = trusts.get(&n.id).cloned().unwrap_or_default();
-            (status.verdict != TrustVerdict::Trusted).then(|| (n.id, why_not_trusted(&status)))
+            status.doubt(boot).map(|why| (n.id, why))
         })
         .collect())
 }
 
-/// 신뢰되지 않은 까닭 글: 까닭이 있으면 그것, 없으면 판정
-fn why_not_trusted(status: &NodeTrustStatus) -> String {
-    match &status.reason {
-        Some(r) => format!("{} ({r})", status.verdict.as_str()),
-        None => status.verdict.as_str().to_string(),
+/// 노드가 다시 부팅했는데 지금 challenge의 답은 앞 부팅의 것인지(계획 205 §4). 그러면 10분을 기다리지 않고 새로 낸다.
+fn rebooted(status: &NodeTrustStatus, node: &Node) -> bool {
+    let (Some(c), Some(att)) = (&status.challenge, &node.status.attestation) else {
+        return false;
+    };
+    node.status.boot_id.is_some()
+        && att.boot_id != node.status.boot_id
+        && att.nonce.eq_ignore_ascii_case(&c.nonce)
+}
+
+/// 새 판정에 딸린 것(계획 205): 확인한 부팅과 신뢰를 잃은 때
+fn settle(next: &mut NodeTrustStatus, node: &Node, now: i64) {
+    if next.verdict != TrustVerdict::Trusted {
+        next.untrusted_since.get_or_insert(now);
+        return;
+    }
+    next.untrusted_since = None;
+    if let (Some(c), Some(att)) = (&next.challenge, &node.status.attestation)
+        && att.nonce.eq_ignore_ascii_case(&c.nonce)
+    {
+        next.boot_id = att.boot_id.clone();
     }
 }
 
@@ -551,6 +657,10 @@ pub struct NodeTrustView {
     #[serde(default)]
     #[schema(default)]
     pub changed_pcrs: Vec<u8>,
+    /// 신뢰된 노드를 요구하면서 이 노드에서 도는 VM의 수(계획 205). 신뢰를 잃으면 옮겨 간다. 목록(`GET /node-trust`)에는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub required_vms: Option<usize>,
     /// 승인. 없으면 승인 전이다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -719,6 +829,7 @@ fn view(
         checked_at: status.checked_at,
         last_quote_at: status.last_quote_at,
         changed_pcrs: status.changed_pcrs,
+        required_vms: None,
         approved: approval.map(|a| TrustApprovalView {
             ak_fingerprint: ak_fingerprint(&a.ak_public).unwrap_or_default(),
             approved_at: a.approved_at,
@@ -741,12 +852,13 @@ fn view(
 fn view_of(state: &AppState, node: &Node) -> Result<NodeTrustView, ApiError> {
     let policy = crate::settings::current(&state.cluster)?.spec.host_trust();
     let trust = state.cluster.get::<NodeTrustSpec>(node.id)?;
-    Ok(view(
-        node,
-        trust.as_ref(),
-        &policy,
-        &manufacturer_cas(&policy),
-    ))
+    let folders = TrustFolders::new(&state.cluster.list::<FolderSpec>()?.1);
+    let vms = state.cluster.list::<VmSpec>()?.1;
+    let required = |v: &&Vm| runs_on(v, node.id) && folders.requirement(&v.spec).is_some();
+    Ok(NodeTrustView {
+        required_vms: Some(vms.iter().filter(required).count()),
+        ..view(node, trust.as_ref(), &policy, &manufacturer_cas(&policy))
+    })
 }
 
 /// 노드의 호스트 신뢰: 판정·까닭·마지막 검사, 승인(AK 지문·때·사람)과 PCR 비교 표(번호마다 승인 값·지금 값·바뀜).
@@ -1005,14 +1117,16 @@ pub async fn approve_node_trust(
         .cluster
         .update_spec(trust.id, Some(trust.revision), trust.labels.clone(), &spec)
         .await?;
-    let next = evaluate(
+    let now = now_ms();
+    let mut next = evaluate(
         &trust.status,
         Some(&approval),
         &node,
         &policy.pcrs,
-        now_ms(),
+        now,
         &TrustTiming::default(),
     );
+    settle(&mut next, &node, now);
     if next != trust.status {
         state
             .cluster
@@ -1084,6 +1198,7 @@ pub async fn revoke_node_trust(
         next.changed_pcrs.clear();
         next.checked_at = Some(now);
     }
+    settle(&mut next, &node, now);
     if next != trust.status {
         state
             .cluster

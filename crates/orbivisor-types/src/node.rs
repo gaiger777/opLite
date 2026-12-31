@@ -279,6 +279,10 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub attestation: Option<crate::host_trust::NodeAttestation>,
+    /// 이번 부팅의 id(계획 205). 노드가 등록할 때 쓴다. 옛 노드·macOS는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub boot_id: Option<String>,
     /// 실행 파일 감시(계획 170). RPM 노드의 검사 루프가 바뀔 때만 쓴다. 없으면(옛 노드·macOS·위트니스) 모른다. 옛 노드는
     /// 무시한다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1141,6 +1145,7 @@ pub const FEATURES: &[&str] = &[
     RECOVERY_PROOF,
     RANSOMWARE_GUARD,
     AI_REMEDIATION,
+    TRUST_PLACEMENT,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1587,6 +1592,9 @@ pub const RANSOMWARE_GUARD: &str = "ransomware-guard";
 /// 승인형 AI 운영(계획 204): 종류 `RemediationPolicy`·`Remediation`, 경보 조건 `remediation_waiting`. 옛 노드는 새 종류를 풀지 못하므로 모든
 /// 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const AI_REMEDIATION: &str = "ai-remediation";
+/// 신뢰 기반 배치(계획 205): VM `placement.trusted_host`, 폴더 `trusted_hosts`, 경보 조건 `vm_trust_violated`. 옛 노드는 새 칸을 풀지 못하고
+/// 요구를 보지 않고 켜므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const TRUST_PLACEMENT: &str = "trust-placement";
 /// HA 게스트 감시의 건강 검사(계획 158): `ha.guest_watch.mode` = `app`. 옛 노드는 새 칸이 든 정책을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const GUEST_WATCH_APP: &str = "guest-watch-app";
@@ -2705,6 +2713,7 @@ mod tests {
                 "recovery-proof",
                 "ransomware-guard",
                 "ai-remediation",
+                "trust-placement",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

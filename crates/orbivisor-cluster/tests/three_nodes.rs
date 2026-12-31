@@ -596,6 +596,7 @@ async fn concurrent_creates_on_two_nodes_keep_the_folder_quota() {
             name: "team".into(),
             kind: FolderKind::Vm,
             parent: None,
+            trusted_hosts: false,
             quota: Some(FolderQuota {
                 vms: Some(LIMIT),
                 ..FolderQuota::default()
@@ -689,6 +690,7 @@ async fn concurrent_creates_on_two_nodes_keep_the_workspace_quota() {
             name: "team-a".into(),
             kind: FolderKind::Workspace,
             parent: None,
+            trusted_hosts: false,
             quota: Some(FolderQuota {
                 vms: Some(VMS),
                 routers: Some(ROUTERS),
@@ -705,6 +707,7 @@ async fn concurrent_creates_on_two_nodes_keep_the_workspace_quota() {
             kind: FolderKind::Vm,
             parent: Some(team.id),
             quota: None,
+            trusted_hosts: false,
         },
     );
     legacy.name = legacy.id.to_string();

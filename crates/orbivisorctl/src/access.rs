@@ -469,8 +469,17 @@ pub(crate) enum FolderCmd {
         path: String,
         #[arg(long, value_enum, default_value = "workspace")]
         kind: Tree,
+        /// 하위의 모든 VM을 신뢰된 호스트에서만 시작한다(계획 205).
+        #[arg(long)]
+        trusted_hosts: bool,
         #[command(flatten)]
         quota: Box<QuotaArgs>,
+    },
+    /// 하위의 모든 VM을 신뢰된 호스트에서만 시작할지(계획 205). 부모의 `inventory.folder`가 필요하다.
+    TrustedHosts {
+        folder: String,
+        #[arg(action = clap::ArgAction::Set, value_name = "true|false")]
+        on: bool,
     },
     /// 폴더 이름을 변경한다.
     Rename {
@@ -763,7 +772,12 @@ pub(crate) async fn folder(
             let id = folder_id(client, kind, &folder).await?;
             print_json(out, &client.get(&format!("/folders/{id}")).await?)?;
         }
-        FolderCmd::Create { path, kind, quota } => {
+        FolderCmd::Create {
+            path,
+            kind,
+            trusted_hosts,
+            quota,
+        } => {
             let names = orbivisor_types::folder::parse_folder_path(split_tree(&path).1)
                 .map_err(|e| anyhow::anyhow!("bad folder path {path:?}: {e}"))?;
             let Some((name, parents)) = names.split_last() else {
@@ -781,6 +795,9 @@ pub(crate) async fn folder(
             let mut body = json!({ "name": name, "kind": tree });
             if let Some(p) = parent {
                 body["parent"] = json!(p);
+            }
+            if trusted_hosts {
+                body["trusted_hosts"] = json!(true);
             }
             if !quota.is_empty() {
                 body["quota"] = quota.apply(&Value::Null)?;
@@ -827,6 +844,22 @@ pub(crate) async fn folder(
                 print_json(out, &updated)?;
             } else {
                 writeln!(out, "folder {folder} is now a {} folder", to.api())?;
+            }
+        }
+        FolderCmd::TrustedHosts { folder, on } => {
+            let id = quota_folder_id(client, &folder).await?;
+            let updated = client
+                .patch(&format!("/folders/{id}"), &json!({ "trusted_hosts": on }))
+                .await?;
+            if json_out {
+                print_json(out, &updated)?;
+            } else {
+                let what = if on {
+                    "require trusted hosts"
+                } else {
+                    "run on any host"
+                };
+                writeln!(out, "folder {folder}: its VMs {what}")?;
             }
         }
         FolderCmd::Members {

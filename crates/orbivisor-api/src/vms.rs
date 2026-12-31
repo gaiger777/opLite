@@ -276,8 +276,8 @@ fn starts_on(
     {
         return Err(why);
     }
-    // 계획 105 §3.5: 호스트 신뢰 enforce면 신뢰된 노드에서만 켠다.
-    if let Some(why) = inv.not_trusted(node) {
+    // 계획 105 §3.5·205: 호스트 신뢰 enforce거나 VM이 요구하면 신뢰된 노드에서만 켠다.
+    if let Some(why) = inv.not_trusted(&vm.spec, node) {
         return Err(why);
     }
     // 계획 107 §5.3: 내장 DHCP NIC가 있는 VM은 `kernel-dhcp`를 알리는 노드에서만 켠다.
@@ -526,10 +526,18 @@ pub(crate) fn prepare_with(
         if p.node_group.is_none() {
             p.mode = Default::default();
         }
-        (p.pinned || p.node_group.is_some()).then_some(p)
+        (p.pinned || p.node_group.is_some() || p.trusted_host).then_some(p)
     });
     if spec.placement.is_some() {
         require_feature(&state.cluster, PLACEMENT)?;
+    }
+    // 신뢰된 노드 요구(계획 205)는 옛 노드가 풀지 못하고, 호스트 신뢰를 켜야 새로 켤 수 있다.
+    if spec.placement.as_ref().is_some_and(|p| p.trusted_host) {
+        let stored = inv.vms.iter().find(|v| v.id == id);
+        let had = stored.and_then(|v| v.spec.placement.as_ref());
+        if !had.is_some_and(|p| p.trusted_host) {
+            crate::trust_placement::require_host_trust(&state.cluster)?;
+        }
     }
     // GPU 청구·이동 정책·게스트 GPU 지표·노드 그룹 배치(계획 94)는 옛 노드가 풀지 못한다(검증보다 먼저).
     if !spec.gpus.is_empty()
@@ -753,7 +761,7 @@ pub(crate) fn prepare_with(
                 .or_else(|| {
                     crate::scheduler::no_container(&vm.spec, &inv, node, id, &Assign::default())
                 })
-                .or_else(|| inv.not_trusted(node))
+                .or_else(|| inv.not_trusted(&vm.spec, node))
                 .or_else(|| crate::scheduler::no_kernel_dhcp(&vm.spec, &inv, node))
         {
             return Err(ApiError::conflict("no_node", why));
@@ -4026,7 +4034,11 @@ pub async fn migrate_vm(
 
 /// 대상을 주지 않은 마이그레이션의 대상: 비우기가 이 VM 하나를 옮길 때 고를 노드([`crate::tasks::drain::target`]).
 /// 없으면 409 `no_capacity`(까닭 — 노드 이름이 들어 있을 수 있어 `sees`가 아니면 뺀다).
-async fn pick_migration_target(state: &AppState, vm: &Vm, sees: bool) -> Result<Node, ApiError> {
+pub(crate) async fn pick_migration_target(
+    state: &AppState,
+    vm: &Vm,
+    sees: bool,
+) -> Result<Node, ApiError> {
     let no_node = |why: String| {
         let message = if sees {
             format!("no node can take VM {:?}: {why}", vm.name)

@@ -752,6 +752,7 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     // HA 켜기·끄기(계획 135): 고치기와 같은 권한
     ("POST", "/vms/{key}/ha", Object(Vm, VmConfig)),
     // 무중단 이중화(계획 177): 보조의 풀과 노드는 핸들러가 더 본다. 넘겨 보기는 전원처럼
+    ("GET", "/vms/{key}/trust", Read(Vm)),
     ("PUT", "/vms/{key}/ft", Object(Vm, VmConfig)),
     ("DELETE", "/vms/{key}/ft", Object(Vm, VmConfig)),
     ("POST", "/vms/{key}/ft/pause", Object(Vm, VmConfig)),

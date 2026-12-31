@@ -327,7 +327,8 @@ pub struct HostTrustPatch {
     #[serde(default)]
     #[schema(nullable = false)]
     pub exec_watch_keys: Option<Vec<String>>,
-    /// `enforce`로 바꿀 때 신뢰되지 않은 노드에 VM이 돌아도 받는다.
+    /// `enforce`로 바꿀 때 신뢰되지 않은 노드에 VM이 돌아도, `off`로 바꿀 때 신뢰된 노드를 요구하는 VM이 있어도(그 VM은 켜지지 않는다)
+    /// 받는다.
     #[serde(default)]
     #[schema(default)]
     pub force: bool,
@@ -382,7 +383,7 @@ fn check_host_trust(cluster: &Cluster, patch: &HostTrustPatch) -> Result<(), Api
         }
     }
     if patch.mode == HostTrustMode::Off {
-        return Ok(());
+        return crate::trust_placement::refuse_off(cluster, patch.force);
     }
     let nodes = cluster.list::<NodeSpec>()?.1;
     // 옛 노드는 challenge에 답하지 못한다(위트니스는 VM을 돌리지 않아 보지 않는다).

@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::resource::{Kind, Resource, ResourceSpec};
 
@@ -163,6 +164,10 @@ pub struct NodeAttestation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub activation: Option<String>,
+    /// quote를 만든 부팅의 id(계획 205). 옛 노드는 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub boot_id: Option<String>,
 }
 
 /// 노드가 알린 TPM 신원(계획 168 §3). 리더가 [`crate::tpm_identity::check_identity`]로 본다.
@@ -446,6 +451,102 @@ pub struct NodeTrustStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub exec_log: Option<ExecLogCheck>,
+    /// 마지막으로 검증한 quote를 만든 부팅의 id(계획 205). 노드는 이것이 제 부팅과 같을 때만 신뢰를 요구하는 VM을 켠다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub boot_id: Option<String>,
+    /// 판정이 `trusted`가 아니게 된 때(유닉스 ms). `trusted`면 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub untrusted_since: Option<i64>,
+    /// 신뢰된 노드를 요구하는데 이 노드에서 도는 VM(id 순, 계획 205 §5)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub violating: Vec<Uuid>,
+}
+
+/// 답이 없거나 TPM을 쓸 수 없는 노드의 VM을 위반으로 보기까지의 시간(재시작·느린 TPM으로 옮기지 않게)
+pub const VIOLATION_GRACE_MS: i64 = 10 * 60_000;
+
+impl NodeTrustStatus {
+    /// 신뢰를 요구하는 VM이 이 노드에서 도는 것이 위반인지(계획 205 §5)
+    pub fn violates(&self, now: i64) -> bool {
+        match self.verdict {
+            TrustVerdict::Trusted => false,
+            TrustVerdict::Untrusted | TrustVerdict::Unapproved => true,
+            TrustVerdict::Unavailable | TrustVerdict::Unknown => self
+                .untrusted_since
+                .is_some_and(|since| now - since >= VIOLATION_GRACE_MS),
+        }
+    }
+
+    /// 노드를 지금 믿지 못하는 까닭(영어). `boot_id`(노드의 이번 부팅)가 있으면 그 부팅이 만든 quote까지 확인됐어야 한다.
+    pub fn doubt(&self, boot_id: Option<&str>) -> Option<String> {
+        if self.verdict != TrustVerdict::Trusted {
+            return Some(match &self.reason {
+                Some(r) => format!("{} ({r})", self.verdict.as_str()),
+                None => self.verdict.as_str().to_string(),
+            });
+        }
+        (boot_id.is_some() && self.boot_id.as_deref() != boot_id)
+            .then(|| "the leader has not verified this boot yet".into())
+    }
+}
+
+/// 신뢰된 노드를 요구하는 곳(계획 205 §3)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(tag = "from", rename_all = "snake_case")]
+pub enum TrustRequirement {
+    /// VM의 `placement.trusted_host`
+    Vm,
+    /// 폴더의 `trusted_hosts`(하위의 모든 VM). VM에서 끌 수 없다.
+    Folder { id: Uuid, name: String },
+}
+
+impl std::fmt::Display for TrustRequirement {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Vm => f.write_str("the VM requires a trusted host"),
+            Self::Folder { name, .. } => write!(f, "the folder {name:?} requires trusted hosts"),
+        }
+    }
+}
+
+/// 폴더의 요구를 찾는 표
+#[derive(Debug, Clone, Default)]
+pub struct TrustFolders(BTreeMap<Uuid, (Option<Uuid>, Option<String>)>);
+
+impl TrustFolders {
+    pub fn new(folders: &[crate::folder::Folder]) -> Self {
+        let row = |f: &crate::folder::Folder| {
+            let name = f.spec.trusted_hosts.then(|| f.spec.name.clone());
+            (f.id, (f.spec.parent, name))
+        };
+        // 요구하는 폴더가 없으면 비워 둔다(찾지 않는다).
+        if folders.iter().any(|f| f.spec.trusted_hosts) {
+            Self(folders.iter().map(row).collect())
+        } else {
+            Self::default()
+        }
+    }
+
+    /// VM이 신뢰된 노드를 요구하면 어디에서 온 요구인지. 폴더가 먼저다(VM에서 끌 수 없는 것을 보인다).
+    pub fn requirement(&self, vm: &crate::vm::VmSpec) -> Option<TrustRequirement> {
+        let mut at = vm.folder;
+        for _ in 0..=crate::folder::MAX_FOLDER_DEPTH {
+            let Some((id, (parent, name))) = at.and_then(|id| Some((id, self.0.get(&id)?))) else {
+                break;
+            };
+            if let Some(name) = name {
+                let name = name.clone();
+                return Some(TrustRequirement::Folder { id, name });
+            }
+            at = *parent;
+        }
+        let own = vm.placement.as_ref().is_some_and(|p| p.trusted_host);
+        own.then_some(TrustRequirement::Vm)
+    }
 }
 
 /// 리더가 TPM(PCR 10)으로 확인한 노드의 실행 기록(계획 170-2)
@@ -556,6 +657,84 @@ mod tests {
             folders.iter().all(|f| !f.path.contains("//")),
             "{folders:?}"
         );
+    }
+
+    /// 계획 205: 폴더의 요구는 하위 VM에 걸리고 VM의 것보다 먼저 보인다. 요구가 없으면 없다.
+    #[test]
+    fn the_requirement_comes_from_the_nearest_folder_or_the_vm() {
+        let id = Uuid::from_u128;
+        let folder = |n: u128, parent: Option<u128>, trusted: bool| {
+            let mut f: crate::folder::Folder = serde_json::from_value(json!({
+                "id": id(n), "name": format!("f{n}"), "labels": {}, "revision": 0,
+                "spec": { "name": format!("f{n}"), "kind": "workspace", "trusted_hosts": trusted },
+                "status": {},
+            }))
+            .unwrap();
+            f.spec.parent = parent.map(id);
+            f
+        };
+        let minimal = json!({
+            "cpu": { "sockets": 1, "cores": 1, "model": "host" }, "memory_mib": 256,
+            "firmware": "uefi", "machine": "q35", "disks": [], "nics": [], "power": "stopped",
+            "restart": "never", "node": null, "snapshot_schedule": null, "ha": false,
+        });
+        let vm = |folder: Option<u128>, own: bool| {
+            let mut v: crate::vm::VmSpec = serde_json::from_value(minimal.clone()).unwrap();
+            v.folder = folder.map(id);
+            v.placement = own.then(|| crate::vm::VmPlacement {
+                trusted_host: true,
+                ..Default::default()
+            });
+            v
+        };
+        let folders = TrustFolders::new(&[
+            folder(1, None, true),
+            folder(2, Some(1), false),
+            folder(3, None, false),
+        ]);
+        let from = |n: u128| {
+            let name = format!("f{n}");
+            Some(TrustRequirement::Folder { id: id(n), name })
+        };
+        assert_eq!(folders.requirement(&vm(Some(1), false)), from(1));
+        assert_eq!(folders.requirement(&vm(Some(2), true)), from(1));
+        assert_eq!(folders.requirement(&vm(Some(3), false)), None);
+        assert_eq!(
+            folders.requirement(&vm(Some(3), true)),
+            Some(TrustRequirement::Vm)
+        );
+        assert_eq!(folders.requirement(&vm(None, false)), None);
+        let none = TrustFolders::default();
+        assert_eq!(
+            none.requirement(&vm(Some(9), true)),
+            Some(TrustRequirement::Vm)
+        );
+    }
+
+    /// 틀린 증명과 거둔 승인은 바로, 답이 없는 노드는 10분 뒤에 위반이다. 확인된 부팅은 신뢰되고 같은 부팅일 때만.
+    #[test]
+    fn violations_wait_only_for_missing_answers() {
+        let at = |verdict, since: Option<i64>| NodeTrustStatus {
+            verdict,
+            untrusted_since: since,
+            boot_id: Some("b1".into()),
+            ..Default::default()
+        };
+        let now = 100 * 60_000;
+        assert!(!at(TrustVerdict::Trusted, None).violates(now));
+        assert!(at(TrustVerdict::Untrusted, Some(now)).violates(now));
+        assert!(at(TrustVerdict::Unapproved, Some(now)).violates(now));
+        for v in [TrustVerdict::Unavailable, TrustVerdict::Unknown] {
+            assert!(!at(v, Some(now - VIOLATION_GRACE_MS + 1)).violates(now));
+            assert!(at(v, Some(now - VIOLATION_GRACE_MS)).violates(now));
+            assert!(!at(v, None).violates(now));
+        }
+        let ok = at(TrustVerdict::Trusted, None);
+        assert_eq!(ok.doubt(Some("b1")), None);
+        assert_eq!(ok.doubt(None), None);
+        assert!(ok.doubt(Some("b2")).unwrap().contains("this boot"));
+        let bad = at(TrustVerdict::Untrusted, Some(1));
+        assert_eq!(bad.doubt(Some("b1")).unwrap(), "untrusted");
     }
 
     #[test]

@@ -177,7 +177,7 @@ it("approves a verified TPM without the extra question", async () => {
 
 it("revokes the approval", async () => {
   let revoked = false;
-  open(UNTRUSTED);
+  open({ ...UNTRUSTED, required_vms: 2 });
   server.use(
     http.delete(apiUrl("/nodes/:key/trust/approve"), () => {
       revoked = true;
@@ -187,6 +187,7 @@ it("revokes the approval", async () => {
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Revoke approval…" }));
   const dialog = await screen.findByRole("alertdialog", { name: "Revoke the approval of node-a?" });
+  expect(dialog).toHaveTextContent("2 VMs here require a trusted host");
   await user.click(within(dialog).getByRole("button", { name: "Revoke" }));
   await waitFor(() => expect(revoked).toBe(true));
 });

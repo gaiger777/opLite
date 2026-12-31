@@ -1566,6 +1566,12 @@
         "diagram": "placement",
         "when": "Bring the node back or free resources and automatic balancing fixes it."
       },
+      "trustedHost": {
+        "what": "This VM may start only on a trusted host: a node whose TPM chip proved how it booted, with values an administrator approved.",
+        "how": "Met: its host is trusted.\nWaiting: no trusted host is available, so it does not start.\nViolated: its host lost trust while the VM was running. The VM is not stopped and moves to a trusted host when one can take it.",
+        "when": "If it is violated, first read the reason on the node page under Host trust.",
+        "diagram": "placement"
+      },
       "pinned": {
         "what": "Optimal placement moves VMs from busy to quiet nodes when the load difference between nodes grows. This VM is excluded.",
         "diagram": "placement"
@@ -1695,6 +1701,13 @@
       "haPriority": {
         "what": "Order of recovery when a failed node takes many VMs down (0–100).",
         "example": "Database 100, web servers 50 → the database starts first."
+      },
+      "trustedHost": {
+        "what": "Starts this VM only on a trusted host: a node whose TPM chip proved how it booted, with values an administrator approved.",
+        "how": "With no trusted host the VM waits instead of starting. If its host loses trust while it runs, the VM is not stopped; it moves to a trusted host, and raises an alert if it cannot. Set it on a folder to cover every VM below.",
+        "when": "VMs that must not run on a tampered host, such as those handling personal data or keys.",
+        "caution": "Turn on host trust in Settings and approve at least two nodes. With only one trusted node, the VM cannot start elsewhere when that node fails.",
+        "diagram": "placement"
       },
       "pinned": {
         "what": "Optimal placement moves VMs to quieter nodes when the load difference between nodes grows. This excludes the VM.",

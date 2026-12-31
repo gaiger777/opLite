@@ -8,9 +8,9 @@ import { InventoryPage } from "@/inventory/InventoryPage";
 import { LEGACY_REDIRECTS } from "@/layout/nav";
 import { FolderRedirect, Redirect } from "@/layout/Redirect";
 import { expectNoAxeViolations } from "@/test/axe";
-import { folder } from "@/test/fixtures";
+import { folder, NODE, vm } from "@/test/fixtures";
 import { DMZ, INFRA, PROD, TEAM_A, teamWorld, useFakeInventory } from "@/test/inventory";
-import { renderPage } from "@/test/render";
+import { mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
 afterEach(() => toast.dismiss());
@@ -227,6 +227,73 @@ it("converts a top-level kind folder into a workspace", async () => {
   const dialog = await screen.findByRole("dialog", { name: "Convert infra to a workspace?" });
   await user.click(within(dialog).getByRole("button", { name: "Convert to workspace" }));
   await waitFor(() => expect(patched).toEqual([{ id: INFRA, body: { kind: "workspace" } }]));
+});
+
+// 계획 205: 켜기 전에 옮겨질 VM을 보이고, 공간 밖으로 옮기면 요구가 없어짐을 알린다
+it("requires trusted hosts for a workspace and shows the VMs that will move", async () => {
+  const node = { ...NODE, status: { ...NODE.status, features: ["trust-placement"] } };
+  const running = (name: string, on: string, where: string) => {
+    const v = vm(name, "running");
+    return { ...v, spec: { ...v.spec, node: on, folder: where } };
+  };
+  mockLists({
+    node: [node],
+    vm: [running("web", "bad", PROD), running("ok", "good", PROD), running("db", "bad", INFRA)],
+  });
+  const world = teamWorld();
+  useFakeInventory(world);
+  const patched: unknown[] = [];
+  const view = (id: string, verdict: string) => ({
+    id,
+    node: `node-${id}`,
+    mode: "audit",
+    verdict,
+  });
+  server.use(
+    http.get(apiUrl("/node-trust"), () =>
+      HttpResponse.json({
+        mode: "audit",
+        items: [view("bad", "unapproved"), view("good", "trusted")],
+      }),
+    ),
+    http.patch(apiUrl("/folders/:id"), async ({ request, params }) => {
+      patched.push({ id: params.id, body: await request.json() });
+      return HttpResponse.json(folder("team-a", "workspace"));
+    }),
+  );
+  const user = userEvent.setup();
+  open(`/inventory?folder=${TEAM_A}`);
+  await user.click(await screen.findByRole("button", { name: "More actions" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Use trusted hosts only" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Run the VMs of team-a on trusted hosts only?",
+  });
+  expect(await within(dialog).findByText("web (node-bad)")).toBeInTheDocument();
+  expect(within(dialog).getAllByRole("listitem")).toHaveLength(1);
+  await user.click(within(dialog).getByRole("button", { name: "Use trusted hosts only" }));
+  await waitFor(() => expect(patched).toEqual([{ id: TEAM_A, body: { trusted_hosts: true } }]));
+});
+
+it("says when a move leaves a workspace that requires trusted hosts", async () => {
+  const world = teamWorld();
+  world.folders[0] = folder("team-a", "workspace", undefined, { trusted_hosts: true });
+  useFakeInventory(world);
+  const user = userEvent.setup();
+  open(`/inventory?folder=${TEAM_A}`);
+  await user.click(await screen.findByRole("checkbox", { name: "Select a-gateway" }));
+  await user.click(
+    within(screen.getByRole("region", { name: "Bulk actions" })).getByRole("button", {
+      name: /Move to folder/,
+    }),
+  );
+  const dialog = await screen.findByRole("dialog", { name: "Move 1 item to a folder" });
+  const to = within(dialog).getByLabelText("Destination folder");
+  await user.selectOptions(to, PROD);
+  await waitFor(() => expect(within(dialog).queryByRole("note")).not.toBeInTheDocument());
+  await user.selectOptions(to, INFRA);
+  expect(await within(dialog).findByRole("note")).toHaveTextContent(
+    "1 VM leaves a folder that requires trusted hosts",
+  );
 });
 
 it("asks with a preview before moving rows dropped on a tree folder", async () => {

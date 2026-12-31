@@ -104,6 +104,7 @@ pub fn reconciler_config(node: Uuid) -> ReconcilerConfig {
         ha: None,
         firewall: None,
         ft: None,
+        boot_id: Some("boot-1".into()),
         replica_dir: "/nonexistent/opl-replicas".into(),
         host_alloc: Arc::new(orbivisor_reconciler::HostAllocator::new(node, None)),
         gpu_alloc: Arc::new(orbivisor_reconciler::GpuAllocator::new(node, "/")),
@@ -276,6 +277,7 @@ impl Env {
             bgp: Vec::new(),
             evpn: None,
             usb: Vec::new(),
+            boot_id: None,
         };
         // 이 노드는 지금 빌드를 돌린다.
         me.status.version = Some(BUILD.into());

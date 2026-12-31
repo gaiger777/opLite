@@ -430,7 +430,7 @@
         "audit": "Check and alert on untrusted or unapproved nodes. Placement does not change.",
         "enforce": "Also: nodes that are not trusted take no new VMs (create, start, migrate, HA)."
       },
-      "enforceWarning": "Approve every node first (node page > Host trust). Untrusted, unapproved and TPM-less nodes take no new VMs; VMs already running stay.",
+      "enforceWarning": "Approve every node first (node page > Host trust). Untrusted, unapproved and TPM-less nodes take no new VMs; VMs already running stay, except that VMs requiring a trusted host move to one. After a node reboots, its VMs start once the node is checked again.",
       "pcrs": "PCRs",
       "pcrsShort": "TPM registers in the quote. The default 0–7 covers firmware, boot loader and the Secure Boot policy.",
       "pcrsLabel": "PCR numbers, separated by commas",
@@ -461,7 +461,11 @@
       "change": "Host trust",
       "forceTitle": "Enforce host trust anyway?",
       "forceDescription": "VMs run on nodes that are not trusted. They keep running, but these nodes take no new VMs until they are approved.",
-      "force": "Enforce anyway"
+      "force": "Enforce anyway",
+      "offTitle": "Turn host trust off anyway?",
+      "offDescription_one": "{{count}} VM requires a trusted host. With host trust off no host is trusted, so this VM does not start again once it stops.",
+      "offDescription_other": "{{count}} VMs require a trusted host. With host trust off no host is trusted, so these VMs do not start again once they stop.",
+      "offConfirm": "Turn off anyway"
     },
     "security": {
       "title": "Two-step sign-in",

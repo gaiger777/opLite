@@ -40,6 +40,7 @@ import { isBusy } from "@/vms/actions";
 import { strongContainer } from "@/vms/container";
 import { ConfidentialCard } from "@/vms/detail/ConfidentialCard";
 import { CloudInitLine, Row, TemplateRow, bootLine, useSize } from "@/vms/detail/facts";
+import { TrustRow } from "@/vms/detail/TrustRow";
 import { BACKUPS_HASH } from "@/vms/detail/tabs";
 import { guestMemory, useGuestInfos } from "@/vms/facts";
 import { haPolicy } from "@/vms/ha";
@@ -477,6 +478,7 @@ function Settings({ vm }: { vm: Vm }) {
             {t("vms.pinnedOn")}
           </Row>
         )}
+        <TrustRow vm={vm} />
         <Row
           label={t("vms.ruleViolations")}
           help={t("help.vms.ruleViolations")}

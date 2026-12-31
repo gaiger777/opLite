@@ -596,6 +596,7 @@ mod tests {
                 kind,
                 parent: parent.map(Uuid::from_u128),
                 quota: None,
+                trusted_hosts: false,
             },
         }
     }

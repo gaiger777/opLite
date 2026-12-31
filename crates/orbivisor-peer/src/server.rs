@@ -549,6 +549,29 @@ impl PeerService {
             "node {id} does not run VMs in this cluster; it gets no keys"
         )))
     }
+
+    /// 호스트 신뢰가 `enforce`면 신뢰되지 않은 노드에는 디스크 키를 주지 않는다(계획 205 §4). 클러스터 비밀의 키(계획 172)는 신뢰를 판정하는
+    /// 일에도 쓰이므로 준다.
+    fn refuse_untrusted(&self, id: NodeId, kek_id: &str) -> Result<(), Status> {
+        use orbivisor_types::key_provider::KeyProviderSpec;
+        let failed = |e: orbivisor_cluster::ClusterError| Status::unavailable(e.to_string());
+        let providers = self.cluster.list::<KeyProviderSpec>().map_err(failed)?.1;
+        if !providers.iter().any(|p| p.spec.kek_id == kek_id) {
+            return Ok(());
+        }
+        let node = self
+            .cluster
+            .get::<orbivisor_types::node::NodeSpec>(id.0)
+            .map_err(failed)?;
+        let boot = node.and_then(|n| n.status.boot_id);
+        match self.cluster.trust_refusal(id.0, boot.as_deref(), None) {
+            Ok(None) => Ok(()),
+            Ok(Some(why)) => Err(Status::permission_denied(format!(
+                "node {id} is not trusted ({why}); it gets no disk keys"
+            ))),
+            Err(e) => Err(failed(e)),
+        }
+    }
 }
 
 #[tonic::async_trait]
@@ -1174,7 +1197,8 @@ impl Peer for PeerService {
         &self,
         req: Request<KekFetchRequest>,
     ) -> Result<Response<KekFetchReply>, Status> {
-        self.authorize_keys(&req)?;
+        let id = self.authorize_keys(&req)?;
+        self.refuse_untrusted(id, &req.get_ref().kek_id)?;
         let source = self
             .keks
             .clone()

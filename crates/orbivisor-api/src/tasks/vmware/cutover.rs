@@ -907,6 +907,7 @@ async fn mirror_folder(ctx: &Ctx, under: Option<Uuid>, path: &str) -> Result<Uui
                     kind: FolderKind::Vm,
                     parent,
                     quota: None,
+                    trusted_hosts: false,
                 };
                 spec.validate(id)
                     .map_err(|e| format!("cannot create VM folder {part:?}: {e}"))?;

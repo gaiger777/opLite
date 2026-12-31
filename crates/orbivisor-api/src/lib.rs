@@ -123,6 +123,7 @@ mod node_fence;
 mod node_hardware;
 pub mod node_logs;
 mod tpm_cert;
+mod trust_placement;
 // 노드 그룹(계획 94-7)
 mod node_groups;
 // 노드 전원 관리(계획 93-5 — DPM 대기·깨우기)
@@ -923,6 +924,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(ft_api::resume_ft))
         .routes(routes!(ft_api::test_ft_failover))
         .routes(routes!(ft_api::take_over_ft))
+        .routes(routes!(trust_placement::get_vm_trust))
         .routes(routes!(vm_disks::attach_disk))
         .routes(routes!(vm_disks::detach_disk))
         .routes(routes!(vms::replicate_vm))

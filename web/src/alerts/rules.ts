@@ -51,6 +51,7 @@ export const CONDITION_KINDS: readonly ConditionKind[] = [
   "ransomware_suspected",
   // 승인을 기다리는 AI 조치 제안(계획 204) — 리더가 제안마다 평가하고, 승인하거나 거부하면 풀린다.
   "remediation_waiting",
+  "vm_trust_violated",
   // 복구 시험 실패(계획 108) — 리더가 끝난 복구 시험마다 평가하고, 시험을 지우면 풀린다.
   "recovery_check_failed",
   // 정기 복구 테스트(계획 202) — 리더가 일정마다 VM의 마지막 결과와 기한으로 평가한다.
@@ -144,6 +145,7 @@ export const SUGGESTED_SEVERITY: Partial<Record<ConditionKind, Severity>> = {
   dr_source_returned: "critical",
   backup_suspicious: "critical",
   ransomware_suspected: "critical",
+  vm_trust_violated: "critical",
 };
 
 /**
@@ -316,6 +318,7 @@ export function aboutVms(kind: ConditionKind): boolean {
     kind === "ha_recovery" ||
     kind === "flow_denied" ||
     kind === "ransomware_suspected" ||
+    kind === "vm_trust_violated" ||
     isFt(kind)
   );
 }

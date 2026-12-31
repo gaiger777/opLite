@@ -71,7 +71,7 @@ impl Adapter for FolderAdapter {
     }
 
     fn updatable(&self) -> Update {
-        Update::Fields(&["quota"])
+        Update::Fields(&["quota", "trusted_hosts"])
     }
 
     fn may_create(
@@ -136,6 +136,7 @@ impl Adapter for FolderAdapter {
                 kind: spec.kind,
                 parent: spec.parent,
                 quota: spec.quota,
+                trusted_hosts: spec.trusted_hosts,
             };
             let (_, _, Json(folder)) = Box::pin(create_folder(
                 State(state.clone()),
@@ -170,6 +171,7 @@ impl Adapter for FolderAdapter {
                 parent: None,
                 quota: Some(quota),
                 kind: None,
+                trusted_hosts: Some(desired["trusted_hosts"] == true),
             };
             Box::pin(patch_folder(
                 State(state.clone()),

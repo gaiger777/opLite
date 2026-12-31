@@ -67,6 +67,8 @@ const FIXTURES: Record<string, string> = {
     '{"enabled":true,"condition":{"kind":"ransomware_suspected"},"for_secs":300,"severity":"warning","targets":[],"repeat_secs":14400,"send_resolved":true}',
   remediation_waiting:
     '{"enabled":true,"condition":{"kind":"remediation_waiting"},"for_secs":300,"severity":"warning","targets":[],"repeat_secs":14400,"send_resolved":true}',
+  vm_trust_violated:
+    '{"enabled":true,"condition":{"kind":"vm_trust_violated"},"for_secs":300,"severity":"warning","targets":[],"repeat_secs":14400,"send_resolved":true}',
   recovery_check_failed:
     '{"enabled":true,"condition":{"kind":"recovery_check_failed"},"for_secs":300,"severity":"warning","targets":[],"repeat_secs":14400,"send_resolved":true}',
   recovery_proof_failed:

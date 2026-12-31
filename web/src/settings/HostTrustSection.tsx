@@ -86,6 +86,8 @@ export function HostTrustSection({
   const keysDirty = [...keys].sort().join() !== [...savedKeys].sort().join();
   const [error, setError] = useState<string | null>(null);
   const [untrusted, setUntrusted] = useState<{ name: string; reason: string }[] | null>(null);
+  // 신뢰된 호스트를 요구하는 VM이 있어 끄기가 거절됐다(계획 205): 그 VM의 수
+  const [required, setRequired] = useState<number | null>(null);
   const m = mode ?? savedMode;
   const text = pcrsText ?? savedPcrs;
   const pcrs = parsePcrs(text);
@@ -142,6 +144,8 @@ export function HostTrustSection({
         if (nodes) {
           // 신뢰되지 않은 노드에 VM이 돈다: 노드를 보이고 그래도 강제할지 묻는다
           setUntrusted(nodes);
+        } else if (err instanceof ApiError && err.code === "trust_required") {
+          setRequired(Number((err.details as { vms?: unknown } | undefined)?.vms ?? 0));
         } else {
           setError(settingsError(t, err));
         }
@@ -160,6 +164,12 @@ export function HostTrustSection({
   const off = !write || busy;
   const revision = settings.data.revision;
   const shownError = checked || pcrsText !== null ? invalid : null;
+  const force = async () => {
+    const latest = queryClient.getQueryData<Settings>(SETTINGS_KEY);
+    await send(latest?.revision ?? revision, true);
+    reset();
+    setError(null);
+  };
   return (
     <SettingsCard
       id="host-trust"
@@ -325,18 +335,21 @@ export function HostTrustSection({
         </SettingRow>
       )}
       <ConfirmDialog
+        open={required !== null}
+        onOpenChange={(open) => !open && setRequired(null)}
+        title={h("offTitle")}
+        description={h("offDescription", { count: required ?? 0 })}
+        confirmLabel={h("offConfirm")}
+        onConfirm={force}
+      />
+      <ConfirmDialog
         open={untrusted !== null}
         onOpenChange={(open) => !open && setUntrusted(null)}
         title={h("forceTitle")}
         description={h("forceDescription")}
         confirmLabel={h("force")}
         impact={(untrusted ?? []).map((n) => `${n.name}: ${n.reason}`)}
-        onConfirm={async () => {
-          const latest = queryClient.getQueryData<Settings>(SETTINGS_KEY);
-          await send(latest?.revision ?? revision, true);
-          reset();
-          setError(null);
-        }}
+        onConfirm={force}
       />
     </SettingsCard>
   );

@@ -409,6 +409,31 @@ it("says when the balancer does not move the VM", async () => {
   expect(screen.queryByText("Optimal placement", { selector: "dt" })).not.toBeInTheDocument();
 });
 
+it("says why a VM that requires a trusted host is not on one", async () => {
+  const node = { ...NODE, status: { ...NODE.status, features: ["trust-placement"] } };
+  mockLists({ vm: [web], node: [node] });
+  let trust: object = {
+    state: "violated",
+    requirement: { from: "folder", id: "f1", name: "team-a" },
+    node: "node-a",
+    reason: "PCR changed: 4",
+    blocked: "no node can take it",
+  };
+  server.use(http.get(apiUrl("/vms/:key/trust"), () => HttpResponse.json(trust)));
+  const { unmount } = renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
+  await waitFor(() => expect(summary("Trusted host")).toHaveTextContent("Violated"));
+  expect(summary("Trusted host")).toHaveTextContent("Set on folder team-a");
+  expect(summary("Trusted host")).toHaveTextContent("Host node-a is no longer trusted");
+  expect(summary("Trusted host")).toHaveTextContent("PCR changed: 4");
+  expect(summary("Trusted host")).toHaveTextContent("Cannot move: no node can take it");
+  unmount();
+  // 요구가 없으면 줄이 없다.
+  trust = { state: "not_required" };
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
+  expect(await screen.findByRole("heading", { name: "web" })).toBeInTheDocument();
+  expect(screen.queryByText("Trusted host", { selector: "dt" })).not.toBeInTheDocument();
+});
+
 it("shows the running hardware, what was added while running and what waits for a restart", async () => {
   const disks = [
     { volume: "web-root", bus: "virtio-blk" as const, boot_order: 1 },

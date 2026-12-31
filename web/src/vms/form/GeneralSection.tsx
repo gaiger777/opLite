@@ -17,6 +17,7 @@ import { CpuModelPicker } from "@/cpu/CpuModelPicker";
 import { folderPath, folderTree } from "@/folders/folders";
 import { coresFor, type OwnUse } from "@/numa/numa";
 import { NumaSection } from "@/numa/NumaSection";
+import { TRUST_PLACEMENT } from "@/nodes/trust";
 import { clusterHas } from "@/storage/san";
 import {
   defaultMachine,
@@ -135,6 +136,7 @@ export function GeneralSection({
   // 기밀 VM(계획 106)은 `host` 모델·q35·UEFI이고 핫플러그 상한·CPU 플래그를 쓰지 못한다 — 기밀을 끌 때까지 잠근다
   const cvm = values.confidential !== "";
   const reclaim = clusterHas(useList("node").data, "memory-reclaim");
+  const trustPlacement = clusterHas(useList("node").data, TRUST_PLACEMENT);
   const cvmTitle = cvm ? t("vmForm.confidentialLocked") : undefined;
   useEffect(() => {
     if (creating && !chose.current && clusterNow && values.model === "host" && !cvm) {
@@ -500,6 +502,28 @@ export function GeneralSection({
           {t("vmForm.pinnedHint")}
         </p>
       </div>
+      {(trustPlacement || values.trustedHost) && (
+        <div className="flex flex-col gap-1.5 sm:col-span-2">
+          <div className="flex items-center gap-2">
+            {/* 실행 중에도 바꿀 수 있다(장치 변화 없음). */}
+            <Switch
+              id="vm-trusted-host"
+              aria-describedby="vm-trusted-host-hint"
+              checked={values.trustedHost}
+              onCheckedChange={(trustedHost) => onChange({ trustedHost })}
+            />
+            <Label htmlFor="vm-trusted-host">{t("vmForm.trustedHost")}</Label>
+            <InfoButton
+              topic="vmForm.trustedHost"
+              label={t("vmForm.trustedHost")}
+              line={t("vmForm.trustedHostHint")}
+            />
+          </div>
+          <p id="vm-trusted-host-hint" className="text-xs text-muted-foreground">
+            {t("vmForm.trustedHostHint")}
+          </p>
+        </div>
+      )}
       <div className="flex flex-col gap-1.5 sm:col-span-2">
         <div className="flex items-center gap-2">
           {/* 켤 수 없어도 이미 켜진 HA는 끌 수 있다(실행 중이어도). */}

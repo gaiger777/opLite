@@ -1658,6 +1658,7 @@ impl Member {
             (ft, link, run)
         });
         reconciler_config.dhcp_wake = dhcp.as_ref().map(|_| dhcp_wake.clone());
+        reconciler_config.boot_id = crate::host::boot_id();
         reconciler_config.host_alloc = host_alloc.clone();
         reconciler_config.gpu_alloc = gpu_alloc.clone();
         reconciler_config.guest_tools = crate::guest_tools::find(&config.guest_tools_dir());

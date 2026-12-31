@@ -288,6 +288,12 @@ async fn probe_firewall(firewall: Arc<dyn Firewall>, tag: &str) -> Option<Arc<dy
     }
 }
 
+/// 이번 부팅의 id(계획 205). 커널이 켤 때마다 새로 정한다. Linux가 아니면 None.
+pub fn boot_id() -> Option<String> {
+    let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    Some(id.trim().to_string()).filter(|id| !id.is_empty())
+}
+
 /// 물리 메모리(MiB). 알 수 없으면 0이다.
 pub fn memory_mib() -> u64 {
     bytes().map_or(0, |b| b >> 20)

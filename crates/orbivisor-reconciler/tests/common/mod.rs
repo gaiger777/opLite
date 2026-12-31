@@ -57,6 +57,7 @@ pub fn config(node: Uuid) -> ReconcilerConfig {
         ha: None,
         firewall: None,
         ft: None,
+        boot_id: Some("boot-1".into()),
         replica_dir: "/nonexistent/opl-replicas".into(),
         host_alloc: Arc::new(orbivisor_reconciler::HostAllocator::new(node, None)),
         gpu_alloc: Arc::new(orbivisor_reconciler::GpuAllocator::new(node, "/")),

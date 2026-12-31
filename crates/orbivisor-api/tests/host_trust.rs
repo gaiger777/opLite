@@ -63,6 +63,7 @@ impl Tpm {
             at,
             identity: Some(self.identity()),
             activation: None,
+            boot_id: Some(BOOT.into()),
         }
     }
 
@@ -114,6 +115,9 @@ impl Tpm {
         hex(&plain[2..])
     }
 }
+
+/// 노드의 첫 부팅 id
+const BOOT: &str = "boot-1";
 
 /// P-256 기저점(비압축)
 const G: &str = "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5";
@@ -175,6 +179,7 @@ async fn tpm_node(env: &Env) {
         attest_ready: Some(true),
         ..Default::default()
     });
+    node.status.boot_id = Some(BOOT.into());
     env.cluster
         .update_status::<NodeSpec>(env.node, &node.status)
         .await
@@ -543,6 +548,217 @@ async fn enforce_keeps_vms_off_untrusted_nodes() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, vm) = admin.post("/vms", running("d", false)).await;
     assert_eq!(status, StatusCode::CREATED, "{vm}");
+}
+
+/// 노드를 승인해 신뢰되게 한다.
+async fn trusted(env: &Env, admin: &Client, ticker: &HostTrustTicker, tpm: &Tpm, at: i64) {
+    enroll(env, ticker, tpm, at).await;
+    let (status, view) = approve(admin, true).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+}
+
+async fn runs(env: &Env, name: &str) {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let phase = || {
+        let vm = env.cluster.get_by_name::<VmSpec>(name).unwrap().unwrap();
+        (vm.status.phase, vm.status.last_error)
+    };
+    while phase().0 != VmPhase::Running {
+        assert!(tokio::time::Instant::now() < deadline, "{:?}", phase());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn vm(name: &str, power: &str, trusted: bool) -> Value {
+    let mut req = vm_request(name);
+    req["spec"]["power"] = json!(power);
+    if trusted {
+        req["spec"]["placement"] = json!({ "trusted_host": true });
+    }
+    req
+}
+
+/// 계획 205: audit 모드에서도 요구가 있는 VM은 신뢰된 노드에만 놓고, 요구가 없는 VM은 그대로 놓는다. 모드가 off면 요구를 새로 켤 수
+/// 없고, 요구하는 VM이 있으면 끌 수 없다.
+#[tokio::test]
+async fn a_vm_that_requires_a_trusted_host_waits_for_one() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    tpm_node(&env).await;
+    let (status, err) = admin.post("/vms", vm("a", "running", true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{err}");
+    assert_eq!(err["code"], "host_trust_off", "{err}");
+
+    let (status, body) = set_mode(&admin, json!({ "mode": "audit" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let ticker = ticker(&env);
+    let base = now_ms();
+    assert!(ticker.tick_at(base).await);
+    let (status, body) = admin.post("/vms", vm("free", "running", false)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, err) = admin.post("/vms", vm("a", "running", true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{err}");
+    let why = err["details"]["nodes"]["node1"].as_str().unwrap();
+    assert!(
+        why.contains("node_untrusted: the VM requires a trusted host"),
+        "{err}"
+    );
+
+    trusted(&env, &admin, &ticker, &Tpm::new(), base).await;
+    let (status, body) = admin.post("/vms", vm("a", "running", true)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["spec"]["placement"]["trusted_host"], true, "{body}");
+    runs(&env, "a").await;
+    let (_, view) = admin.get("/vms/a/trust").await;
+    assert_eq!(view["state"], "met", "{view}");
+    assert_eq!(view["requirement"]["from"], "vm", "{view}");
+    let (_, view) = admin.get("/vms/free/trust").await;
+    assert_eq!(view["state"], "not_required", "{view}");
+
+    let (status, err) = set_mode(&admin, json!({ "mode": "off" })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{err}");
+    assert_eq!(err["code"], "trust_required", "{err}");
+    assert_eq!(err["details"]["vms"], 1, "{err}");
+    let (status, body) = set_mode(&admin, json!({ "mode": "off", "force": true })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, view) = admin.get("/vms/a/trust").await;
+    assert_eq!(view["state"], "violated", "{view}");
+    assert_eq!(view["reason"], "host trust is off", "{view}");
+}
+
+/// 계획 205: 승인을 거두면 요구하는 도는 VM만 위반이고, 갈 곳이 없으면 멈추지 않고 까닭을 말한다. 감사에 시작과 끝이 한 번씩 남는다.
+#[tokio::test]
+async fn revoking_trust_marks_the_running_vms_that_require_it() {
+    let (env, admin, ticker, base) = setup("audit").await;
+    trusted(&env, &admin, &ticker, &Tpm::new(), base).await;
+    for (name, need) in [("free", false), ("safe", true)] {
+        let (status, body) = admin.post("/vms", vm(name, "running", need)).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        runs(&env, name).await;
+    }
+    ticker.tick_at(base + MIN).await;
+    assert!(trust(&env).violating.is_empty());
+    assert_eq!(trust(&env).untrusted_since, None);
+
+    let (status, _) = admin.delete("/nodes/node1/trust/approve").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    ticker.tick_at(base + 2 * MIN).await;
+    ticker.tick_at(base + 3 * MIN).await;
+    let safe = env.cluster.get_by_name::<VmSpec>("safe").unwrap().unwrap();
+    assert_eq!(trust(&env).violating, [safe.id]);
+    assert_eq!(safe.status.phase, VmPhase::Running);
+    let (_, view) = admin.get("/vms/safe/trust").await;
+    assert_eq!(view["state"], "violated", "{view}");
+    assert_eq!(view["node"], "node1", "{view}");
+    assert!(view["reason"].as_str().unwrap().contains("unapproved"));
+    assert!(view["blocked"].as_str().unwrap().contains("no node can"));
+    trusted(&env, &admin, &ticker, &Tpm::new(), base + 4 * MIN).await;
+    ticker.tick_at(base + 5 * MIN).await;
+    assert!(trust(&env).violating.is_empty());
+    let (_, log) = admin.get("/audit?limit=200").await;
+    let count = |action: &str| {
+        let lines = log["entries"].as_array().unwrap().iter();
+        lines
+            .filter(|l| l["action"] == action && l["target"]["key"] == "safe")
+            .count()
+    };
+    assert_eq!(count("vm.trust_violated"), 1, "{log}");
+    assert_eq!(count("vm.trust_restored"), 1, "{log}");
+}
+
+/// 계획 205: 폴더의 요구는 하위 VM에 걸리고 VM에서 끌 수 없다. 끄려면 부모 쪽의 권한이 있어야 한다.
+#[tokio::test]
+async fn a_folder_requires_trusted_hosts_for_every_vm_below() {
+    let (env, admin, ticker, base) = setup("audit").await;
+    let folder = async |name: &str, parent: Option<&Value>, need: bool| {
+        let mut body = json!({ "name": name, "kind": "workspace", "trusted_hosts": need });
+        if let Some(p) = parent {
+            body["parent"] = p.clone();
+        }
+        let (status, f) = admin.post("/folders", body).await;
+        assert_eq!(status, StatusCode::CREATED, "{f}");
+        f["id"].clone()
+    };
+    let team = folder("team", None, true).await;
+    let web = folder("web", Some(&team), false).await;
+    let mut req = vm("a", "running", false);
+    req["spec"]["folder"] = web.clone();
+    let (status, err) = admin.post("/vms", req.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{err}");
+    let why = err["details"]["nodes"]["node1"].as_str().unwrap();
+    assert!(
+        why.contains("the folder \"team\" requires trusted hosts"),
+        "{err}"
+    );
+    trusted(&env, &admin, &ticker, &Tpm::new(), base).await;
+    let (status, body) = admin.post("/vms", req).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (_, view) = admin.get("/vms/a/trust").await;
+    assert_eq!(
+        view["requirement"],
+        json!({ "from": "folder", "id": team, "name": "team" })
+    );
+
+    // 폴더 안의 관리자는 위에서 정한 요구를 끄지 못한다.
+    let lead = env.user("lead", "none").await;
+    let (_, me) = admin.get("/users/lead").await;
+    let grant = json!({ "principal": { "type": "user", "id": me["id"] }, "role": { "type": "builtin", "role": "admin" },
+        "target": { "type": "folder", "id": team } });
+    let (status, body) = admin.post("/grants", grant).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let path = format!("/folders/{}", team.as_str().unwrap());
+    let off = json!({ "trusted_hosts": false });
+    let (status, err) = lead.patch(&path, off.clone(), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{err}");
+    let (status, body) = admin.patch(&path, off, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, view) = admin.get("/vms/a/trust").await;
+    assert_eq!(view["state"], "not_required", "{view}");
+}
+
+/// 계획 205: 노드가 다시 부팅하면 10분을 기다리지 않고 새로 묻고, 새 부팅의 quote가 확인될 때까지 그 노드를 믿지 않는다.
+#[tokio::test]
+async fn a_reboot_is_verified_before_the_node_is_trusted_again() {
+    let (env, admin, ticker, base) = setup("audit").await;
+    let tpm = Tpm::new();
+    trusted(&env, &admin, &ticker, &tpm, base).await;
+    ticker.tick_at(base + MIN).await;
+    assert_eq!(trust(&env).boot_id.as_deref(), Some(BOOT));
+    let asked = nonce(&env);
+    ticker.tick_at(base + 2 * MIN).await;
+    assert_eq!(
+        nonce(&env),
+        asked,
+        "the same boot is asked every 10 minutes"
+    );
+
+    let mut node = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    node.status.boot_id = Some("boot-2".into());
+    let status = &node.status;
+    (env.cluster
+        .update_status::<NodeSpec>(env.node, status)
+        .await)
+        .unwrap();
+    ticker.tick_at(base + 3 * MIN).await;
+    let again = nonce(&env);
+    assert_ne!(again, asked, "a new boot is asked at once");
+    ticker.tick_at(base + 3 * MIN + 1).await;
+    assert_eq!(nonce(&env), again, "asked once");
+    assert_eq!(trust(&env).verdict, TrustVerdict::Trusted);
+    let (status, err) = admin.post("/vms", vm("a", "running", true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{err}");
+    assert!(
+        err.to_string().contains("has not verified this boot"),
+        "{err}"
+    );
+
+    let mut att = tpm.quote(&again, &pcrs(None), base + 4 * MIN);
+    att.boot_id = Some("boot-2".into());
+    answer(&env, att).await;
+    ticker.tick_at(base + 4 * MIN).await;
+    assert_eq!(trust(&env).boot_id.as_deref(), Some("boot-2"));
+    let (status, body) = admin.post("/vms", vm("a", "running", true)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
 }
 
 /// 보안 기준 점검의 `node-trust`는 판정을 따른다(모드 off면 모름).
@@ -1070,6 +1286,7 @@ impl orbivisor_peer::ExecLogSource for FakeLog {
                     at: 1,
                     identity: None,
                     activation: None,
+                    boot_id: None,
                 }
             });
             let log = [&k.log[..], &k.late].concat();

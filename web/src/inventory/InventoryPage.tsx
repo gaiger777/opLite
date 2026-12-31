@@ -26,7 +26,11 @@ import { MoveDialog, type MoveItem } from "@/folders/MoveDialog";
 import { AddResourcesDialog } from "@/inventory/AddResourcesDialog";
 import { useFolderCounts, useFolderGrantCounts, useInventorySearch } from "@/inventory/api";
 import { ContentsPane, folderHref, HeadActions, KIND_ICON } from "@/inventory/ContentsPane";
-import { ConvertFolderDialog, MoveFolderDialog } from "@/inventory/FolderActions";
+import {
+  ConvertFolderDialog,
+  MoveFolderDialog,
+  TrustFolderDialog,
+} from "@/inventory/FolderActions";
 import { type DragItems, InventoryTree } from "@/inventory/InventoryTree";
 import {
   accepts,
@@ -43,6 +47,8 @@ import {
   visibleFolder,
 } from "@/inventory/model";
 import { hasQuota, type SideTab, SidePanel } from "@/inventory/SidePanel";
+import { TRUST_PLACEMENT } from "@/nodes/trust";
+import { clusterHas } from "@/storage/san";
 
 /** grant가 직접 걸린 폴더(트리의 방패). `permission.modify`가 어디든 있는 사람만 grant 목록을 읽는다. */
 function useShields(enabled: boolean): ReadonlySet<string> {
@@ -148,7 +154,7 @@ function TreePane({
   );
 }
 
-type Dialog = "add" | "rename" | "convert" | "moveFolder" | "quota" | "delete" | null;
+type Dialog = "add" | "rename" | "convert" | "moveFolder" | "quota" | "trust" | "delete" | null;
 
 /**
  * 통합 폴더 화면 `/inventory`(계획 83 설계 §4): 왼쪽 트리(네 종류, 거르기·찾기·개수), 가운데 고른 폴더의 하위 폴더 +
@@ -160,6 +166,7 @@ export function InventoryPage() {
   const perms = usePermissions();
   const navigate = useNavigate();
   const folders = useList("folder");
+  const trustPlacement = clusterHas(useList("node").data, TRUST_PLACEMENT);
   const inv = useMemo(() => buildInventory(folders.data), [folders.data]);
   const counts = useFolderCounts();
   const [params, setParams] = useSearchParams();
@@ -242,15 +249,21 @@ export function InventoryPage() {
     folder !== undefined &&
     hasQuota(folder.spec.kind) &&
     perms.has("inventory.quota", parentTarget);
+  // 신뢰된 호스트 요구(계획 205)는 VM을 담는 폴더에만, 부모 쪽의 권한으로 바꾼다.
+  const canTrust =
+    folder !== undefined &&
+    (folder.spec.kind === "vm" || folder.spec.kind === "workspace") &&
+    perms.has("inventory.folder", parentTarget) &&
+    (trustPlacement || folder.spec.trusted_hosts === true);
 
-  const menu = folder && (canFolder || canQuota || createHere.length > 0) && (
+  const menu = folder && (canFolder || canQuota || canTrust || createHere.length > 0) && (
     <>
       {createHere.map((c) => (
         <DropdownMenuItem key={c.key} asChild>
           <Link to={c.to}>{t(`inventory.createHere.${c.key}`)}</Link>
         </DropdownMenuItem>
       ))}
-      {createHere.length > 0 && (canFolder || canQuota) && <DropdownMenuSeparator />}
+      {createHere.length > 0 && (canFolder || canQuota || canTrust) && <DropdownMenuSeparator />}
       {canFolder && (
         <DropdownMenuItem onSelect={() => setDialog("rename")}>
           {t("folders.rename")}
@@ -269,6 +282,11 @@ export function InventoryPage() {
       {canQuota && (
         <DropdownMenuItem onSelect={() => setDialog("quota")}>
           {t("folders.setQuota")}
+        </DropdownMenuItem>
+      )}
+      {canTrust && (
+        <DropdownMenuItem onSelect={() => setDialog("trust")}>
+          {t(folder.spec.trusted_hosts ? "inventory.trustOff" : "inventory.trustOn")}
         </DropdownMenuItem>
       )}
       {canFolder && (
@@ -415,6 +433,9 @@ export function InventoryPage() {
       )}
       {dialog === "moveFolder" && folder && (
         <MoveFolderDialog inv={inv} folder={folder} onClose={() => setDialog(null)} />
+      )}
+      {dialog === "trust" && folder && (
+        <TrustFolderDialog inv={inv} folder={folder} onClose={() => setDialog(null)} />
       )}
       {dialog === "quota" &&
         folder &&

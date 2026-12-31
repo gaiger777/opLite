@@ -634,6 +634,7 @@ async fn top_level_workspaces_and_folders_do_not_share_names() {
             kind: orbivisor_types::folder::FolderKind::Workspace,
             parent: None,
             quota: None,
+            trusted_hosts: false,
         },
     );
     f.id = id;

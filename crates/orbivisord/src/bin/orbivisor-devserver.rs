@@ -327,6 +327,7 @@ fn reconciler_config(node: Uuid) -> ReconcilerConfig {
         free_page_reporting: false,
         keys: None,
         dhcp_wake: None,
+        boot_id: Some("dev".into()),
     }
 }
 

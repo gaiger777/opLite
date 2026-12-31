@@ -83,6 +83,35 @@ it("sends the mode and PCRs, and forces enforce after showing the untrusted node
   await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
 });
 
+// 계획 205: 신뢰된 호스트를 요구하는 VM이 있으면 끄기 전에 묻는다
+it("asks before turning host trust off while VMs require a trusted host", async () => {
+  mockLists({ node: [node("node-a")] });
+  const sent: { host_trust: { force?: boolean } }[] = [];
+  const on = { ...SETTINGS, spec: { ...SETTINGS.spec, host_trust: { mode: "audit", pcrs: [0] } } };
+  server.use(
+    http.get(apiUrl("/settings"), () => HttpResponse.json(on)),
+    http.patch(apiUrl("/settings"), async ({ request }) => {
+      const body = (await request.json()) as { host_trust: { force?: boolean } };
+      sent.push(body);
+      return body.host_trust.force
+        ? HttpResponse.json({ ...SETTINGS, revision: 4 })
+        : HttpResponse.json(
+            { code: "trust_required", message: "2 VMs require it", details: { vms: 2 } },
+            { status: 409 },
+          );
+    }),
+  );
+  renderPage(<SettingsPage />, { path: "/settings/hardening" });
+  const user = userEvent.setup();
+  const card = await screen.findByRole("region", { name: "Host trust" });
+  await user.click(within(card).getByRole("radio", { name: /^Off/ }));
+  await saveAll();
+  const dialog = await screen.findByRole("alertdialog", { name: "Turn host trust off anyway?" });
+  expect(dialog).toHaveTextContent("2 VMs require a trusted host.");
+  await user.click(within(dialog).getByRole("button", { name: "Turn off anyway" }));
+  await waitFor(() => expect(sent.map((s) => s.host_trust.force)).toEqual([undefined, true]));
+});
+
 // 계획 168: 제조사 CA와 필수. CA가 없으면 필수를 켤 수 없고, 바꾼 칸만 보낸다
 it("sends the TPM maker CAs and requires a verified maker", async () => {
   mockLists({ node: [node("node-a")] });

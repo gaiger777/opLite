@@ -8,6 +8,7 @@ import {
   type CdromRow,
   gibToBytes,
   haUnavailable,
+  keepUnedited,
   tcMissing,
   toSpec,
   validate,
@@ -74,6 +75,14 @@ it("round-trips a VM through the form", () => {
   });
   expect(fromVm(pinned).pinned).toBe(true);
   expect(toSpec(fromVm(pinned), "running").placement).toEqual({ pinned: true });
+  // 신뢰된 호스트 요구(계획 205)도 같은 칸에 있고, 끄면 저장하지 않는다.
+  const trusted = { pinned: true, trusted_host: true };
+  const both = vm("both", "running", {
+    spec: { ...vm("both", "running").spec, placement: trusted },
+  });
+  expect(toSpec(fromVm(both), "running").placement).toEqual(trusted);
+  const off = toSpec({ ...fromVm(both), trustedHost: false }, "running");
+  expect(keepUnedited(both.spec, off).placement).toEqual({ pinned: true });
   expect(toSpec(fromVm(plain), "stopped")).not.toHaveProperty("placement");
   // 강화 VM(계획 104)은 고치기에서도 남는다. 강화가 아니면 `hardened`를 보내지 않는다.
   const hardened = vm("h", "stopped", {

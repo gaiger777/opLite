@@ -644,6 +644,7 @@ async fn the_evaluator_follows_commits() {
         kind: FolderKind::Vm,
         parent: None,
         quota: None,
+        trusted_hosts: false,
     });
     let b = named(FolderSpec {
         name: "b".into(),

@@ -3134,6 +3134,9 @@ struct VmCreate {
     /// 최적 배치가 이동하지 않는다(HA 복구·비우기·수동 마이그레이션은 그대로).
     #[arg(long)]
     pinned: bool,
+    /// 신뢰된 호스트에서만 시작한다(계획 205). 호스트가 신뢰를 잃으면 신뢰된 호스트로 이동한다. 호스트 신뢰가 활성화되어 있어야 한다.
+    #[arg(long)]
+    trusted_host: bool,
     #[command(flatten)]
     gpu: crate::gpu::VmGpuArgs,
     /// 암호화 VM으로(계획 103 — vTPM까지 암호화, `--disk`는 모두 암호화 볼륨이어야 한다: `volume create --encrypt`)
@@ -3731,7 +3734,7 @@ fn nic_body(nic: &NicArg) -> Value {
 #[derive(Args)]
 #[command(group(ArgGroup::new("change").required(true).multiple(true).args([
     "ha", "no_ha", "ha_state", "ha_group", "max_restart", "max_relocate", "ha_priority",
-    "guest_watch", "guest_watch_mode", "no_guest_watch", "pinned", "no_pinned", "sockets", "cores", "memory",
+    "guest_watch", "guest_watch_mode", "no_guest_watch", "pinned", "no_pinned", "trusted_host", "sockets", "cores", "memory",
     "max_vcpus", "no_max_vcpus", "max_memory", "no_max_memory", "memory_guarantee",
     "no_memory_guarantee", "replicate", "no_replicate", "boot",
     "cloud_init", "ci_hostname", "ci_user", "ci_password_file", "ci_password_prompt",
@@ -3763,6 +3766,9 @@ struct VmSet {
     /// 최적 배치가 다시 이동할 수 있다.
     #[arg(long, conflicts_with = "pinned")]
     no_pinned: bool,
+    /// 신뢰된 호스트에서만 시작할지(계획 205). 실행 중이어도 되며, 지금 호스트가 신뢰되지 않으면 신뢰된 호스트로 이동한다.
+    #[arg(long, value_name = "true|false")]
+    trusted_host: Option<bool>,
     #[command(flatten)]
     gpu: crate::gpu::VmGpuArgs,
     /// GPU 요청을 모두 제거한다(실행 중이면 다음 시작 때 적용).
@@ -3872,6 +3878,7 @@ impl VmSet {
         self.changes_ha()
             || self.pinned
             || self.no_pinned
+            || self.trusted_host.is_some()
             || self.changes_replication()
             || self.changes_hardware()
             || self.boot.is_some()
@@ -3911,13 +3918,20 @@ fn vm_set_spec(current: &Value, args: &VmSet) -> Value {
         current["spec"]["ha"].clone()
     };
     let mut body = spec_update(current, "ha", ha);
-    // 고정만 바꾸고 노드 그룹(`placement.node_group`)은 그대로 둔다.
-    if args.pinned || args.no_pinned {
+    // 준 것만 바꾸고 노드 그룹(`placement.node_group`)은 그대로 둔다.
+    if args.pinned || args.no_pinned || args.trusted_host.is_some() {
         let mut placement = body["spec"]["placement"]
             .as_object()
             .cloned()
             .unwrap_or_default();
-        placement.insert("pinned".into(), json!(args.pinned));
+        if args.pinned || args.no_pinned {
+            placement.insert("pinned".into(), json!(args.pinned));
+        }
+        match args.trusted_host {
+            Some(true) => drop(placement.insert("trusted_host".into(), json!(true))),
+            Some(false) => drop(placement.remove("trusted_host")),
+            None => {}
+        }
         crate::gpu::set_placement(&mut body["spec"], placement);
     }
     args.gpu.apply(&mut body["spec"]);
@@ -12449,6 +12463,26 @@ fn nic_ip_lines(vm: &Value, now_ms: u64) -> Vec<String> {
         .collect()
 }
 
+/// `GET /vms/{key}/trust`의 한 줄. 신뢰된 호스트를 요구하지 않으면 없다.
+fn trust_line(trust: &Value) -> Option<String> {
+    let from = &trust["requirement"];
+    let from = match from["from"].as_str()? {
+        "folder" => format!("folder {}", cell(&from["name"])),
+        other => other.to_owned(),
+    };
+    let mut line = format!(
+        "trusted host: required by {from}, {}",
+        cell(&trust["state"])
+    );
+    if let Some(reason) = trust["reason"].as_str() {
+        line += &format!(" (node {}: {reason})", cell(&trust["node"]));
+    }
+    if let Some(blocked) = trust["blocked"].as_str() {
+        line += &format!("; cannot move: {blocked}");
+    }
+    Some(line)
+}
+
 async fn vm_get(
     client: &Client,
     vm: &str,
@@ -12474,6 +12508,14 @@ async fn vm_get(
             .chain(nic_qos_lines(&vm))
             .chain(nic_queue_lines(&vm))
             .chain(nic_allowed_lines(&vm))
+        {
+            writeln!(err, "{line}")?;
+        }
+        // 요구는 폴더에서도 온다(계획 205). 이 자리를 모르는 옛 서버면 줄이 없다.
+        if let Ok(trust) = client
+            .get(&format!("/vms/{}/trust", cell(&vm["name"])))
+            .await
+            && let Some(line) = trust_line(&trust)
         {
             writeln!(err, "{line}")?;
         }
@@ -12624,6 +12666,9 @@ async fn vm(
             if args.pinned {
                 body["spec"]["placement"] = json!({ "pinned": true });
             }
+            if args.trusted_host {
+                body["spec"]["placement"]["trusted_host"] = json!(true);
+            }
             args.gpu.apply(&mut body["spec"]);
             args.encrypt.apply(&mut body["spec"]);
             if let Some(f) = &args.folder
@@ -12773,6 +12818,14 @@ async fn vm(
             }
             if args.no_pinned {
                 writeln!(out, "vm {}: not pinned", args.vm)?;
+            }
+            if let Some(on) = args.trusted_host {
+                let what = if on {
+                    "requires a trusted host"
+                } else {
+                    "runs on any host"
+                };
+                writeln!(out, "vm {}: {what}", args.vm)?;
             }
             if !args.replicate.is_empty() {
                 let names: Vec<&str> = args.replicate.iter().map(|t| t.node.as_str()).collect();
@@ -15428,6 +15481,16 @@ mod tests {
         replication_set(&mut body, None, args.no_replicate);
         assert_eq!(body["spec"], json!({ "ha": true }));
 
+        // 신뢰된 호스트 요구(계획 205)는 다른 배치 옵션을 건드리지 않는다.
+        let pinned = json!({ "spec": { "placement": { "pinned": true } } });
+        let on = vm_set_spec(&pinned, &vm_set(&["--trusted-host", "true"]));
+        assert_eq!(
+            on["spec"]["placement"],
+            json!({ "pinned": true, "trusted_host": true })
+        );
+        let off = vm_set_spec(&on, &vm_set(&["--trusted-host", "false"]));
+        assert_eq!(off["spec"]["placement"], json!({ "pinned": true }));
+
         // 복제를 바꾸지 않으면 그대로다.
         let mut body = vm_set_spec(&vm, &vm_set(&["--pinned"]));
         replication_set(&mut body, None, false);
@@ -15799,6 +15862,24 @@ mod tests {
             .await
             .unwrap();
         assert!(err.is_empty());
+    }
+
+    #[test]
+    fn a_trust_requirement_is_one_line() {
+        assert_eq!(trust_line(&json!({ "state": "not_required" })), None);
+        let violated = json!({
+            "state": "violated", "node": "svc01", "reason": "PCR 4 changed", "blocked": "no node",
+            "requirement": { "from": "folder", "id": "f", "name": "team" },
+        });
+        assert_eq!(
+            trust_line(&violated).unwrap(),
+            "trusted host: required by folder team, violated (node svc01: PCR 4 changed); cannot move: no node"
+        );
+        let met = json!({ "state": "met", "requirement": { "from": "vm" } });
+        assert_eq!(
+            trust_line(&met).unwrap(),
+            "trusted host: required by vm, met"
+        );
     }
 
     /// 계획 59 명령의 인자: 미리 채우기, `--reset-uefi-vars`는 `--secure-boot`과 함께, `vm guest`의 VM과 하위 명령,

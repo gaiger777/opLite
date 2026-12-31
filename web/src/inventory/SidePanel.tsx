@@ -136,6 +136,9 @@ function SummaryTab({
       ? ([
           [t("inventory.pathLabel"), pathOf(inv, id)],
           [t("inventory.kind"), t(`inventory.folderKind.${folder.spec.kind}`)],
+          ...(folder.spec.trusted_hosts
+            ? [[t("inventory.trustedHosts"), t("inventory.trustRequired")]]
+            : []),
         ] as [string, React.ReactNode][])
       : []),
     ...ITEM_KINDS.map(
