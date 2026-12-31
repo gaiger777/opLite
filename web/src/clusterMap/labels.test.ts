@@ -72,6 +72,22 @@ it("names nodes, tiles and arrows for screen readers in English", () => {
   expect(labels.get(`move:${vmId(1)}`)).toBe("web → n5 · 62%");
 });
 
+it("names the standby of a fault tolerant VM and counts it on its node", () => {
+  const web = mapVm(1, "web", n3.id, "running", {
+    status: {
+      ft: { epoch: 1, state: { kind: "protected" }, secondary: n5.id, replicas: [] } as never,
+    },
+  });
+  const model = toModel({ nodes: [n3, n5], vms: [web] });
+  const scene = layoutCluster(model);
+  const en = mapLabels(i18n.getFixedT("en"), model, scene);
+  expect(en.get(`copy:${web.id}`)).toBe("Standby of VM web (FT), node n5, active on n3");
+  expect(en.get(`node:${n5.id}`)).toContain("no VMs, 1 FT standby");
+  const ko = mapLabels(i18n.getFixedT("ko"), model, scene);
+  expect(ko.get(`copy:${web.id}`)).toBe("VM web의 대기 VM(FT), 노드 n5, 활성 노드 n3");
+  expect(ko.get(`node:${n5.id}`)).toContain("FT 대기 1");
+});
+
 it("names the same things in Korean", () => {
   const model = toModel(input());
   const scene = layoutCluster(model);

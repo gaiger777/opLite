@@ -1809,6 +1809,7 @@
       "header": "Fault tolerance",
       "primary": "Active",
       "secondary": "Standby",
+      "pair": "Active {{active}} · Standby {{standby}}",
       "state": {
         "unprotected": "Not protected",
         "seeding": "Making the standby",
@@ -8110,6 +8111,8 @@
     "nodeCounts": "Running {{running}} · Stopped {{stopped}} · Failed {{failed}}",
     "nodeRowName": "Node {{node}}",
     "nodeNoVms": "No VMs",
+    "nodeStandby": "Standby {{n}}",
+    "ftCopy": "Takes over without a reboot if the active node {{node}} fails.",
     "nodeCapacity": "Node capacity",
     "nodeAllocatable": "Allocatable · {{sub}}",
     "nodeOn": "({{on}} running)",

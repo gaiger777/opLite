@@ -1809,6 +1809,7 @@
       "header": "이중화(FT)",
       "primary": "활성",
       "secondary": "대기",
+      "pair": "활성 {{active}} · 대기 {{standby}}",
       "state": {
         "unprotected": "보호 안 됨",
         "seeding": "이중화 구성 중",
@@ -8110,6 +8111,8 @@
     "nodeCounts": "실행 {{running}} · 정지 {{stopped}} · 실패 {{failed}}",
     "nodeRowName": "{{node}} 노드",
     "nodeNoVms": "VM 없음",
+    "nodeStandby": "대기 {{n}}",
+    "ftCopy": "활성 노드 {{node}}에 장애가 발생하면 재부팅 없이 실행을 이어받습니다.",
     "nodeCapacity": "노드 전체 용량",
     "nodeAllocatable": "할당 가능 · {{sub}}",
     "nodeOn": "(실행 {{on}})",

@@ -7,6 +7,7 @@ import { type MapRail, type NodeNet, physicalLayer } from "@/clusterMap/network"
 import { hardwareOf, type HwStatus } from "@/hardware/model";
 import type { PhysicalTopology } from "@/physical/api";
 import { migrationPercent } from "@/tasks/tasks";
+import { ftCopyNode } from "@/vms/ft/model";
 
 export type TaskProgress = components["schemas"]["TaskProgress"];
 export type Severity = AlertView["severity"];
@@ -128,6 +129,8 @@ export interface MapVm {
   violations: number;
   /** 진행 중 마이그레이션(대상 노드·Task) */
   migration: { to: string; task: string } | null;
+  /** 무중단 이중화의 대기 VM이 도는 노드(짝이 돌 때만) */
+  copy: string | null;
 }
 
 /** 화살표 하나: 진행 중 마이그레이션, 최적 배치 추천, 실시간 작업(계획 133 — HA 복구·검사 대응·배치 실행의 옮기기) */
@@ -359,6 +362,7 @@ export function toModel(input: MapInput): ClusterModel {
     const m = vm.status.migration;
     const migration =
       m && node && known.has(m.node) && m.node !== node ? { to: m.node, task: m.task } : null;
+    const copy = ftCopyNode(vm);
     vms.push({
       id: vm.id,
       name: vm.name,
@@ -367,6 +371,7 @@ export function toModel(input: MapInput): ClusterModel {
       ha: isHa(vm),
       violations: vm.status.rule_violations?.length ?? 0,
       migration,
+      copy: copy && copy !== node && known.has(copy) ? copy : null,
     });
     if (migration && node) {
       bump(outgoing, node);

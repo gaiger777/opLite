@@ -3,7 +3,7 @@
 import type { BarTone, TileTone } from "@/clusterMap/layout";
 import type { Heat, PoolTone, Severity, Uplink } from "@/clusterMap/model";
 
-/** VM 타일·요약 막대(§7.2). 옮기는 중·유령은 테두리로 그린다(`TILE_STROKE`). */
+/** VM 타일·요약 막대(§7.2). 옮기는 중·유령·이중화의 대기 VM은 테두리로 그린다(`TILE_STROKE`). */
 export const TILE_COLOR: Record<TileTone | BarTone, string> = {
   running: "var(--success)",
   stopped: "var(--muted-foreground)",
@@ -12,15 +12,17 @@ export const TILE_COLOR: Record<TileTone | BarTone, string> = {
   migrating: "color-mix(in oklab, var(--info) 22%, var(--card))",
   more: "color-mix(in oklab, var(--muted-foreground) 75%, var(--card))",
   hidden: "color-mix(in oklab, var(--muted-foreground) 75%, var(--card))",
+  copy: "color-mix(in oklab, var(--success) 18%, var(--card))",
   ghost: "none",
   // 꺼진 VM 덩어리(계획 77-8): 꺼짐 색을 옅게 — 글이 그 위에 올라간다
   fold: "color-mix(in oklab, var(--muted-foreground) 45%, var(--card))",
 };
 
-/** 테두리만 그리는 타일(옮기는 중의 원본 자리, 대상의 유령) */
+/** 테두리로 그리는 타일(옮기는 중의 원본 자리, 대상의 유령, 이중화의 대기 VM) */
 export const TILE_STROKE: Partial<Record<TileTone, string>> = {
   migrating: "var(--info)",
   ghost: "var(--info)",
+  copy: "var(--success)",
 };
 
 /** 블록 윗면의 부하 열 색(§7.1). `unknown`은 빗금 무늬(그리는 쪽의 `pattern`). */

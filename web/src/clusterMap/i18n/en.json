@@ -37,6 +37,10 @@
       "movingPct": "moving to {{node}} {{progress}}%",
       "stale": "node offline, last known place",
       "ghost": "VM {{name}} arriving from {{node}}",
+      "copy": "Standby of VM {{name}} (FT), node {{node}}, active on {{active}}",
+      "copyOf": "Standby (FT) · active on {{node}}",
+      "copies_one": "{{count}} FT standby",
+      "copies_other": "{{count}} FT standbys",
       "more_one": "{{count}} more VM on {{node}}",
       "more_other": "{{count}} more VMs on {{node}}",
       "hidden_one": "{{count}} VM on {{node}} you can't see",
@@ -130,6 +134,7 @@
     "legend": {
       "busy": "Starting or stopping",
       "ghost": "Arriving",
+      "copy": "Standby VM (FT)",
       "cool": "Load under 70%",
       "warm": "Load 70–90%",
       "hot": "Load 90% or more",

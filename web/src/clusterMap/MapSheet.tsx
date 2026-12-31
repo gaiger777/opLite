@@ -39,6 +39,7 @@ import { moveReasonText, PLACEMENT_KEY } from "@/placement/balance";
 import { migrationStageText, trackTask } from "@/tasks/tasks";
 import { moveAvailability } from "@/vms/actions";
 import { useVmActionHost } from "@/vms/actionHost";
+import { ftCopyNode } from "@/vms/ft/model";
 import { localDisks } from "@/vms/migrate";
 import { VmMenu } from "@/vms/VmMenu";
 import { VmPeek } from "@/vms/VmPeek";
@@ -63,14 +64,22 @@ function phaseTone(vm: Vm) {
   return PHASE_TONE[vm.status.phase as keyof typeof PHASE_TONE] ?? "info";
 }
 
-/** VM 목록(실패 먼저, 그다음 이름 순). 누르면 그 VM의 서랍. */
-function VmList({ vms, onPick }: { vms: readonly Vm[]; onPick(vm: Vm): void }) {
+/** VM 목록(실패 먼저, 그다음 이름 순, 끝에 무중단 이중화의 대기 VM). 누르면 그 VM의 서랍. */
+function VmList({
+  vms,
+  copies = [],
+  onPick,
+}: {
+  vms: readonly Vm[];
+  copies?: readonly Vm[];
+  onPick(vm: Vm): void;
+}) {
   const { t } = useTranslation();
   const sorted = [...vms].sort(
     (a, b) =>
       Number(b.status.phase === "failed") - Number(a.status.phase === "failed") || byName(a, b),
   );
-  if (sorted.length === 0) {
+  if (sorted.length + copies.length === 0) {
     return <p className="px-4 text-sm text-muted-foreground">{t("clusterMap.label.noVms")}</p>;
   }
   return (
@@ -81,6 +90,16 @@ function VmList({ vms, onPick }: { vms: readonly Vm[]; onPick(vm: Vm): void }) {
             {vm.name}
           </Button>
           <StatusChip tone={phaseTone(vm)}>{t(`vms.phase.${vm.status.phase}`)}</StatusChip>
+        </li>
+      ))}
+      {copies.map((vm) => (
+        <li key={`copy:${vm.id}`} className="flex items-center justify-between gap-2">
+          <Button variant="link" size="sm" className="h-auto p-0" onClick={() => onPick(vm)}>
+            {vm.name}
+          </Button>
+          <span title={t("vms.ftList.about")}>
+            <StatusChip tone="neutral">{t("vms.ftList.secondary")}</StatusChip>
+          </span>
         </li>
       ))}
     </ul>
@@ -165,6 +184,7 @@ function NodeAlerts({ node }: { node: Node }) {
 function NodeSheet({
   node,
   vms,
+  copies,
   moves,
   nodeName,
   actions,
@@ -173,6 +193,8 @@ function NodeSheet({
 }: {
   node: Node;
   vms: readonly Vm[];
+  /** 이 노드에 대기하는 이중화 VM */
+  copies: readonly Vm[];
   /** 이 노드에서 나가거나 들어오는 화살표(그림에 그린 것) — 키보드·화면 읽기로 화살표 서랍에 닿는 길 */
   moves: readonly MapLink[];
   nodeName(key: string): string;
@@ -214,7 +236,7 @@ function NodeSheet({
       <h3 className="px-4 pt-2 text-sm font-medium">
         {t("clusterMap.sheet.nodeVms", { name: node.name })}
       </h3>
-      <VmList vms={vms} onPick={onPick} />
+      <VmList vms={vms} copies={copies} onPick={onPick} />
       {moves.length > 0 && (
         <>
           <h3 className="px-4 pt-2 text-sm font-medium">{t("clusterMap.moves")}</h3>
@@ -241,16 +263,18 @@ function NodeSheet({
 function VmsSheet({
   title,
   vms,
+  copies,
   onPick,
 }: {
   title: string;
   vms: readonly Vm[];
+  copies: readonly Vm[];
   onPick(vm: Vm): void;
 }) {
   const { t } = useTranslation();
   const [filter, setFilter] = useState("");
   const id = useId();
-  const shown = vms.filter((vm) => vm.name.toLowerCase().includes(filter.trim().toLowerCase()));
+  const match = (vm: Vm) => vm.name.toLowerCase().includes(filter.trim().toLowerCase());
   return (
     <>
       <SheetHeader>
@@ -267,7 +291,7 @@ function VmsSheet({
           onChange={(e) => setFilter(e.target.value)}
         />
       </div>
-      <VmList vms={shown} onPick={onPick} />
+      <VmList vms={vms.filter(match)} copies={copies.filter(match)} onPick={onPick} />
     </>
   );
 }
@@ -418,6 +442,7 @@ export function MapSheet({
   // 그림과 같은 자리 규칙(`placeOf` — 모르는 노드의 `status.node`는 `spec.node`로)
   const onNode = (id: string | null) =>
     vms.filter((vm) => !vm.spec.template && placeOf(vm, known) === id);
+  const copiesOn = (id: string | null) => vms.filter((vm) => id !== null && ftCopyNode(vm) === id);
   const linkName = (key: string) => nodeName(key.replace(/^node:/, ""));
   let body: React.ReactNode = null;
   if (target?.kind === "node") {
@@ -426,6 +451,7 @@ export function MapSheet({
       <NodeSheet
         node={node}
         vms={onNode(node.id)}
+        copies={copiesOn(node.id)}
         moves={links.filter((l) => l.ends.includes(`node:${node.id}`))}
         nodeName={linkName}
         actions={actions}
@@ -446,6 +472,7 @@ export function MapSheet({
             : t("clusterMap.sheet.nodeVms", { name: nodeName(target.node) })
         }
         vms={list}
+        copies={copiesOn(target.node)}
         onPick={pick}
       />
     );

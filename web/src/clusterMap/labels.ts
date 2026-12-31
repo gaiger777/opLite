@@ -160,14 +160,15 @@ function railText(t: Translate, rail: RailItem): string {
 function vmsText(t: Translate, item: NodeItem): string {
   const c = item.counts;
   const total = c.running + c.stopped + c.failed + c.busy;
+  const copies = item.copies > 0 ? `, ${t(`${L}.copies`, { count: item.copies })}` : "";
   if (total === 0) {
-    return t(`${L}.noVms`);
+    return t(`${L}.noVms`) + copies;
   }
   const detail = (["running", "busy", "failed", "stopped"] as const)
     .filter((k) => c[k] > 0)
     .map((k) => t(`${L}.count.${k}`, { count: c[k] }))
     .join(", ");
-  return t(`${L}.vms`, { count: total, detail });
+  return t(`${L}.vms`, { count: total, detail }) + copies;
 }
 
 function vmText(
@@ -221,7 +222,7 @@ export function linkText(t: Translate, link: MapLink, nodeName: (key: string) =>
     : t(`${L}.migration`, { vm: link.vmName, to });
 }
 
-/** 열쇠(노드 `node:`·`unplaced`, 타일 `vm:`·`more:`·`hidden:`·`ghost:`, 화살표) → 화면 읽기 이름 */
+/** 열쇠(노드 `node:`·`unplaced`, 타일 `vm:`·`more:`·`hidden:`·`ghost:`·`copy:`, 화살표) → 화면 읽기 이름 */
 export function mapLabels(t: Translate, model: ClusterModel, scene: MapScene): Map<string, string> {
   const nodes = new Map(model.nodes.map((n) => [n.id, n]));
   const vms = new Map(model.vms.map((v) => [v.id, v]));
@@ -256,6 +257,20 @@ export function mapLabels(t: Translate, model: ClusterModel, scene: MapScene): M
             out.set(
               cell.key,
               t(`${L}.ghost`, { name: vm.name, node: vm.node ? nameOf(vm.node) : "" }),
+            );
+          }
+          break;
+        }
+        case "copy": {
+          const vm = vms.get(cell.vm!);
+          if (vm) {
+            out.set(
+              cell.key,
+              t(`${L}.copy`, {
+                name: vm.name,
+                node: item.name,
+                active: vm.node ? nameOf(vm.node) : "—",
+              }),
             );
           }
           break;

@@ -32,6 +32,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { usage as placedOn } from "@/dashboard/CapacityWidget";
 import { ChartRange, RefreshNote } from "@/dashboard/ChartRange";
+import { FtCopyCard, FtCopyRow } from "@/dashboard/FtCopyRow";
 import { NetText } from "@/dashboard/NetText";
 import { AllocValue } from "@/dashboard/MeterFacts";
 import { AllocHelp, definedOf } from "@/dashboard/ResourcesWidget";
@@ -73,6 +74,7 @@ import {
   vmDisks,
 } from "@/physical/disks";
 import { guestMemory, ipFacts, osOf, startedOf, useGuestInfos } from "@/vms/facts";
+import { ftCopyMib, ftCopyNode } from "@/vms/ft/model";
 import { IpText } from "@/vms/IpText";
 import { vcpus } from "@/vms/vcpus";
 import { PHASE_TONE } from "@/vms/VmPhaseBadge";
@@ -669,6 +671,8 @@ export interface NodeGroup {
   running: number;
   stopped: number;
   failed: number;
+  /** 이 노드에 대기하는 무중단 이중화 VM(이름 순) — VM 수에는 들지 않는다 */
+  copies: Vm[];
 }
 
 /**
@@ -694,6 +698,7 @@ export function groupByNode(
         running: 0,
         stopped: 0,
         failed: 0,
+        copies: [],
       };
       groups.set(id, g);
     }
@@ -706,7 +711,10 @@ export function groupByNode(
     if (vm.status.phase === "stopped") g.stopped += 1;
     else if (vm.status.phase === "failed") g.failed += 1;
     else g.running += 1;
+    const copy = ftCopyNode(vm);
+    if (copy) group(copy).copies.push(vm);
   }
+  for (const g of groups.values()) g.copies.sort((a, b) => a.name.localeCompare(b.name));
   for (const vm of usage) group(vm.node ?? nodeOf.get(vm.vm) ?? "").vms.push(vm);
   return [...groups.values()].sort(
     (a, b) => (a.id === "" ? 1 : 0) - (b.id === "" ? 1 : 0) || a.name.localeCompare(b.name),
@@ -722,7 +730,7 @@ export function withUnplaced(groups: NodeGroup[], show: boolean): NodeGroup[] {
   const has = groups.some((g) => g.id === "");
   if (!show) return has ? groups.filter((g) => g.id !== "") : groups;
   if (has || groups.length === 0) return groups;
-  return [...groups, { id: "", name: "", vms: [], running: 0, stopped: 0, failed: 0 }];
+  return [...groups, { id: "", name: "", vms: [], running: 0, stopped: 0, failed: 0, copies: [] }];
 }
 
 /**
@@ -736,10 +744,13 @@ export function useNameCol(names: string[]): string {
   return `${Math.min(24, Math.max(18, Math.max(widest, longest) + 3))}ch`;
 }
 
-/** 노드의 VM 수 — 실패가 없으면 그 칸은 뺀다(좁은 이름 열에 들게), VM이 없으면 "VM 없음" */
-function countsText(t: TFunction, g: Pick<NodeGroup, "running" | "stopped" | "failed">) {
-  if (g.running + g.stopped + g.failed === 0) return t("home.nodeNoVms");
-  return t(g.failed > 0 ? "home.nodeCounts" : "home.nodeCountsOk", g);
+/** 노드의 VM 수 — 실패가 없으면 그 칸은 뺀다(좁은 이름 열에 들게), VM이 없으면 "VM 없음", 이중화의 대기 VM은 있을 때만 */
+function countsText(t: TFunction, { running, stopped, failed, copies }: NodeGroup) {
+  const vms =
+    running + stopped + failed === 0
+      ? t("home.nodeNoVms")
+      : t(failed > 0 ? "home.nodeCounts" : "home.nodeCountsOk", { running, stopped, failed });
+  return copies.length > 0 ? `${vms} · ${t("home.nodeStandby", { n: copies.length })}` : vms;
 }
 
 type NodeSeries = Record<string, Parameters<typeof nodeTrend>[0]> | undefined;
@@ -774,9 +785,18 @@ function hostNow(host: HostFacts, trend: Trend | undefined) {
 
 /**
  * 노드의 할당 글: "할당 2 / 4 vCPU (실행 1)", "할당 768 MiB (실행 512 MiB)" — 노드 카드처럼 분모를 넘으면 배수(×n). 메모리의
- * 분모가 노드 전체면 사용 글("/ 7.4 GiB")에 이미 있어 적지 않는다(계획 86 한도 — 할당 가능 — 일 때만).
+ * 분모가 노드 전체면 사용 글("/ 7.4 GiB")에 이미 있어 적지 않는다(계획 86 한도 — 할당 가능 — 일 때만). 할당은 이 노드에 속한 VM의
+ * 합이라, 무중단 이중화의 대기 VM이 예약한 몫은 따로 적는다("· 대기 2 GiB").
  */
-function HostAlloc({ host, item }: { host: HostFacts; item: "cpu" | "mem" }) {
+function HostAlloc({
+  host,
+  item,
+  copies,
+}: {
+  host: HostFacts;
+  item: "cpu" | "mem";
+  copies: readonly Vm[];
+}) {
   const { t } = useTranslation();
   const a = host.alloc;
   if (!a) return <span title={t("home.allocPartial")}>{t("meter.allocated")} —</span>;
@@ -799,6 +819,17 @@ function HostAlloc({ host, item }: { host: HostFacts; item: "cpu" | "mem" }) {
       {t("home.nodeOn", {
         on: item === "cpu" ? a.vcpusOn : formatCapacity(a.memOnMib),
       })}
+      {copies.length > 0 && (
+        <span title={t("vms.ftList.memory")}>
+          {" · "}
+          {t("home.nodeStandby", {
+            n:
+              item === "cpu"
+                ? copies.reduce((n, vm) => n + vcpus(vm), 0)
+                : formatCapacity(copies.reduce((n, vm) => n + ftCopyMib(vm), 0)),
+          })}
+        </span>
+      )}
     </>
   );
 }
@@ -883,7 +914,7 @@ function NodeRow({ g, range, live }: { g: NodeGroup; range: HomeRange; live: Nod
             </div>
           </div>
           <span data-alloc className="text-xs break-keep text-muted-foreground tabular-nums">
-            <HostAlloc host={host} item={item} />
+            <HostAlloc host={host} item={item} copies={g.copies} />
           </span>
         </div>
       );
@@ -1017,14 +1048,15 @@ function NodeHead({ g, range, live }: { g: NodeGroup; range: HomeRange; live: No
             <b className="font-medium text-foreground">
               {now.cpu === null ? "—" : pctText(now.cpu)}
             </b>{" "}
-            · <HostAlloc host={g.host} item="cpu" />
+            · <HostAlloc host={g.host} item="cpu" copies={g.copies} />
           </span>
           <span>
             {t("home.memory")}{" "}
             <b className="font-medium text-foreground">
               {now.memUsed === null ? "—" : formatCapacity(now.memUsed)}
             </b>{" "}
-            / {formatCapacity(g.host.memoryMib)} · <HostAlloc host={g.host} item="mem" />
+            / {formatCapacity(g.host.memoryMib)} ·{" "}
+            <HostAlloc host={g.host} item="mem" copies={g.copies} />
           </span>
         </p>
       )}
@@ -1253,7 +1285,15 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
   // 줄 자리를 지킨다(계획 85 — 실시간으로 VM이 상위 목록에서 빠질 때 카드 높이와 그 아래가 움직이지 않게): 이 보기에서 본 가장
   // 많은 줄 수만큼 빈 줄을 남긴다. 보기를 바꾸면 그 보기의 줄 수로 다시 센다. 휴대폰 카드는 높이가 저마다라 그대로 둔다.
   // 고른 노드를 바꿔도 다시 센다.
-  const count = nodesView ? shown.length + groups.length : shown.length;
+  // 무중단 이중화의 대기 VM: 노드별 보기는 대기 노드 아래, 전체 보기는 활성 VM의 줄 아래
+  const copyOf = (vm: VmUsage) => {
+    const full = byId.get(vm.vm);
+    return full && ftCopyNode(full) ? full : undefined;
+  };
+  const copies = nodesView
+    ? groups.flatMap((g) => g.copies)
+    : shown.flatMap((v) => copyOf(v) ?? []);
+  const count = shown.length + copies.length + (nodesView ? groups.length : 0);
   const slotKey = nodesView ? `nodes:${focus}` : view;
   const [slots, setSlots] = useState({ key: slotKey, n: 0 });
   if (slots.key !== slotKey) {
@@ -1290,6 +1330,14 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
     };
   };
 
+  const copyProps = (vm: Vm) => ({
+    vm,
+    active: nodeName(vm.status.node ?? vm.spec.node ?? ""),
+    node: nodesView ? undefined : nodeName(ftCopyNode(vm) ?? ""),
+    volumes: volumes.data,
+    pools: pools.data,
+  });
+
   let body: ReactNode;
   if (!data) {
     body = (
@@ -1310,6 +1358,9 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
                 {g.vms.slice(0, perNode).map((vm) => (
                   <VmCard key={vm.vm} {...rowProps(vm)} />
                 ))}
+                {g.copies.map((vm) => (
+                  <FtCopyCard key={`copy:${vm.id}`} {...copyProps(vm)} />
+                ))}
               </ul>
               {moreRow(g)}
             </section>
@@ -1317,9 +1368,15 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
         </div>
       ) : (
         <ul aria-labelledby={titleId}>
-          {data.vms.map((vm) => (
-            <VmCard key={vm.vm} {...rowProps(vm)} node={vm.node ? nodeName(vm.node) : undefined} />
-          ))}
+          {data.vms.map((vm) => {
+            const copy = copyOf(vm);
+            return (
+              <Fragment key={vm.vm}>
+                <VmCard {...rowProps(vm)} node={vm.node ? nodeName(vm.node) : undefined} />
+                {copy && <FtCopyCard {...copyProps(copy)} />}
+              </Fragment>
+            );
+          })}
         </ul>
       );
   } else {
@@ -1357,6 +1414,9 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
                   {g.vms.slice(0, perNode).map((vm) => (
                     <VmRow key={vm.vm} {...rowProps(vm)} />
                   ))}
+                  {g.copies.map((vm) => (
+                    <FtCopyRow key={`copy:${vm.id}`} {...copyProps(vm)} cols={ITEMS.length} />
+                  ))}
                   {more(g) > 0 && (
                     <TableRow className="h-8 hover:bg-transparent">
                       <TableCell colSpan={2 + ITEMS.length} className="py-1 pl-6">
@@ -1366,13 +1426,15 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
                   )}
                 </Fragment>
               ))
-            : data.vms.map((vm) => (
-                <VmRow
-                  key={vm.vm}
-                  {...rowProps(vm)}
-                  node={vm.node ? nodeName(vm.node) : undefined}
-                />
-              ))}
+            : data.vms.map((vm) => {
+                const copy = copyOf(vm);
+                return (
+                  <Fragment key={vm.vm}>
+                    <VmRow {...rowProps(vm)} node={vm.node ? nodeName(vm.node) : undefined} />
+                    {copy && <FtCopyRow {...copyProps(copy)} cols={ITEMS.length} />}
+                  </Fragment>
+                );
+              })}
           {Array.from({ length: Math.max(0, slots.n - count) }, (_, i) => (
             <TableRow key={`slot-${i}`} aria-hidden data-slot="vm-usage-slot" className="h-14">
               <TableCell colSpan={2 + ITEMS.length} />

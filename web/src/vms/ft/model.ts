@@ -19,11 +19,16 @@ export function holdsFt(vm: Vm): boolean {
   );
 }
 
-/** Secondary VM이 지금 떠 있는(또는 맞추는 중인) 노드. 그 노드의 vCPU와, 체크포인트 사본까지 VM 메모리의 두 배를 쓴다(서버 `placement::Load`). */
+/** Secondary VM이 지금 떠 있는(또는 맞추는 중인) 노드. 그 노드의 vCPU와 메모리(`ftCopyMib`)를 쓴다. */
 export function ftCopyNode(vm: Vm): string | null {
   const ft = vm.status.ft;
   const kind = ft?.state.kind;
   return kind === "protected" || kind === "seeding" ? (ft?.secondary ?? null) : null;
+}
+
+/** 대기 노드가 예약하는 메모리(MiB): 체크포인트 사본까지 VM 메모리의 두 배(서버 `placement::Load`) */
+export function ftCopyMib(vm: Vm): number {
+  return vm.spec.memory_mib * 2;
 }
 
 /** 이중화를 켤 수 없는 클러스터의 까닭 */

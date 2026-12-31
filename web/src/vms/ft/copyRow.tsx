@@ -5,6 +5,7 @@ import type { Vm } from "@/api/types";
 import { StatusChip } from "@/components/StatusChip";
 import { formatMib } from "@/lib/format";
 import { stateHint } from "@/stateHints/stateHint";
+import { ftCopyMib } from "@/vms/ft/model";
 import { vcpus } from "@/vms/vcpus";
 
 /** 칸(열 id → 내용): 상태·vCPU·메모리 */
@@ -17,6 +18,6 @@ export function ftCopyCells(t: TFunction, vm: Vm) {
       </StatusChip>
     ),
     cpu: vcpus(vm),
-    memory: <span title={t("vms.ftList.memory")}>{formatMib(vm.spec.memory_mib * 2)}</span>,
+    memory: <span title={t("vms.ftList.memory")}>{formatMib(ftCopyMib(vm))}</span>,
   };
 }

@@ -26,6 +26,7 @@ import {
   useGuestInfos,
 } from "@/vms/facts";
 import { folderPath, folderTree } from "@/folders/folders";
+import { ftCopyNode, holdsFt } from "@/vms/ft/model";
 import { haEnabled } from "@/vms/ha";
 import { haProtection } from "@/vms/haList";
 import { IpText } from "@/vms/IpText";
@@ -57,6 +58,16 @@ export function VmPeek({ vm, nodeName }: { vm: Vm; nodeName(id?: string | null):
   const tags = tagsOf(vm);
   const os = osOf(vm, guest);
   const started = startedOf(vm);
+  // 무중단 이중화: 활성·대기 노드, 짝이 돌지 않으면 그 상태
+  const ftText = () => {
+    const standby = ftCopyNode(vm);
+    return standby
+      ? t("vms.ftList.pair", {
+          active: nodeName(vm.status.node ?? vm.spec.node),
+          standby: nodeName(standby),
+        })
+      : t(`vms.ftList.state.${vm.status.ft?.state.kind ?? "none"}`);
+  };
   const ok = (action: "start" | "stop" | "console") => availability(vm, action, vmTasks).ok;
   const Start = ACTION_ICONS.start;
   const Stop = ACTION_ICONS.stop;
@@ -99,6 +110,7 @@ export function VmPeek({ vm, nodeName }: { vm: Vm; nodeName(id?: string | null):
                 ? t("vms.on")
                 : t("vms.haOff"),
           ],
+          ...(holdsFt(vm) ? [[t("vms.ftList.header"), ftText()] as [string, ReactNode]] : []),
           ...(started
             ? [[t("vms.started"), <Stamp key="started" time={started} />] as [string, ReactNode]]
             : []),
