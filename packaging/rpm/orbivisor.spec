@@ -11,14 +11,14 @@ Summary:        Orbivisor virtualization platform node
 License:        Proprietary
 URL:            https://github.com/gaiger777/opLite
 # 묶음 업그레이드는 받지 않고 `rpm -U`만 한다: 새 Requires는 그것이 없는 노드의 업그레이드를 막으므로 고를 수 있는 기능의 것은 Recommends에 둔다.
-Requires:       qemu-kvm-core, qemu-img, iproute, iproute-tc, iputils, nftables, systemd
+Requires:       qemu-kvm-core, qemu-img, iproute, iputils, nftables, systemd
 %ifarch aarch64
 Requires:       edk2-aarch64
 %else
 Requires:       edk2-ovmf
 %endif
 Requires(post): shadow-utils
-Recommends:     nfs-utils, lvm2, device-mapper-persistent-data, iscsi-initiator-utils, lvm2-lockd, sanlock, device-mapper-multipath, nvme-cli, swtpm, swtpm-tools, wireguard-tools, qemu-kvm-device-usb-redirect, usbredir-tools, frr, crun, container-selinux, e2fsprogs, xz, virtiofsd, dnf-plugins-core
+Recommends:     iproute-tc, nfs-utils, lvm2, device-mapper-persistent-data, iscsi-initiator-utils, lvm2-lockd, sanlock, device-mapper-multipath, nvme-cli, swtpm, swtpm-tools, wireguard-tools, qemu-kvm-device-usb-redirect, usbredir-tools, frr, crun, container-selinux, e2fsprogs, xz, virtiofsd, dnf-plugins-core
 %ifarch aarch64
 # 배포판의 QEMU는 VM의 화면 장치를 따로 담는다(x86_64의 VGA는 qemu-kvm-core에 있다). 없으면 VM이 켜지지 않는다.
 Recommends:     qemu-kvm-device-display-virtio-gpu-pci
