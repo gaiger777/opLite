@@ -1,6 +1,6 @@
 # ceph-fs
 
-> 기준 main `419a61f6` (2026-12-30) · 도메인 storage · 계보 계획 194 · 안내서 `docs/guide/storage.md#cephfs계획-194-기능-ceph-fs`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 storage · 계보 계획 194 · 안내서 `docs/guide/storage.md#cephfs계획-194-기능-ceph-fs`
 
 ## Purpose
 
@@ -54,6 +54,11 @@ API는 파일 시스템 생성이나 MDS 추가·제거가 같은 자리를 쓰�
 ### Requirement: 관리 파일 시스템은 하나이며 같은 이름으로 등록을 마칠 수 있다
 
 API는 `status.fs`와 `spec.keys.fs`가 모두 있으면 같은 이름의 스토리지 풀이 없어 그 이름으로 재등록할 때만 `POST /ceph/fs`를 받아야 한다(SHALL).
+
+#### Scenario: 공유 폴더의 관리형 파일 시스템 판별
+
+- **WHEN** 크기 제한 또는 스냅샷을 사용할 공유 폴더의 풀을 고른다
+- **THEN** CephFS의 경로가 생략되고 마운트 사용자가 관리 대상이며 Ceph 상태의 파일 시스템 이름과 일치해야 관리형으로 취급한다
 
 #### Scenario: 이미 만든 파일 시스템이 있다
 
@@ -472,7 +477,7 @@ CLI는 `ceph status`의 일반 출력에 파일 시스템 보고서가 있으면
 |---|---|---|---|
 | 클러스터 관리자만 준비된 Ceph에 파일 시스템과 MDS를 구성한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/ceph_fs.rs::create_fs` `crates/orbivisor-api/src/ceph_fs.rs::add_mds` `crates/orbivisor-api/src/ceph_fs.rs::remove_mds` `crates/orbivisor-api/src/ceph.rs::require_ready` `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-types/src/task.rs::needs_ceph_fs` | `crates/orbivisor-api/tests/ceph.rs::file_system_routes` `crates/orbivisor-types/src/task.rs::ceph_ops_are_tagged_by_kind` | 시험 |
 | 파일 시스템과 MDS 변경은 mon·mgr 작업과 같은 자리를 쓴다 | `crates/orbivisor-api/src/ceph_fs.rs::create_fs` `crates/orbivisor-api/src/ceph.rs::create_exclusive` `crates/orbivisor-api/src/ceph.rs::check_busy` `crates/orbivisor-api/src/ceph.rs::pending_running` `crates/orbivisor-api/src/ceph.rs::create_ceph_pool` `crates/orbivisor-api/src/ceph_keys.rs::key_task_running` | `crates/orbivisor-api/tests/ceph.rs::file_system_routes` | 시험 |
-| 관리 파일 시스템은 하나이며 같은 이름으로 등록을 마칠 수 있다 | `crates/orbivisor-api/src/ceph_fs.rs::made` `crates/orbivisor-api/src/ceph_fs.rs::create_fs` `crates/orbivisor-api/src/tasks/ceph/fs.rs::create_fs` | `crates/orbivisor-api/tests/ceph.rs::the_last_mds_cannot_be_removed_while_the_file_system_exists` | 시험 |
+| 관리 파일 시스템은 하나이며 같은 이름으로 등록을 마칠 수 있다 | `crates/orbivisor-api/src/ceph_fs.rs::made` `crates/orbivisor-api/src/ceph_fs.rs::create_fs` `crates/orbivisor-api/src/tasks/ceph/fs.rs::create_fs` `crates/orbivisor-api/src/ceph_fs.rs::managed_fs` `crates/orbivisor-api/src/shares.rs::check_spec` | `crates/orbivisor-api/tests/ceph.rs::the_last_mds_cannot_be_removed_while_the_file_system_exists` `crates/orbivisor-api/tests/ceph_tasks.rs::a_managed_shared_folder_is_a_subvolume` | 시험 |
 | 파일 시스템 이름에서 두 Ceph 풀 이름을 만든다 | `crates/orbivisor-api/src/ceph_fs.rs::create_fs` `crates/orbivisor-driver/src/ceph/fs.rs::fs_pools` `crates/orbivisor-api/src/resources.rs::check_name` `crates/orbivisor-types/src/resource.rs::validate_name` `crates/orbivisor-api/src/ceph.rs::check_ceph_pool_free` `crates/orbivisor-types/src/storage.rs::valid_ceph_name` | `crates/orbivisor-api/tests/ceph.rs::file_system_routes` | 시험 |
 | 사본을 놓을 자리에 맞는 복제 정책만 받는다 | `crates/orbivisor-api/src/ceph_fs.rs::create_fs` `crates/orbivisor-types/src/ceph.rs::CephPoolPolicy` `crates/orbivisor-api/src/ceph.rs::replica_size` `crates/orbivisor-api/src/ceph_pools.rs::places` `crates/orbivisor-api/src/ceph.rs::status_view` | `crates/orbivisor-api/tests/ceph.rs::file_system_routes` | 시험 |
 | MDS 자동 선택은 기존 서버를 포함해 두 대를 목표로 한다 | `crates/orbivisor-api/src/ceph_fs.rs::mds_nodes` `crates/orbivisor-api/src/ceph.rs::daemon_node` `crates/orbivisor-api/src/scheduler.rs::free_memory_mib` | `crates/orbivisor-api/tests/ceph.rs::file_system_routes` `crates/orbivisor-api/tests/ceph.rs::an_unfinished_file_system_is_filled_or_given_up` | 시험 |
@@ -499,10 +504,12 @@ CLI는 `ceph status`의 일반 출력에 파일 시스템 보고서가 있으면
 
 ## 확인 메모
 
+- **439f0bb0 대조** — 공유 폴더의 관리형 파일 시스템 판별 조건을 반영했다. 관리형 하위 볼륨은 모의 명령으로 확인한다. 이름이 다를 때의 처리는 코드 근거다.
+
 - **계보**
   - `docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md` 2·6·7절은 관리 CephFS와 MDS, 풀별 RBD 권한, 커널 마운트와 실험 범위를 설명한다.
   - `docs/superpowers/plans/2026-12-30-plan194-cephfs-1.md`의 작업 1~6과 `docs/guide/storage.md`의 CephFS 절을 구현과 대조했다.
-  - `docs/superpowers/plans/2026-12-30-plan194-shares-2.md`의 VM 공유 폴더·virtiofs 연결·할당량·폴더 스냅샷은 후속 설계다. 이 스펙은 호스트가 마운트하는 공유 파일 풀까지 다룬다.
+  - `docs/superpowers/plans/2026-12-30-plan194-shares-2.md`의 VM 공유 폴더·virtiofs 연결·할당량·폴더 스냅샷은 `shared-folders`에 반영했다. 이 스펙은 호스트가 마운트하는 공유 파일 풀까지 다룬다.
 - **문서와 코드의 차이** (`D-1471`~`D-1476`)
   - 안내서 CephFS 절은 “MDS가 둘 이상이어야 한다”고 적었다. `crates/orbivisor-api/src/ceph_fs.rs::mds_nodes`는 기존 서버와 추가 대상을 합쳐 한 대여도 허용한다. 한 대만 고르면 웹에서 경고한다.
   - 설계 2.1절·6절의 `--mds node1,node2`와 `ceph fs status`에 대응하는 CLI는 `--mds node1 --mds node2`와 `ceph status`다. `crates/orbivisorctl/src/ceph.rs::CephFsCmd`에는 생성만 있다.

@@ -3,14 +3,19 @@
 이미 있는 코드의 **현재 동작**을 capability마다 적은 스펙이다. 설계·계획 문서(`docs/superpowers/`)는 시간순 변경 기록이고,
 이 폴더는 기능별 현재 상태다.
 
-검토 기준 main `419a61f6` (2026-12-30) · 직전 병합 `3be0393c` · 직전 검토 `369fe894`
+검토 기준 main `439f0bb0` (2026-12-31) · 제품 변경 끝 `42d6dfe9` · 직전 검토 `419a61f6`
 
-[증분 검토](revision-419a61f6.md) · [스펙 38개 대조](reviews/419a61f6/independent.tsv) · [계약 변화](reviews/419a61f6/contracts.tsv) · [결함과 검증 상태](reviews/419a61f6/issues.tsv) · [시험 재현 조건](reviews/419a61f6/reproduction.md)
+[증분 검토](revision-439f0bb0.md) · [스펙 61개 대조](reviews/439f0bb0/independent.tsv) · [계약 변화](reviews/439f0bb0/contracts.tsv) · [결함과 검증 상태](reviews/439f0bb0/issues.tsv) · [재현 기록](reviews/439f0bb0/reproduction.md)
 
-[CephFS 생성과 MDS 관리](specs/ceph-fs/spec.md)를 추가하고 [공유 풀](specs/storage-pools/spec.md), [기본 경보](specs/alert-defaults/spec.md) 등 기존 스펙 37개를 갱신했다.
-`419a61f6` 검토 당시 계획 194의 VM 공유 폴더는 설계와 실험 단계였다. 이후 `92e83692`에서 추가된 구현은 다음 증분 검토 대상이다.
+[VM 공유 폴더](specs/shared-folders/spec.md), [노드 패치](specs/os-patches/spec.md), [게스트 패치](specs/guest-patches/spec.md), [패치 ISO](specs/patch-files/spec.md), [화면별 학습](specs/screen-learning/spec.md)을 추가했다.
+예약 업그레이드, 권한·배치·복구와 진단 등 기존 56개 스펙을 갱신했다. 신규 결함 의심 11건 중 6건의 현상을 모의 시험에서 재현했다.
 
 **직전 검토와 재현 기록**
+
+[이전 증분 검토](revision-419a61f6.md) · [스펙 38개 대조](reviews/419a61f6/independent.tsv) · [계약 변화](reviews/419a61f6/contracts.tsv) · [결함과 검증 상태](reviews/419a61f6/issues.tsv) · [시험 재현 조건](reviews/419a61f6/reproduction.md)
+
+[CephFS 생성과 MDS 관리](specs/ceph-fs/spec.md)를 추가하고 [공유 풀](specs/storage-pools/spec.md), [기본 경보](specs/alert-defaults/spec.md) 등 기존 스펙 37개를 갱신했다.
+`419a61f6` 검토 당시 계획 194의 VM 공유 폴더는 설계와 실험 단계였다. 이후 `92e83692`에서 추가된 구현은 `439f0bb0` 검토에 반영했다.
 
 [이전 증분 검토](revision-369fe894.md) · [스펙 31개 대조](reviews/369fe894/independent.tsv) · [계약 변화](reviews/369fe894/contracts.tsv) · [결함과 검증 상태](reviews/369fe894/issues.tsv) · [시험 재현 조건](reviews/369fe894/reproduction.md)
 
@@ -26,8 +31,8 @@
 
 [이전 기준의 705개 후보 재검증과 테스트 환경 결과](reviews/834cb920/README.md) · [증분 검토와 시험 결과](revision-834cb920.md) · [19개 스펙 대조표](reviews/834cb920/independent.tsv) · [추가 계약 31개](reviews/834cb920/contracts.tsv) · [이전 증분](revision-79184548.md)
 
-`42d6dfe9`에 병합하면서 [NFS 기본 버전 시나리오](specs/storage-pools/spec.md#scenario-버전을-정하지-않은-풀) 한 건이 더해져 스펙 237개에 요구사항 5,830개와 시나리오 18,328개가 있다. `419a61f6` 기준 주 계약 2,228개는 각각 한 capability가 소유한다.
-지도는 `verified` 237개와 `excluded` 1개(시험 전용 `test-hooks`)다. `draft`와 `planned`는 없다.
+`439f0bb0` 기준 동작 스펙 242개에 요구사항 5,925개와 시나리오 18,569개가 있다. 주 계약 2,283개는 각각 한 capability가 소유한다.
+지도는 `verified` 242개와 `excluded` 1개(시험 전용 `test-hooks`)다. `draft`와 `planned`는 없다.
 
 `834cb920`의 첫 증분에서 [VM 무중단 이중화](specs/vm-ft/spec.md), [업그레이드 롤백](specs/upgrade-rollback/spec.md), [변경 예행](specs/change-rehearsal/spec.md)을 작성하고 기존 16개 스펙을 보완했다.
 이어 재검증에서 확인한 [47개 스펙의 요구사항 77개](reviews/834cb920/corrections.md)를 보완하고 시나리오 86개를 추가했다.
@@ -159,7 +164,9 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 
 스펙을 쓰고 검증하면서 찾은 것을 번호를 매겨 모은다. 번호는 다시 쓰지 않는다.
 
-`419a61f6`에서 `D-1471`~`D-1486`, `Q-2026`~`Q-2030`, `U-172`~`U-173`을 등록했다. [이번 검증 상태와 근거](reviews/419a61f6/issues.tsv)에서 신규 23건과 기존 21건을 구분한다.
+`439f0bb0`에서 `D-1487`~`D-1498`, `Q-2031`~`Q-2041`, `U-174`~`U-177`을 등록했다. [검증 상태와 근거](reviews/439f0bb0/issues.tsv)에서 신규 27건과 기존 12건을 구분한다.
+
+`419a61f6`에서 `D-1471`~`D-1486`, `Q-2026`~`Q-2030`, `U-172`~`U-173`을 등록했다. [당시 검증 상태와 근거](reviews/419a61f6/issues.tsv)에서 신규 23건과 기존 21건을 구분한다.
 
 `369fe894`에서 `D-1462`~`D-1470`, `Q-2024`~`Q-2025`, `U-171`을 등록했다. [당시 검증 상태와 근거](reviews/369fe894/issues.tsv)는 신규 12건과 기존 11건을 구분한다.
 
@@ -329,7 +336,7 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | D-132 | `key-providers` | `create_key_provider`·`rotate_key_provider`의 API 문서 선언 | 실패 상태는 `4XX`뿐이다 | 502 `kms_unreachable`·`kms_error`로도 답한다 | `crates/orbivisor-api/src/key_providers.rs::kmip_error` |
 | D-133 | `key-providers` | `docs/guide/encryption.md` 키 공급자: 내장과 KMIP | 모든 노드가 `disk-encryption`을 알 때만 만들 수 있다 | 회전과 복원도 409 `cluster_upgrading`으로 막는다 | `crates/orbivisor-api/src/key_providers.rs::restore_key_provider` |
 | D-134 | `key-providers` | `docs/guide/encryption.md` 노드 준비와 경보 | 경보는 KMIP에 닿지 않거나 어느 노드에도 KEK가 없을 때다 | KMS의 거절과 지문이 다른 키에도 울리고, KEK를 이미 가진 노드에서는 KMS가 멈춰도 울리지 않는다 | `crates/orbivisor-api/src/key_ring.rs::sync_once` |
-| D-135 | `key-providers` `alert-defaults` `vm-ft` | `docs/guide/cluster.md` 기본 안전 규칙 | 본문은 29개라고 적었고 표의 36행에 적힌 규칙 37개에는 `default-key-provider-unreachable`이 없다 | 이 규칙(critical, 60초)을 포함해 총 59개다. 표에서 빠진 22개는 `default-evpn-down`, `default-wire-encryption-failed`, `default-port-mirror-failed`, `default-router-bgp-down`, `default-audit-chain-broken`, `default-audit-retention-short`, `default-audit-write-failed`, `default-ca-request-waiting`, `default-ft-failover`, `default-ft-seed-failed`, `default-ft-unprotected`, `default-key-provider-unreachable`, `default-node-exec-log-tampered`, `default-node-lockdown-overridden`, `default-node-secrets-locked`, `default-node-trust-unapproved`, `default-node-unknown-executable`, `default-node-unstable`, `default-node-untrusted`, `default-remote-token-expiring`, `default-security-advisory`, `default-token-reuse-detected`이다 | `crates/orbivisor-types/src/alert.rs::default_safety_rules` |
+| D-135 | `key-providers` `alert-defaults` `vm-ft` | `docs/guide/cluster.md` 기본 안전 규칙 | 본문은 29개라고 적었고 표의 38행에 적힌 규칙 39개에는 `default-key-provider-unreachable`이 없다 | 이 규칙(critical, 60초)을 포함해 총 61개다. 표에서 빠진 22개는 `default-evpn-down`, `default-wire-encryption-failed`, `default-port-mirror-failed`, `default-router-bgp-down`, `default-audit-chain-broken`, `default-audit-retention-short`, `default-audit-write-failed`, `default-ca-request-waiting`, `default-ft-failover`, `default-ft-seed-failed`, `default-ft-unprotected`, `default-key-provider-unreachable`, `default-node-exec-log-tampered`, `default-node-lockdown-overridden`, `default-node-secrets-locked`, `default-node-trust-unapproved`, `default-node-unknown-executable`, `default-node-unstable`, `default-node-untrusted`, `default-remote-token-expiring`, `default-security-advisory`, `default-token-reuse-detected`이다 | `crates/orbivisor-types/src/alert.rs::default_safety_rules` |
 | D-136 | `key-providers` | 계획 103의 103-4 기록 | KMS의 이상한 답은 502 `kms_error`다 | KMIP 메시지가 아닌 답은 502 `kms_unreachable`이다 | `crates/orbivisor-api/src/kmip.rs::read_message` |
 | D-137 | `disk-encryption` | `docs/guide/encryption.md` 암호화 VM·볼륨 만들기 | `PUT /vms/{key}`는 `encryption`을 넣거나 빼거나 바꾸지 못한다 | 거절하지 않고 본문의 값을 버린 뒤 200으로 답한다 | `crates/orbivisor-api/src/vms.rs::prepare_with` |
 | D-138 | `disk-encryption` `fleet-move` | `docs/guide/encryption.md` 웹 | 서버의 거절 예로 `vtpm_encrypted`를 든다 | 암호화·풀기 API는 이 코드를 내지 않는다. 다른 클러스터로 옮길 때만 난다 | `crates/orbivisor-api/src/fleet_incoming.rs` |
@@ -684,7 +691,7 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | D-487 | `version-compat` | docs/guide/patching.md 되돌리기 | 번호가 막으면 cluster.redb를 업그레이드 앞의 사본으로 되돌리고 옛 판으로 켠다 | 번호는 저장소를 열기 전에 data-format 파일에서 보고 사본에는 그 파일이 없어 그것만으로는 켜지지 않는다. 파일을 지워야 한다 | crates/orbivisord/src/main.rs::run, crates/orbivisord/src/upgrade_copy.rs::copy_store |
 | D-488 | `node-layout` | docs/guide/getting-started.md 옛 이름은 언제까지 | OPL_TOKEN, OPL_CA_PEM, OPL_CA_FINGERPRINT도 orbivisorctl이 받는 이름에 있다 | orbivisorctl은 이 셋을 읽지 않고 Terraform 공급자만 읽는다 | crates/orbivisor-types/src/legacy.rs::CLAP_ENV, terraform/internal/provider/provider.go::envOr |
 | D-489 | `state-backup` | docs/guide/backup.md#클러스터-상태-백업 "언제" | Task 이름이 `state.backup`이다(설계 143-2도 같다) | Task 종류는 `state-backup`이다 | crates/orbivisor-types/src/task.rs::StateBackup |
-| D-490 | `state-backup` | docs/guide/backup.md#클러스터-상태-백업 명령 예 | `state-backup download … -o /safe/place/`로 디렉터리를 준다 | `-o`는 쓸 파일 경로라 디렉터리를 주면 쓰지 못해 실패한다 | crates/orbivisorctl/src/state_backup.rs::write_private |
+| D-490 | `state-backup` | docs/guide/backup.md#클러스터-상태-백업 명령 예 | 해소(439f0bb0). 안내서에서 `-O` 뒤에 파일 경로를 준다 | CLI의 `-O`·`--out-file`과 일치한다. `-o`는 전역 출력 형식이다 | crates/orbivisorctl/src/state_backup.rs::write_private |
 | D-491 | `state-backup` | docs/guide/backup.md#클러스터-상태-백업 "웹·API" | 복구 키 창은 "보관했습니다"를 고르기 전에 닫히지 않는다 | 복사와 "보관했습니다"를 둘 다 해야 닫힌다 | web/src/settings/StateBackupSection.tsx::RecoveryDialog |
 | D-492 | `state-backup` | CLI 도움말 `state-backup set`의 `--day` | 없으면 매일이다 | 주지 않으면 저장된 요일을 그대로 보낸다 | crates/orbivisorctl/src/state_backup.rs::set_body |
 | D-493 | `state-backup` | 상태 백업 내려받기의 API 설명과 CLI 도움말 | 파일 이름은 `YYYYMMDDTHHMMSSZ.osb`만이다 | `YYYYMMDDTHHMMSSZ-N.osb`(N은 1–999)도 받는다 | crates/orbivisor-types/src/state_backup.rs::valid_file_name |
@@ -693,7 +700,7 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | D-496 | `cluster-restore` | docs/guide/patching.md#상태-백업에서-클러스터-되살리기 끝 | 감사 `cluster.restore`에 복구한 파일 머리가 남는다 | 파일 이름, 만든 때, 되살린 때, 맡은 노드만 남고 클러스터 id·로그 위치·판은 없다 | crates/orbivisor-api/src/restore_hold.rs::describe |
 | D-497 | `cluster-upgrade` | docs/guide/cluster.md 클러스터 업그레이드 "노드마다", 계획 118-3 | 건강 확인은 연달아 두 번이다 | 횟수가 아니라 5초 동안 이어지는지를 본다 | crates/orbivisor-types/src/upgrade.rs::HEALTHY_FOR_MS |
 | D-498 | `cluster-upgrade` | docs/guide/cluster.md 클러스터 업그레이드 "노드마다" | 중단은 하던 단계를 끝내고 지금 노드의 유지보수를 푼다 | 비우는 중이면 비우기를 기다리지 않고, 꾸러미를 시작했으면 건강 확인까지 간다 | crates/orbivisor-types/src/upgrade.rs::next |
-| D-499 | `cluster-upgrade` | docs/guide/cluster.md 클러스터 업그레이드 "사전 점검" | busy는 마이그레이션·비우기·노드 업그레이드이고 주의 목록에 state_backup이 없다 | `node-restart`·`vm-move-cold`·`san-prepare`도 막고 state_backup 주의를 낸다 | crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan |
+| D-499 | `cluster-upgrade` | docs/guide/cluster.md 클러스터 업그레이드 "사전 점검" | busy는 마이그레이션·비우기·노드 업그레이드이고 주의 목록에 state_backup이 없다 | `node-restart`·`vm-move-cold`·`san-prepare`·`node-os-patch`도 막고 state_backup 주의를 낸다 | crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan |
 | D-500 | `cluster-upgrade` | docs/guide/cluster.md 클러스터 업그레이드 "고를 것"과 "한계" | 처리를 고르지 않은 VM과 도중에 생긴 VM의 기본은 live다 | 라이브로 옮길 수 없는 VM은 stay이고 정책이 restart인 GPU·기밀 VM은 cold다 | crates/orbivisor-api/src/cluster_upgrades/mod.rs::classify |
 | D-501 | `cluster-upgrade` | docs/guide/patching.md 롤링 업그레이드 순서, docs/guide/cluster.md 클러스터 업그레이드 첫 단락 | 위트니스를 처음에 올린다 | 위트니스는 건너뛰고 운영자가 직접 올린다 | crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan |
 | D-502 | `cluster-upgrade` | 계획 118-3 | 다른 업그레이드가 끝나지 않았으면 만들기는 409 upgrade_running이다 | 사전 점검에서 걸려 409 upgrade_precheck_failed이고 upgrade_running은 거의 함께 온 요청에만 나온다 | crates/orbivisor-api/src/cluster_upgrades/mod.rs::create_upgrade |
@@ -798,11 +805,11 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | D-601 | `login-sessions` | `docs/guide/access.md` 외부 인증(LDAP) "웹" | 로그인 화면은 `local` 말고도 영역이 있으면 영역 고르기를 보인다 | OIDC가 아닌 영역이 둘 이상일 때만 보인다. 나머지 영역이 OIDC뿐이면 없다 | `web/src/pages/LoginPage.tsx::LoginPage` |
 | D-602 | `login-sessions` | `POST /auth/login`의 API 명세(OpenAPI 응답 목록) | 응답은 200과 4XX다 | 디렉터리에 닿지 못하면 503 `realm_unavailable`이다(같은 명세의 설명 글에는 있음) | `crates/orbivisor-api/src/users.rs::login`, `crates/orbivisor-api/src/users.rs::login_realm` |
 | D-603 | `login-sessions` | `POST /auth/logout`의 API 명세(OpenAPI 응답 목록) | 응답은 204와 5XX다 | 세션 쿠키가 붙은 다른 출처의 요청은 403 `cross_origin`이다 | `crates/orbivisor-api/src/users.rs::logout`, `crates/orbivisor-api/src/auth.rs::check_cookie_origin` |
-| D-604 | `permissions` | `docs/guide/folders.md#권한-목록` | 권한 표에 `backup.lock`·`network.flows`·`vm.fleet_move`·`gpu.use`가 없다 | 권한은 37개이고 넷도 역할에 넣을 수 있다 | `crates/orbivisor-types/src/authz.rs::Privilege` |
-| D-605 | `permissions` | `docs/guide/folders.md#내장-역할과-전역-역할` | `operator` 줄에 `vm.disk`·`network.flows`·`gpu.use`·`node_group.assign`이 없다 | `operator`에 넷이 있다 | `crates/orbivisor-types/src/authz.rs::builtin_privileges` |
-| D-606 | `permissions` | `docs/guide/folders.md#grant와-평가`, `docs/guide/folders.md#grant-주기와-보기` | 자원 대상은 VM·네트워크·스토리지 풀이다 | API는 11종류를 받고 CLI의 `--on`은 여덟 종류를 받는다 | `crates/orbivisor-types/src/folder.rs::of`, `crates/orbivisorctl/src/access.rs::object_arg` |
+| D-604 | `permissions` | `docs/guide/folders.md#권한-목록` | 권한 표에 `backup.lock`·`network.flows`·`vm.fleet_move`·`gpu.use`·`share.use`가 없다 | 권한은 41개이고 해당 다섯 권한도 역할에 넣을 수 있다 | `crates/orbivisor-types/src/authz.rs::Privilege` |
+| D-605 | `permissions` | `docs/guide/folders.md#내장-역할과-전역-역할` | `operator` 줄에 `vm.disk`·`network.flows`·`gpu.use`·`node_group.assign`·`share.use`가 없다 | `operator`에 다섯 권한이 있다 | `crates/orbivisor-types/src/authz.rs::builtin_privileges` |
+| D-606 | `permissions` | `docs/guide/folders.md#grant와-평가`, `docs/guide/folders.md#grant-주기와-보기` | 자원 대상은 VM·네트워크·스토리지 풀이다 | API는 `shared-folder`를 포함한 12종류를 받고 CLI의 `--on`은 여덟 종류를 받는다 | `crates/orbivisor-types/src/folder.rs::of`, `crates/orbivisorctl/src/access.rs::object_arg` |
 | D-607 | `permissions` `permission-screens` | `docs/guide/folders.md#위임과-상승-막기` | 위임자는 사용자 이름 대신 id로 주고 웹은 이미 접근하는 주체를 고르기 목록으로 준다 | `GET /principals`로 이름을 찾고 웹이 이것을 쓴다. id가 드는 것은 CLI뿐이다 | `crates/orbivisor-api/src/principals.rs::list_principals`, `web/src/permissions/PrincipalPicker.tsx::PrincipalPicker` |
-| D-608 | `permissions` | `GET /grants`의 `target` 설명(OpenAPI) | `floating-ip/<id>`까지만 적는다 | `load-balancer/<id>`·`tls-certificate/<id>`와 `network-migration/<id>`도 받는다 | `crates/orbivisor-api/src/permissions.rs::parse_grant_target` |
+| D-608 | `permissions` | `GET /grants`의 `target` 설명(OpenAPI) | `floating-ip/<id>`까지만 적는다 | `load-balancer/<id>`·`tls-certificate/<id>`·`network-migration/<id>`·`shared-folder/<id>`도 받는다 | `crates/orbivisor-api/src/permissions.rs::parse_grant_target` |
 | D-609 | `permissions` | `docs/superpowers/specs/2026-12-01-folder-workspace-design.md` §6.2·§8 | 주체 찾기는 표시 이름으로도 찾고 `display_name`을 준다 | 이름만 견주고 그런 칸이 없다 | `crates/orbivisor-api/src/principals.rs::PrincipalMatch` |
 | D-610 | `permission-screens` | `docs/guide/folders.md#공간` 구성원 역할 셋 | 다른 역할이나 내려가지 않는 grant는 설정 › 고급 권한에서 바꾼다 | 그 화면에는 더하기와 빼기만 있고 클러스터 관리자에게만 열린다 | `web/src/permissions/SettingsPermissionsPage.tsx::GrantsPage` |
 | D-611 | `permissions` | `docs/guide/folders.md#위임과-상승-막기` 지운 사용자·대상 | 폴더·VM·네트워크·풀을 지우면 그 grant를 지운 뒤 곧바로 지운다 | 라우터·유동 IP·부하 분산기·올린 TLS 인증서·네트워크 옮기기도 곧바로 지우고, 다른 클러스터로 옮긴 VM처럼 지우기 요청을 거치지 않은 것은 다음 정리 때 지운다 | `crates/orbivisor-api/src/permissions.rs::drop_orphans` |
@@ -1671,6 +1678,18 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | D-1484 | `vm-export` | `docs/guide/vms.md` OVA 내보내기와 API 설명 | 디렉터리·NFS만 명시한다 | CephFS도 파일 풀로 받아 내보낼 수 있다 | `crates/orbivisor-api/src/vm_exports.rs::is_file_pool` |
 | D-1485 | `backups` `backup-stores` | `docs/guide/backup.md` 백업 풀과 풀 안의 저장소 | 디렉터리·NFS로 한정한다 | CephFS도 백업을 허용할 수 있고 그 풀에 저장소를 만들 수 있다 | `crates/orbivisor-types/src/storage.rs::validate` `crates/orbivisor-api/src/backups.rs::check_backup` `crates/orbivisor-api/src/backup_stores.rs::create_store` `crates/orbivisor-api/src/stores.rs::open_backend` |
 | D-1486 | `fleet-move` `fleet-incoming` `fleet-receive` | `docs/guide/fleet.md` 같은 저장소와 한계 | NFS·RBD·공유 LVM만 설명한다 | CephFS도 식별 정보를 보내고 수신 측이 같은 저장소인지 판정한다. 옛 마운트 표기에서 FSID를 얻지 못할 수 있다 | `crates/orbivisor-api/src/fleet_move.rs::base_incoming_request` `crates/orbivisor-api/src/fleet_incoming.rs::plan` `crates/orbivisor-driver/src/mounts.rs::cephfs_fsid` |
+| D-1487 | `shared-folders` | 계획 194 설계 3.1절 | 내용이 있을 때 이름을 확인한다 | 웹은 삭제할 때 항상 이름을 요구하고 CLI는 --yes를 받는다. | `web/src/shares/SharesPage.tsx` `crates/orbivisorctl/src/share.rs` |
+| D-1488 | `inventory-view` | 폴더 contents의 종류 목록과 오류 문구 | 공유 폴더 종류를 나열하지 않는다 | kinds=shared-folder를 받는다. | `crates/orbivisor-api/src/inventory.rs::parse_list` |
+| D-1489 | `os-patches` | 계획 199 설계 4절 | 보고 공지 300개, 패키지 500개 | 보고는 공지 100개, dnf 공지마다 패키지와 CVE는 각각 12개까지다. | `crates/orbivisor-types/src/os_patch.rs::found` `crates/orbivisor-types/src/os_patch.rs::parse_dnf` |
+| D-1490 | `os-patches` | docs/guide/patching.md 노드 패치 | Debian·Ubuntu 재부팅 표시 파일을 설명한다 | 다음 부팅의 커널 링크와도 비교한다. | `crates/orbivisor-api/src/os_patches.rs::reboot_required` |
+| D-1491 | `os-patches` | docs/guide/patching.md 폐쇄망 | 공지 없는 미러에 정보 없음 표시 | dnf 보안 목록과 전체 업데이트가 모두 비면 공지 유무를 추가 조회하지 않는다. | `crates/orbivisor-types/src/os_patch_cmd.rs::dnf_without_advisories` |
+| D-1492 | `guest-patches` | docs/guide/patching.md 게스트 확인 | 리더가 확인한다 | 게스트를 실행하는 노드가 자기 VM을 확인한다. | `crates/orbivisor-api/src/guest_patches.rs::running` |
+| D-1493 | `guest-patches` | docs/guide/patching.md 게스트 패치 | 패치 중 전원 변경을 막는다 | 강제 정지는 허용한다. 기존 시험에서 202를 확인한다. | `crates/orbivisor-api/tests/guest_patches.rs::a_vm_that_is_being_patched_is_busy` |
+| D-1494 | `guest-patches` | 계획 199 설계 3~4절 | 에이전트의 설치 인자는 source | 에이전트 명령은 scope와 disk를 보낸다. | `crates/orbivisor-types/src/guest_patch.rs::command` |
+| D-1495 | `patch-files` | docs/guide/patching.md ISO 생성 예 | 파일 이름에서 x86-64를 사용한다 | 스크립트는 x86_64로 쓴다. | `crates/orbivisor-api/assets/patch-iso.sh` |
+| D-1496 | `web-shell` | docs/guide/web-ui.md 이 화면 | 시작 단계별로 이동 링크를 설명한다 | 현재 화면 또는 목적지가 없는 단계는 링크를 만들지 않는다. | `web/src/guide/PageGuide.tsx::StepRow` |
+| D-1497 | `network-topology` | docs/guide/network.md 한계 | 망마다 약 24장 | VM은 노드별로 한 쪽에 24대씩 나눈다. | `web/src/topology/PathView.tsx::VmSummary` |
+| D-1498 | `alert-rule-builder` | docs/guide/web-ui.md 경보 규칙 | 두 조건 또는 전체 변경을 설명한다 | 선택 위치의 앞뒤를 나누는 선택지도 제공한다. | `web/src/rules/tree.ts::linkChoices` |
 
 ### Q — 결함 의심과 의문
 
@@ -2030,7 +2049,7 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | Q-356 | `node-maintenance` | 결함 의심: 위임받은 사람은 CLI로 유지보수를 바꿀 수 없다 | `node maintenance`가 `PUT /nodes/{key}`로 써서 `node.maintain`만 가진 사람은 403이다 | 계획 101이 그 사람을 위해 `POST /nodes/{key}/maintenance`를 만들었고 웹은 그 길을 쓰며 CLI의 비우기와 얼림 풀기는 위임으로도 된다 | `crates/orbivisorctl/src/cli.rs::node_maintenance` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | 높음 |
 | Q-357 | `host-shutdown` | 결함 의심: 이미 비우는 중에 `migrate` 정책으로 호스트가 꺼지면 도는 비우기를 기다리지 않는다 | 새 비우기가 409 `node_busy`로 거절되면 경고만 남기고 곧바로 실행기를 멈추고 남은 HA VM을 끈다 | 안내서와 `prepare_shutdown`의 주석은 비우기가 끝나거나 10분이 될 때까지 기다린다고 한다 | `crates/orbivisord/src/member.rs::migrate_away` `crates/orbivisor-api/src/drain.rs::start_drain` | 높음 |
 | Q-358 | `host-shutdown` | 결함 의심: 얼림 풀기가 `migrate` 표시도 지워 정책이 켠 유지보수가 남는다 | 동작의 종류를 보지 않고 오프라인 노드의 표시를 지워 돌아온 노드가 유지보수를 끄지 않는다 | API 설명과 CLI 도움말은 `freeze`로 얼린 노드만 말하고 정책이 유지보수를 켰다는 기록은 그 표시에만 있다 | `crates/orbivisor-api/src/drain.rs::unfreeze_node` `crates/orbivisord/src/bootstrap.rs::end_shutdown_maintenance` | 중간 |
-| Q-359 | `node-maintenance` `host-shutdown` `cluster-upgrade` | 결함 의심: 손으로 한 비우기와 종료 정책 `migrate`의 비우기도 업그레이드의 `stay`·`cold`를 따른다 | 끝나지 않은 업그레이드의 노드 목록에 그 노드가 있기만 하면 차례가 아니거나 끝났어도 `stay`인 VM을 남긴 채 성공하고 알리지 않는다 | 계획 118은 그 노드를 지금 올리는 업그레이드의 처리를 읽는다고 하고 안내서는 성공이 노드가 빈 것이라고 한다 | `crates/orbivisor-api/src/tasks/drain.rs::upgrade_vm_actions` | 중간 |
+| Q-359 | `node-maintenance` `host-shutdown` `cluster-upgrade` | 결함 의심: 손으로 한 비우기와 종료 정책 `migrate`의 비우기도 업그레이드의 `stay`·`cold`를 따른다 | `scheduled`가 아닌 미완료 업그레이드의 노드 목록에 그 노드가 있기만 하면 차례가 아니거나 끝났어도 `stay`인 VM을 남긴 채 성공하고 알리지 않는다 | 계획 118은 그 노드를 지금 올리는 업그레이드의 처리를 읽는다고 하고 안내서는 성공이 노드가 빈 것이라고 한다 | `crates/orbivisor-api/src/tasks/drain.rs::upgrade_vm_actions` | 중간 |
 | Q-360 | `node-maintenance` `fleet-move` `fleet-incoming` | 결함 의심: 다른 클러스터와 주고받는 중인 VM을 두고 비우기가 성공한다 | 받는 예약과 보내는 중인 VM을 옮기지도 기다리지도 않아 보내는 VM이 아직 이 노드에서 돌아도 성공한다. 받는 쪽의 확정도 그 노드가 유지보수인지 다시 보지 않는다 | fleet 설계 §10.3은 보내는 노드와 받는 노드의 비우기가 그 VM을 기다린다고 하고 클러스터 안의 들어오는 마이그레이션은 기다린다 | `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-types/src/vm.rs::fleet_held` `crates/orbivisor-api/src/fleet_incoming.rs::commit_incoming` | 높음 |
 | Q-361 | `node-maintenance` `cold-move` `cluster-upgrade` | 결함 의심: 업그레이드에서 `cold`를 고른 GPU VM·기밀 VM이 그대로 비우기를 막는다 | `cold`는 라이브로 옮길 수 있는 VM에만 먹고 GPU VM·기밀 VM은 `gpu_policy`를 따라 기본 `block`이면 비우기가 실패해 업그레이드가 멈춘다. `gpu_policy`가 `stop`이면 옮기지 않고 끈 채 비우기가 성공하고, 업그레이드는 다시 켜지 않는다 | 업그레이드 계획은 그 VM에도 `cold`를 고르게 하고 계획 118은 `cold`를 꺼서 옮기기로 적는다 | `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::classify` `crates/orbivisor-api/src/tasks/drain.rs::move_gpu_vm` | 높음 |
 | Q-362 | `node-maintenance` | 의문: 위트니스의 유지보수 | 유지보수 API는 끄기까지 409로 거절하지만 `PUT /nodes/{key}`와 웹은 위트니스에도 받는다 | 둘 가운데 무엇이 의도인지 정하지 못했다 | `crates/orbivisor-api/src/drain.rs::set_node_maintenance` `crates/orbivisor-api/src/resources.rs::update_node` | 중간 |
@@ -2426,7 +2445,7 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | Q-753 | `login-sessions` | 의문: 시험 logins_are_recorded_for_the_user_alone의 단언 하나가 늘 통과한다 | 없는 API `GET /users/erin`의 본문에 `login_at`이 없는지만 보고 상태는 보지 않는다. 코드로만 확인, 재현하지 않음 | 사용자 하나의 보기를 확인하지 못한다 | `crates/orbivisor-api/tests/login_policy.rs::logins_are_recorded_for_the_user_alone`, `crates/orbivisor-api/src/lib.rs` | 낮음 |
 | Q-754 | `permissions` | 지적 경로 수정 · 노드·노드 그룹·보안 그룹 직접 권한 | 고아 정리에서 세 종류도 존재 여부를 확인해 유효한 grant를 남긴다 | 세 종류의 권한이 정리 뒤에도 남는 것을 확인했다. 감사 기록은 별개다 | `crates/orbivisor-api/src/permissions.rs::drop_orphans` `crates/orbivisor-api/tests/permissions.rs::grants_on_nodes_and_groups_survive_the_orphan_cleanup` | 높음 |
 | Q-755 | `permissions` | 결함 의심: 노드·노드 그룹·보안 그룹으로는 grant 목록을 좁힐 수 없다 | `GET /grants?target=node/<id>`가 400 `bad target`이고 `grant list --on node/<이름>`도 실패한다. 코드로만 확인, 재현하지 않음 | `POST /grants`와 CLI의 `--on`은 노드와 노드 그룹을 받는다 | `crates/orbivisor-api/src/permissions.rs::parse_grant_target`, `crates/orbivisorctl/src/access.rs::target_query` | 높음 |
-| Q-756 | `permissions` | 결함 의심: 노드·노드 그룹·보안 그룹의 grant를 내보내면 다시 적용할 수 없다 | 선언형 `Grant` 문서의 `target`은 일곱 종류만 받는데 내보내기는 종류를 가리지 않고 적는다. 그런 문서는 다시 적용하면 막히고 이름도 모두 같다. 코드로만 확인, 재현하지 않음 | 선언형 시험은 내보낸 문서를 다시 적용해 바뀌는 것이 없음을 본다(폴더와 루트 대상만) | `crates/orbivisor-api/src/declarative/kinds/grant.rs::OBJECT_KINDS`, `crates/orbivisor-api/src/declarative/kinds/grant.rs::manifest`, `crates/orbivisor-api/src/declarative/kinds/grant.rs::export_name` | 높음 |
+| Q-756 | `permissions` | 결함 의심. 노드·노드 그룹·보안 그룹·TLS 인증서의 grant를 내보내면 다시 적용할 수 없다 | 선언형 `Grant` 문서의 `target`은 `shared-folder` 포함 여덟 종류만 받는데 내보내기는 종류를 가리지 않고 적는다. 그런 문서는 다시 적용하면 막히고 이름도 모두 같다. 코드로만 확인, 재현하지 않음 | 선언형 시험은 내보낸 문서를 다시 적용해 바뀌는 것이 없음을 본다(폴더와 루트 대상만) | `crates/orbivisor-api/src/declarative/kinds/grant.rs::OBJECT_KINDS`, `crates/orbivisor-api/src/declarative/kinds/grant.rs::manifest`, `crates/orbivisor-api/src/declarative/kinds/grant.rs::export_name` | 높음 |
 | Q-757 | `permissions` | 결함 의심: 권한 넷이 기능 확인 없이 역할에 들어간다 | `node_group.assign`·`node.maintain`·`node.power`·`vm.dedicated`는 이 권한을 모르는 옛 노드가 남아 있어도 받는다. 코드로만 확인, 재현하지 않음 | 검사의 주석은 옛 노드가 이름을 버려 판단이 노드마다 달라지는 것을 막으려 한다고 하고 기능 `folder-hosts`와 `numa`가 있다. 옛 노드가 더 좁게 판단하므로 권한이 넓어지지는 않는다 | `crates/orbivisor-api/src/permissions.rs::check_privilege_features` | 낮음 |
 | Q-758 | `permission-screens` | 결함 의심: 웹에서 자기 접근을 빼는데 대상 이름을 묻지 않는 경우가 있다 | 권한 판에서 폴더 자체에만 건 자기 그룹의 grant, 설정 화면에서 외부 그룹 연결로만 든 그룹이 폴더나 자원에 받은 grant는 보통의 확인만으로 뺀다. 코드로만 확인, 재현하지 않음 | `revokesSelf`의 주석은 내가 든 그룹의 것과 그 대상에서 내 권한의 근거인 것을 모두 자기 접근으로 본다 | `web/src/permissions/grants.ts::revokesSelf`, `web/src/permissions/PermissionsPanel.tsx::PermissionsPanel`, `web/src/permissions/SettingsPermissionsPage.tsx::GrantsPage` | 낮음 |
 | Q-759 | `permissions` | 결함 의심: 공간 구성원에게 보이는 공용 자원에 grant를 주려 하면 403이 아니라 404다 | `POST /grants`는 구성원으로서 가진 권한을 세지 않아 폴더 없는 네트워크·풀·템플릿·보안 그룹을 없는 대상처럼 답한다. 코드로만 확인, 재현하지 않음 | 볼 수 있는 대상에 권한이 모자라면 403이라는 공통 규칙과 다르고 같은 자원의 `GET /permissions/who`는 403이다. 더 엄한 쪽이다 | `crates/orbivisor-api/src/permissions.rs::grant_target`, `crates/orbivisor-types/src/authz_eval.rs::object_target` | 낮음(동작은 높음) |
@@ -3208,7 +3227,7 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | Q-1536 | `diagnose` | 결함 의심: 오류가 많은 노드에서 사건 무렵의 로그 줄이 시간표에서 빠질 수 있다 | 노드·출처별 조회에서 최신 50줄을 먼저 읽는다. 이후 VM이 적힌 줄 우선, 사건과 가까운 순서로 골라도 읽지 못한 줄은 복원되지 않는다 | 여러 노드를 읽도록 개선됐다. 첫 50줄 밖의 사건을 누락하는지는 코드로만 대조했다 | crates/orbivisor-api/src/diagnose.rs::log_entries, crates/orbivisor-driver/src/journal.rs::journal_args | 중간 |
 | Q-1537 | `diagnose` | 결함 의심: 보지 못한 것을 정상으로 답하는 점검이 있다 | 노드를 모르면 networks가 브리지를 보지 않고 ok이고, 대상에 VM이 없으면 node_capacity가 필요한 메모리를 0으로 보아 ok다 | 계획 138-3의 표는 앞을 unknown으로 적었고 대상에 맞지 않는 점검은 skipped라고 한다 (코드로만 확인, 재현하지 않음) | crates/orbivisor-api/src/diagnose.rs::check, crates/orbivisor-api/src/diagnose.rs::capacity | 낮음 |
 | Q-1538 | `diagnose` | 결함 의심: 원인 찾기가 결과에 쓰지 않는 QEMU 로그도 읽는다 | vm.console이 있으면 qemu_log가 없는 증상에서도 로그를 읽고 vm.logs.read 줄을 남긴다 | 읽은 글이 답에 들지 않는데 읽었다는 기록이 남고 다른 노드에 묻는다 (코드로만 확인, 재현하지 않음) | crates/orbivisor-api/src/diagnose.rs::get_diagnose | 낮음 |
-| Q-1539 | `diagnose` | 결함 의심: 새로 읽기 뒤에 바뀐 첫 문제가 펼쳐지지 않는다 | 점검 줄은 처음 그릴 때의 값으로만 펼쳐 같은 점검이 남은 채 첫 문제가 바뀌면 앞의 펼침이 그대로다 | 설계 §3은 첫 문제를 펼쳐 둔다고 한다 (코드로만 확인, 재현하지 않음) | web/src/diagnose/DiagnosePage.tsx::CheckRow | 낮음 |
+| Q-1539 | `diagnose` | 기존 전제 변경 · 첫 문제가 바뀌어도 자동으로 펼치지 않음 | 439f0bb0에서는 점검을 처음에 모두 접는다. 새로 읽기 전후 첫 문제의 자동 펼침을 전제한 과거 관찰은 현행 판정에서 제외한다. | 현행 화면과 이전 설계의 차이. 사용자가 직접 펼칠 수 있다. | `web/src/diagnose/Conclusion.tsx` | 낮음 |
 | Q-1540 | `diagnose` | 의문: 원인 찾기의 메모리 점검이 오버커밋 한도를 보지 않는다 | 메모리 비율이 100 %를 넘으면 켤 수 있는 VM도 memory_short이고 아래면 한도에 막힌 VM도 memory_ok일 수 있다 | 계획 138-3이 정한 셈이지만 쓰는 함수의 설명은 한도가 없을 때의 기준이라고 한다 (코드로만 확인, 재현하지 않음) | crates/orbivisor-api/src/diagnose.rs::free_mib, crates/orbivisor-api/src/scheduler.rs::memory_less_reserve_mib | 중간 |
 | Q-1541 | `diagnose` | 의문: 시간표의 상한이 새 기록을 버린다 | Task는 오래된 것부터 100개를 고르고, 감사는 클러스터 전체의 새 1000줄, 알림 기록은 새 500줄에서 대상을 거른다. 잘린 것은 notes에 없다 | 창 안에 기록이 많으면 사건 뒤의 것이나 대상의 것이 빠진다 (코드로만 확인, 재현하지 않음) | crates/orbivisor-api/src/diagnose.rs::gather, crates/orbivisor-api/src/diagnose.rs::audit_entries | 중간 |
 | Q-1542 | `diagnose` | 의문: 같은 노드의 다른 VM의 경보가 이 VM의 점검과 시간표에 든다 | 볼 수 있는 다른 VM의 경보도 일어난 노드가 같으면 firing_alerts와 시간표에 든다 | 함수의 주석은 일어난 노드로 맞춘다고만 적었다 (코드로만 확인, 재현하지 않음) | crates/orbivisor-api/src/diagnose.rs::on_node | 낮음 |
@@ -3660,7 +3679,7 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | Q-1988 | `network-topology` | 웹 시험 통과 · 화면 검색과 노드 장애의 영향 범위 | 검색 또는 폴더로 줄인 화면 밖의 대상도 노드 장애 영향 계산에 포함된다. | 두 범위의 컴포넌트 시험이다. 실제 노드 장애는 유발하지 않았다. | `web/src/topology/TopologyPage.test.tsx` | 높음 |
 | Q-1989 | `network-topology` | 웹 모의 재현 · 이전 응답에 포트 목록이 없으면 VIP 표시 실패 | `ports`를 뺀 모의 입력에서 `vipText`의 `join` 호출이 `TypeError`로 끝났다. 펼친 네트워크와 관련 부하 분산기를 담은 선택 패널이 이 함수를 부른다 | 접힌 네트워크 줄과 노드 표 자체는 호출하지 않는다. 모의 시험은 함수 단위이며 실제 혼합 배포와 화면 전체의 영향은 미확인이다 | `web/src/topology/parts.tsx::vipText` `web/src/topology/PathView.tsx::NetworkBlock` `web/src/topology/SelectionPanel.tsx::SelectionPanel` `crates/orbivisor-api/src/topology.rs::TopoLb` | 중간 |
 | Q-1990 | `evpn-zones` | 의문 · EVPN 이웃을 바꾼 직후의 경보와 웹 상태 | 옛 이웃이 연결됐다는 노드 보고가 남아 있으면 경보 조건은 거짓이지만 웹은 새 이웃의 세션을 대기로 보일 수 있다 | 리더는 세션 중 하나만 연결되면 현재 설정과 주소를 대조하지 않는다. 노드가 새로 보고하기 전의 상태 차이를 코드로 확인했고 재현하지 않았다 | `crates/orbivisor-api/src/alerts/engine.rs::evpn_findings` `web/src/networks/zones/EvpnSection.tsx::EvpnSection` | 낮음 |
-| Q-1991 | `version-compat` | 격리 시험 통과 · 이전 혼합 판 시험의 노드 교체 전 중단 | `MIXED_CHECKED`에 새 기능이 포함됐다. `93aabc94`에서 시작해 다섯 기능의 혼합 판 거부 검사와 노드 세 대 교체를 마쳤다. | `07e2fcaf`에서 `369fe894`로도 `saml-scim` 거부와 세 노드 교체를 확인했다. 과거 중단은 시험 목록 누락이었다. 실배포 업그레이드는 하지 않았다. `3be0393c`에서 `419a61f6`로 올릴 때도 새 기능 `ceph-fs`의 혼용 거절과 세 노드 교체가 통과했다. | `crates/orbivisord/tests/upgrade.rs::rolling_upgrade` | 높음 |
+| Q-1991 | `version-compat` | 격리 시험 통과 · 이전 혼합 판 시험의 노드 교체 전 중단 | `MIXED_CHECKED`에 새 기능이 포함됐다. `93aabc94`에서 시작해 다섯 기능의 혼합 판 거부 검사와 노드 세 대 교체를 마쳤다. 439f0bb0에서는 419a61f6과 혼용해 `shared-folders`·`os-patching` 검사와 세 노드 교체를 마쳤다. | `07e2fcaf`에서 `369fe894`로도 `saml-scim` 거부와 세 노드 교체를 확인했다. 과거 중단은 시험 목록 누락이었다. 실배포 업그레이드는 하지 않았다. `3be0393c`에서 `419a61f6`로 올릴 때도 새 기능 `ceph-fs`의 혼용 거절과 세 노드 교체가 통과했다. | `crates/orbivisord/tests/upgrade.rs::rolling_upgrade` | 높음 |
 | Q-1992 | `usb-redirection` | 입력 경로 수정 · 같은 장치의 일련번호 참조와 포트 참조 | 유일한 일련번호가 있는 장치를 새로 포트로 지정하면 `usb_by_serial`로 거부한다. 사용 중이면 `usb_in_use`를 먼저 검사한다. | 동일 목록을 전제한 입력 검사다. 연결 뒤 장치가 추가되는 경우는 `Q-2023`이다. | `crates/orbivisor-api/tests/usb.rs::a_usb_device_goes_to_one_vm_and_only_when_it_is_free` | 중간 |
 | Q-1993 | `usb-redirection` | 모의 시험 통과 · 연결 조정 도중 목록 변경 | 상태를 쓰기 직전에 노드·단계와 순서가 있는 참조 목록을 다시 비교한다. | 목록이 바뀌면 쓰지 않는 시험이다. 실제 장치 연결 타이밍은 미확인이다. | `crates/orbivisor-api/tests/two_nodes.rs::usb_states_are_not_written_for_a_list_that_changed_meanwhile` | 중간 |
 | Q-1994 | `usb-redirection` | 입력 경로 수정 · 장치 분리 중 메모리 스냅샷 명시 | 참조가 없어도 USB 상태가 남으면 메모리 명시 요청은 409다. 예약은 메모리를 제외한다. | API의 거절과 예약 분기를 구분했다. 마지막 참조가 없는 상태와 예약은 코드 대조다. | `crates/orbivisor-api/src/snapshots.rs::plan_create` | 중간 |
@@ -3700,6 +3719,17 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | Q-2028 | `storage-pools` `ha-checks` | 모의 재현 · 마운트 지점이 같고 파일 시스템 종류가 다를 때의 판정 | NFS와 CephFS의 마운트 경로를 합쳐 비교해 반대 종류만 있는 경로도 드라이버가 허용한다 | 합성 mountinfo로 양방향의 경로 검사까지 확인했다. 의도하지 않은 저장소에 접근할 여지가 있다. 실제 마운트·쓰기 및 HA 판정 결과는 확인하지 않았다 | `crates/orbivisor-driver/src/storage.rs::check_pool_root_with` `crates/orbivisor-driver/src/mounts.rs::pool_mount_points` `crates/orbivisord/src/checks.rs::pool_pending` | 높음 |
 | Q-2029 | `state-backup` | 모의 재현 · 외부 CephFS에도 클러스터 밖 저장소 권고 표시 | 상태 백업 설정에서 NFS 외에는 모두 내부 풀로 분류한다. 외부용 conf와 사용자를 준 CephFS를 골라도 권고 문구가 표시된다 | 웹 모의 목록에서 NFS로 바꾸면 문구가 사라졌다. 화면 안내에 한정되며 백업 실패를 뜻하지 않는다 | `web/src/settings/StateBackupSection.tsx::StateBackupSection` | 낮음 |
 | Q-2030 | `ceph-keys` | 모의 재현 · 마운트 키 정리 시 관리 대상이 아닌 파일까지 삭제될 가능성 | 관리 디렉터리에서 접두사와 확장자가 맞으면 숫자 세대가 아닌 `orbivisor-fs-lab`의 파일도 정리한다 | 임시 디렉터리의 가짜 파일로 확인했다. 관리 디렉터리를 공유하고 이름까지 겹쳐야 하며 운영 파일의 손실은 관찰하지 않았다 | `crates/orbivisor-driver/src/ceph/host.rs::write_mount_secrets` `crates/orbivisor-api/src/ceph_fs.rs::our_mount_user` | 높음 |
+| Q-2031 | `folder-quotas` | 모의 재현 · 공유 폴더의 디스크 사용량 누락 | 100 MiB 한도에 60 MiB를 배정해도 usage와 limits의 사용량이 0이다. 41 MiB 추가는 409 quota_exceeded다. | 조회한 여유 공간과 실제 배정 가능량이 다르다. | `crates/orbivisor-api/src/quota.rs::direct_usage_moved` `crates/orbivisor-cluster/src/folders.rs` | 높음 |
+| Q-2032 | `shared-folders` | 모의 재현 · 최대 개수에 도달하면 자동 스냅샷 정리 중단 | 자동 99개에서 보존 수를 1로 줄이고 수동 한 건을 더하면 다음 자동 생성은 100개 제한에서 실패한다. | 오래된 자동분 정리보다 개수 검사가 앞선다. 추가 수동 요청도 202 후 작업이 실패한다. | `crates/orbivisor-api/src/shares.rs::check_room` `crates/orbivisor-api/src/tasks/share.rs::snapshot` | 높음 |
+| Q-2033 | `guest-patches` | 모의 재현 · 자동 확인 오류 후 ISO 원본 식별자 소실 | patch.iso 확인 성공 뒤 구버전 응답을 모의하자 AgentOld와 source 없음이 기록됐다. | 파일 원본이면 저장소 자동 확인을 피하는 분기에 필요한 값이 사라진다. | `crates/orbivisor-api/src/guest_patches.rs::look_by_itself` `crates/orbivisor-types/src/os_patch.rs::followed_by` | 높음 |
+| Q-2034 | `diagnose` | 웹 모의 재현 · 대기 중인 경보에 해제 문구 표시 | 시간표에 Alert pending이 남아 있는데 결론에 cleared가 표시된다. | 발화 전 대기와 해제가 구분되지 않는다. | `crates/orbivisor-api/src/diagnose.rs::firing` `web/src/diagnose/Conclusion.tsx` | 높음 |
+| Q-2035 | `storage-pools` | 모의 재현 · 직접 지정한 NFS 버전이 재시도에서 빠짐 | 첫 옵션이 vers=4.1이면 프로토콜 미지원 뒤 버전 없이 재시도한다. hard,vers=4.1은 한 번만 시도한다. | 같은 버전 지정이 순서나 표기에 따라 다르게 적용된다. | `crates/orbivisord/src/pools.rs::mount_nfs` `crates/orbivisord/src/pools.rs::mount_args` | 높음 |
+| Q-2036 | `shared-folders` | 웹 모의 재현 · 공유 폴더를 그대로 저장해도 제한값 변경 | 1,048,576바이트가 편집 화면에서 0.001 GiB로 보이고 저장하면 1,073,742바이트를 보낸다. | 사용자가 고치지 않은 할당량이 25,166바이트 늘어난다. | `web/src/shares/SharesPage.tsx::ShareSheet` `web/src/shares/shares.ts::shareLimits` | 높음 |
+| Q-2037 | `shared-folders` | 코드 대조 · 관리형 CephFS 판별 범위 차이 | 웹은 경로와 마운트 사용자로 판정하고 서버는 관리 파일 시스템 이름도 비교한다. | 외부 풀이 같은 사용자 이름을 쓰면 크기 제한이나 스냅샷을 선택해도 거절될 수 있다. | `web/src/shares/shares.ts::managedFs` `crates/orbivisor-api/src/ceph_fs.rs::managed_fs` | 중간 |
+| Q-2038 | `guest-patches` | 코드 대조 · 게스트 패치의 권한별 버튼과 API 조건 차이 | 수동 확인 메뉴는 vm.power도 요구한다. 반대로 설치 선택에는 vm.snapshot 검사가 없다. | 확인만 가능한 사용자의 작업이 숨거나 스냅샷이 필요한 설치가 거절될 수 있다. | `web/src/patches/PatchesPage.tsx` `crates/orbivisor-api/src/authz_routes.rs` `crates/orbivisor-api/src/guest_patches.rs` | 중간 |
+| Q-2039 | `guest-patches` | 코드 대조 · 이중화 VM의 수동 확인 허용 차이 | 실행 중이고 채널이 있으면 화면에서 확인을 선택할 수 있으나 FT 작업 제약에서 거절한다. | 완료할 수 없는 작업을 선택하게 될 수 있다. | `web/src/patches/PatchesPage.tsx` `crates/orbivisor-types/src/ft.rs::ft_allows` | 중간 |
+| Q-2040 | `screen-learning` | 코드 대조 · 학습 순번·목차와 메뉴의 표시 조건 차이 | 화면의 단원 순번은 권한 필터 전, 목차의 총수는 필터 후에 계산한다. 메뉴에서 숨은 기능이 목차에 남을 수도 있다. | 사용자마다 화면 간 진행 수치나 접근 가능한 단원 표시가 달라질 수 있다. | `web/src/guide/LearnPage.tsx` `web/src/guide/path.ts::placeInPath` `web/src/layout/nav.ts::visibleItems` | 중간 |
+| Q-2041 | `folder-members` `permissions` | 코드 대조 · 공유 폴더를 CLI 공통 대상에 지정할 수 없음 | API의 shared-folder 대상과 달리 CLI 멤버 이동, grant --on, 권한 객체 파서는 이 종류를 받지 않는다. | 지원하는 작업을 일반 관리 명령으로 수행하지 못한다. | `crates/orbivisorctl/src/access.rs::member_item` `crates/orbivisorctl/src/access.rs::object_arg` | 중간 |
 
 ### 뿌리가 같은 결함 의심
 
@@ -4065,6 +4095,10 @@ lifecycle 도메인 묶음에서는 노드 올리기가 막히거나 겹치는 �
 | U-171 | `saml-sso` `scim-provisioning` `scim-tokens` | 실제 Entra ID·Okta·ADFS와의 인증 및 프로비저닝. Keycloak 26 실험 기록과 응답 형식별 시험은 별도 근거다 | `docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md` 10절 |
 | U-172 | `ceph-fs` `ceph-lifecycle` `storage-pools` `ha-checks` | 실제 다중 노드의 CephFS 장애 인계, 유지보수 재마운트와 장애 회복 후 VM 입출력 · 설계의 Ceph 명령 출력과 이번 모의 시험으로 실제 장애 회복은 판정할 수 없다 | `docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md` |
 | U-173 | `ceph-osds` `ceph-setup` | Rocky·Alma 10에서 ceph-volume 기동, OSD 추가와 재부팅 후 서비스 · 스크립트와 Python 보완 함수는 시험했다. EL10 패키지 설치·재기동은 실행하지 않았다 | `packaging/ceph-volume/sitecustomize.py` |
+| U-174 | `shared-folders` | Linux의 SELinux 서비스 문맥에서 virtiofsd 시작과 VM 이동, Windows 마운트 | crates/orbivisor-driver/tests/qemu_shares.rs 및 docs/guide/storage.md |
+| U-175 | `os-patches` | 노드 패키지 설치와 커널 변경, 재부팅 및 일시 유닛 복구 | docs/guide/patching.md 및 crates/orbivisor-api/src/os_patches.rs |
+| U-176 | `guest-patches` | 게스트 설치와 재부팅 후 서비스 복귀 및 부하 분산기 상태 회복 | docs/guide/patching.md 및 crates/orbivisor-api/src/guest_patches.rs |
+| U-177 | `patch-files` | 실제 폐쇄망용 ISO 생성과 다른 노드로 전송 후 마운트 및 패치 설치 | scripts/test-patch-iso.sh 및 crates/orbivisor-api/assets/patch-iso.sh |
 
 ### 지도와 계약 목록에 걸린 의문
 

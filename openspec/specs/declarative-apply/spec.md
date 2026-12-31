@@ -1,6 +1,6 @@
 # declarative-apply
 
-> 기준 main `369fe894` (2026-12-30) · 도메인 automation · 계보 계획 73, 77, 102, 178, 184, 185, 192, 193 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 automation · 계보 계획 73, 77, 102, 178, 184, 185, 192, 193, 194 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
 
 ## Purpose
 
@@ -101,6 +101,11 @@ API는 종류와 열쇠(대부분 이름, `Folder`는 트리와 경로, `Grant`�
 
 API는 문서를 적은 차례와 관계없이 참조하는 문서(든 폴더 포함)를 먼저 두고, 앞뒤가 정해지지 않은 것은 종류의 차례와 문서의 차례로 놓아 단계
 번호를 매겨야 한다(SHALL).
+
+#### Scenario: VM과 같은 묶음에서 공유 폴더 선언
+
+- **WHEN** VM의 `shares[].share`가 같은 계획에서 만들 공유 폴더를 가리킨다
+- **THEN** 공유 폴더를 참조 관계에 넣고 VM에 앞서 적용한다. 공유 폴더 갱신은 `quota_bytes`와 `snapshots`를 대상으로 한다
 
 #### Scenario: 거꾸로 적은 문서
 
@@ -656,7 +661,7 @@ CLI `apply --plan`은 파일에 적힌 서버가 지금 `--server`와 같을 때
 | 한 요청은 8 MiB와 문서 1000개까지다 | `crates/orbivisor-api/src/declarative/mod.rs::read_request` `crates/orbivisor-api/src/declarative/plan.rs::check_documents` | — | 코드 |
 | 꼴이 틀린 문서는 요청 전체를 거절한다 | `crates/orbivisor-api/src/declarative/mod.rs::read_request` `crates/orbivisor-api/src/declarative/plan.rs::check_documents` `crates/orbivisor-api/src/declarative/plan.rs::invalid_doc` `crates/orbivisor-types/src/manifest.rs::validate` | `crates/orbivisor-api/tests/declarative.rs::bad_documents_are_refused_with_their_index` `crates/orbivisor-types/src/manifest.rs::validates_common_fields` | 시험 |
 | 한 요청에서 같은 리소스를 두 번 선언할 수 없다 | `crates/orbivisor-api/src/declarative/plan.rs::check_documents` `crates/orbivisor-api/src/declarative/kinds/mod.rs::key_of_doc` | `crates/orbivisor-api/tests/declarative.rs::bad_documents_are_refused_with_their_index` | 시험 |
-| 적용 차례는 서버가 정한다 | `crates/orbivisor-api/src/declarative/plan.rs::order` `crates/orbivisor-api/src/declarative/plan.rs::cycle` `crates/orbivisor-api/src/declarative/kinds/mod.rs::ORDER` | `crates/orbivisor-api/src/declarative/plan.rs::documents_are_ordered_by_reference_then_kind` `crates/orbivisor-api/src/declarative/plan.rs::a_cycle_names_its_members` `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` | 시험 |
+| 적용 차례는 서버가 정한다 | `crates/orbivisor-api/src/declarative/plan.rs::order` `crates/orbivisor-api/src/declarative/plan.rs::cycle` `crates/orbivisor-api/src/declarative/kinds/mod.rs::ORDER` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::updatable` `crates/orbivisor-api/src/declarative/kinds/vm.rs::refs` `crates/orbivisor-api/src/declarative/kinds/vm.rs::precheck` | `crates/orbivisor-api/src/declarative/plan.rs::documents_are_ordered_by_reference_then_kind` `crates/orbivisor-api/src/declarative/plan.rs::a_cycle_names_its_members` `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/shares.rs::shared_folders_are_declared` | 시험 |
 | 미리 보기는 계획만 답하고 아무것도 쓰지 않는다 | `crates/orbivisor-api/src/declarative/mod.rs::apply` `crates/orbivisor-api/src/declarative/plan.rs::make_plan` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/audit.rs::a_dry_run_and_a_started_task_are_told_apart` | 시험 |
 | 함께 쓸 수 없는 인자는 거절한다 | `crates/orbivisor-api/src/declarative/mod.rs::read_request` `crates/orbivisor-api/src/declarative/mod.rs::apply` | — | 코드 |
 | 같은 계획이 먼저 만들 것은 있는 것으로 친다 | `crates/orbivisor-api/src/declarative/plan.rs::make_plan` `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/kinds/vm.rs::VmAdapter` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/declarative_kinds_b.rs::ha_and_access_kinds_apply_in_order_and_round_trip` | 시험 |
@@ -683,6 +688,8 @@ CLI `apply --plan`은 파일에 적힌 서버가 지금 `--server`와 같을 때
 | 선언한 메모리 회수 설정을 패치로 옮긴다 | `crates/orbivisor-api/src/declarative/kinds/settings.rs::patch_body` `crates/orbivisor-api/src/declarative/kinds/settings.rs::write` | — | 코드 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — VM과 같은 묶음에서 공유 폴더 선언 조건을 반영했다. 선언 API와 자료형을 대조했다. 실제 마운트 단계를 포함한 통합 시험은 미확인이다.
 
 - **369fe894 대조** — `crates/orbivisor-api/tests/declarative_kinds_a.rs::saml_realms_keep_their_scim_tokens`은 새 SCIM 사례에 한정된 시험이다. 표시 이름 변경 전후의 저장된 SCIM 필드 전체를 비교한 시험이다. 토큰 발급과 삭제는 `scim-tokens`가 다룬다.
 

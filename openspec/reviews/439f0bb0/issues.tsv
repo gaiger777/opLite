@@ -1,0 +1,40 @@
+항목	분류	상태	대상	현재 동작	검증과 한계	근거	대조 커밋
+D-135	기존 문서 차이	문서 대조	key-providers alert-defaults vm-ft	기본 규칙 61개. 안내서 본문 29개, 표 38행 39개로 22개 누락.	critical 24개와 warning 37개. 신규 공유 규칙 둘은 기본 설치 대상이다.	crates/orbivisor-types/src/alert.rs::default_safety_rules	439f0bb0
+D-490	기존 문서 차이	해소	state-backup	상태 백업을 저장할 경로는 -O 또는 --out-file로 준다.	안내서의 파일 경로, CLI 도움말과 파일 권한 시험 대조. -o는 전역 출력 형식이다.	crates/orbivisorctl/src/state_backup.rs::write_private	439f0bb0
+D-499	기존 문서 차이	문서 대조	cluster-upgrade	업그레이드 차단 작업에 node-os-patch 설치도 들어간다.	build_plan의 미완료 작업 목록 대조. 패치 확인은 제외한다.	crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan	439f0bb0
+D-604	기존 문서 차이	문서 대조	permissions	권한 41개. 안내서 권한 표에서 share.use도 빠진다.	권한 열거와 안내서 비교.	crates/orbivisor-types/src/authz.rs::Privilege	439f0bb0
+D-605	기존 문서 차이	문서 대조	permissions	operator는 share.use를 포함한다.	내장 역할과 웹 권한 목록 대조.	crates/orbivisor-types/src/authz.rs::builtin_privileges	439f0bb0
+D-606	기존 문서 차이	문서 대조	permissions	API grant 생성 대상 12종. CLI --on은 8종이다.	공유 폴더 추가 후 생성과 조회 및 CLI 비교.	crates/orbivisor-types/src/folder.rs::of, crates/orbivisorctl/src/access.rs::object_arg	439f0bb0
+D-608	기존 문서 차이	문서 대조	permissions	필터에는 shared-folder/<id>도 쓸 수 있다.	OpenAPI의 target 설명과 파서 대조.	crates/orbivisor-api/src/permissions.rs::parse_grant_target	439f0bb0
+Q-359	기존 결함 의심	코드 대조	node-maintenance host-shutdown cluster-upgrade	수동 비우기도 진행 중인 업그레이드의 VM별 결정을 가져온다.	scheduled는 제외한다. 자동 비우기와 동시 실행은 재현하지 않았다.	crates/orbivisor-api/src/tasks/drain.rs::upgrade_vm_actions	439f0bb0
+Q-755	기존 결함 의심	코드 대조	permissions	노드·노드 그룹·보안 그룹의 grant는 생성되나 대상별 조회가 안 된다.	12종 생성, 9종 필터. 새 공유 폴더 대상은 양쪽 모두 지원한다.	crates/orbivisor-api/src/permissions.rs::parse_grant_target, crates/orbivisorctl/src/access.rs::target_query	439f0bb0
+Q-756	기존 결함 의심	코드 대조	permissions	선언형 Grant는 공유 폴더를 포함해 8종만 받는다.	내보낸 node, node-group, security-group, tls-certificate 대상의 재적용은 실행하지 않았다.	crates/orbivisor-api/src/declarative/kinds/grant.rs::OBJECT_KINDS, crates/orbivisor-api/src/declarative/kinds/grant.rs::manifest, crates/orbivisor-api/src/declarative/kinds/grant.rs::export_name	439f0bb0
+Q-1539	기존 결함 의심	기존 전제 변경	diagnose	진단 상세의 점검은 최초에 모두 접혀 있다.	첫 문제 자동 펼침을 전제한 이전 판정은 현행 동작과 구분한다.	web/src/diagnose/Conclusion.tsx	439f0bb0
+Q-1991	기존 결함 의심	격리 시험 통과	version-compat	직전 제품 419a61f6에서 새 기능 2개를 확인하고 3노드 교체 완료.	실행 파일 혼용 시험 2건 통과. 실제 서버·패키지 교체는 미실행.	crates/orbivisord/tests/upgrade.rs::rolling_upgrade	439f0bb0
+D-1487	신규 문서 차이	문서 대조	shared-folders	웹은 삭제할 때 항상 이름을 요구하고 CLI는 --yes를 받는다.	계획 194 설계 3.1절 — 내용이 있을 때 이름을 확인한다	web/src/shares/SharesPage.tsx crates/orbivisorctl/src/share.rs	439f0bb0
+D-1488	신규 문서 차이	문서 대조	inventory-view	kinds=shared-folder를 받는다.	폴더 contents의 종류 목록과 오류 문구 — 공유 폴더 종류를 나열하지 않는다	crates/orbivisor-api/src/inventory.rs::parse_list	439f0bb0
+D-1489	신규 문서 차이	문서 대조	os-patches	보고는 공지 100개, dnf 공지마다 패키지와 CVE는 각각 12개까지다.	계획 199 설계 4절 — 보고 공지 300개, 패키지 500개	crates/orbivisor-types/src/os_patch.rs::found crates/orbivisor-types/src/os_patch.rs::parse_dnf	439f0bb0
+D-1490	신규 문서 차이	문서 대조	os-patches	다음 부팅의 커널 링크와도 비교한다.	docs/guide/patching.md 노드 패치 — Debian·Ubuntu 재부팅 표시 파일을 설명한다	crates/orbivisor-api/src/os_patches.rs::reboot_required	439f0bb0
+D-1491	신규 문서 차이	문서 대조	os-patches	dnf 보안 목록과 전체 업데이트가 모두 비면 공지 유무를 추가 조회하지 않는다.	docs/guide/patching.md 폐쇄망 — 공지 없는 미러에 정보 없음 표시	crates/orbivisor-types/src/os_patch_cmd.rs::dnf_without_advisories	439f0bb0
+D-1492	신규 문서 차이	문서 대조	guest-patches	게스트를 실행하는 노드가 자기 VM을 확인한다.	docs/guide/patching.md 게스트 확인 — 리더가 확인한다	crates/orbivisor-api/src/guest_patches.rs::running	439f0bb0
+D-1493	신규 문서 차이	문서 대조	guest-patches	강제 정지는 허용한다. 기존 시험에서 202를 확인한다.	docs/guide/patching.md 게스트 패치 — 패치 중 전원 변경을 막는다	crates/orbivisor-api/tests/guest_patches.rs::a_vm_that_is_being_patched_is_busy	439f0bb0
+D-1494	신규 문서 차이	문서 대조	guest-patches	에이전트 명령은 scope와 disk를 보낸다.	계획 199 설계 3~4절 — 에이전트의 설치 인자는 source	crates/orbivisor-types/src/guest_patch.rs::command	439f0bb0
+D-1495	신규 문서 차이	문서 대조	patch-files	스크립트는 x86_64로 쓴다.	docs/guide/patching.md ISO 생성 예 — 파일 이름에서 x86-64를 사용한다	crates/orbivisor-api/assets/patch-iso.sh	439f0bb0
+D-1496	신규 문서 차이	문서 대조	web-shell	현재 화면 또는 목적지가 없는 단계는 링크를 만들지 않는다.	docs/guide/web-ui.md 이 화면 — 시작 단계별로 이동 링크를 설명한다	web/src/guide/PageGuide.tsx::StepRow	439f0bb0
+D-1497	신규 문서 차이	문서 대조	network-topology	VM은 노드별로 한 쪽에 24대씩 나눈다.	docs/guide/network.md 한계 — 망마다 약 24장	web/src/topology/PathView.tsx::VmSummary	439f0bb0
+D-1498	신규 문서 차이	문서 대조	alert-rule-builder	선택 위치의 앞뒤를 나누는 선택지도 제공한다.	docs/guide/web-ui.md 경보 규칙 — 두 조건 또는 전체 변경을 설명한다	web/src/rules/tree.ts::linkChoices	439f0bb0
+Q-2031	신규 결함 의심	모의 재현	folder-quotas	공유 폴더의 디스크 사용량 누락 — 100 MiB 한도에 60 MiB를 배정해도 usage와 limits의 사용량이 0이다. 41 MiB 추가는 409 quota_exceeded다.	격리 API와 모의 Ceph에서 확인했다. 이동 미리 보기는 같은 합산 함수를 쓰는지 대조했다.	crates/orbivisor-api/src/quota.rs::direct_usage_moved crates/orbivisor-cluster/src/folders.rs	439f0bb0
+Q-2032	신규 결함 의심	모의 재현	shared-folders	최대 개수에 도달하면 자동 스냅샷 정리 중단 — 자동 99개에서 보존 수를 1로 줄이고 수동 한 건을 더하면 다음 자동 생성은 100개 제한에서 실패한다.	자동분 상태 99개를 주입하고 API로 일정 변경과 수동 추가 후 자동 작업을 직접 실행했다.	crates/orbivisor-api/src/shares.rs::check_room crates/orbivisor-api/src/tasks/share.rs::snapshot	439f0bb0
+Q-2033	신규 결함 의심	모의 재현	guest-patches	자동 확인 오류 후 ISO 원본 식별자 소실 — patch.iso 확인 성공 뒤 구버전 응답을 모의하자 AgentOld와 source 없음이 기록됐다.	모의 에이전트의 자동 조회와 저장 상태를 확인했다. 실제 외부 저장소 접근은 확인하지 않았다.	crates/orbivisor-api/src/guest_patches.rs::look_by_itself crates/orbivisor-types/src/os_patch.rs::followed_by	439f0bb0
+Q-2034	신규 결함 의심	웹 모의 재현	diagnose	대기 중인 경보에 해제 문구 표시 — 시간표에 Alert pending이 남아 있는데 결론에 cleared가 표시된다.	대기 경보만 있는 모의 응답을 렌더링했다. 서버와 화면을 함께 실행하지 않았다.	crates/orbivisor-api/src/diagnose.rs::firing web/src/diagnose/Conclusion.tsx	439f0bb0
+Q-2035	신규 결함 의심	모의 재현	storage-pools	직접 지정한 NFS 버전이 재시도에서 빠짐 — 첫 옵션이 vers=4.1이면 프로토콜 미지원 뒤 버전 없이 재시도한다. hard,vers=4.1은 한 번만 시도한다.	FakeMount로 다섯 가지 옵션 조합을 대조했다. 실제 협상 버전은 미확인이다.	crates/orbivisord/src/pools.rs::mount_nfs crates/orbivisord/src/pools.rs::mount_args	439f0bb0
+Q-2036	신규 결함 의심	웹 모의 재현	shared-folders	공유 폴더를 그대로 저장해도 제한값 변경 — 1,048,576바이트가 편집 화면에서 0.001 GiB로 보이고 저장하면 1,073,742바이트를 보낸다.	화면 입력값과 모의 서버가 받은 PATCH 본문을 확인했다. 실제 볼륨 갱신은 미실행이다.	web/src/shares/SharesPage.tsx::ShareSheet web/src/shares/shares.ts::shareLimits	439f0bb0
+Q-2037	신규 결함 의심	코드 대조	shared-folders	관리형 CephFS 판별 범위 차이 — 웹은 경로와 마운트 사용자로 판정하고 서버는 관리 파일 시스템 이름도 비교한다.	외부 CephFS 구성은 실행하지 않았다.	web/src/shares/shares.ts::managedFs crates/orbivisor-api/src/ceph_fs.rs::managed_fs	439f0bb0
+Q-2038	신규 결함 의심	코드 대조	guest-patches	게스트 패치의 권한별 버튼과 API 조건 차이 — 수동 확인 메뉴는 vm.power도 요구한다. 반대로 설치 선택에는 vm.snapshot 검사가 없다.	권한 분기 비교. 실제 제한 역할로 조작하지 않았다.	web/src/patches/PatchesPage.tsx crates/orbivisor-api/src/authz_routes.rs crates/orbivisor-api/src/guest_patches.rs	439f0bb0
+Q-2039	신규 결함 의심	코드 대조	guest-patches	이중화 VM의 수동 확인 허용 차이 — 실행 중이고 채널이 있으면 화면에서 확인을 선택할 수 있으나 FT 작업 제약에서 거절한다.	이중화 VM에서 실행하지 않았다.	web/src/patches/PatchesPage.tsx crates/orbivisor-types/src/ft.rs::ft_allows	439f0bb0
+Q-2040	신규 결함 의심	코드 대조	screen-learning	학습 순번·목차와 메뉴의 표시 조건 차이 — 화면의 단원 순번은 권한 필터 전, 목차의 총수는 필터 후에 계산한다. 메뉴에서 숨은 기능이 목차에 남을 수도 있다.	표시 경로의 분기를 대조했다. 모든 역할·기능 조합을 실행하지 않았다.	web/src/guide/LearnPage.tsx web/src/guide/path.ts::placeInPath web/src/layout/nav.ts::visibleItems	439f0bb0
+Q-2041	신규 결함 의심	코드 대조	folder-members permissions	공유 폴더를 CLI 공통 대상에 지정할 수 없음 — API의 shared-folder 대상과 달리 CLI 멤버 이동, grant --on, 권한 객체 파서는 이 종류를 받지 않는다.	종류 변환 목록과 API를 비교했다. 별도 CLI 지원 계획은 확인하지 않았다.	crates/orbivisorctl/src/access.rs::member_item crates/orbivisorctl/src/access.rs::object_arg	439f0bb0
+U-174	신규 실기 확인	실기 미확인	shared-folders	Linux의 SELinux 서비스 문맥에서 virtiofsd 시작과 VM 이동, Windows 마운트	실제 환경을 준비해 추가 확인해야 한다.	crates/orbivisor-driver/tests/qemu_shares.rs 및 docs/guide/storage.md	439f0bb0
+U-175	신규 실기 확인	실기 미확인	os-patches	노드 패키지 설치와 커널 변경, 재부팅 및 일시 유닛 복구	실제 환경을 준비해 추가 확인해야 한다.	docs/guide/patching.md 및 crates/orbivisor-api/src/os_patches.rs	439f0bb0
+U-176	신규 실기 확인	실기 미확인	guest-patches	게스트 설치와 재부팅 후 서비스 복귀 및 부하 분산기 상태 회복	실제 환경을 준비해 추가 확인해야 한다.	docs/guide/patching.md 및 crates/orbivisor-api/src/guest_patches.rs	439f0bb0
+U-177	신규 실기 확인	실기 미확인	patch-files	실제 폐쇄망용 ISO 생성과 다른 노드로 전송 후 마운트 및 패치 설치	실제 환경을 준비해 추가 확인해야 한다.	scripts/test-patch-iso.sh 및 crates/orbivisor-api/assets/patch-iso.sh	439f0bb0

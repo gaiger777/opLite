@@ -23,8 +23,8 @@ cli:cluster promote	yes		--config --confirm --server --output	노드 2대 클러
 cli:cluster restore-confirm	yes		--config --server --output	복구 보류를 해제한다(계획 143-3): `orbivisord restore-state`로 복원한 클러스터는 확인 전까지 HA·자동 시작·배치·예약 작업을 하지 않는다. VM이 실제로 실행 중인 노드를 확인한 뒤 실행한다	crates/orbivisorctl
 cli:cluster upgrade	no		--config --server --output	클러스터 업그레이드(계획 118): 사전 점검·계획, 노드를 하나씩(위트니스 처음, 리더 마지막) 유지보수 → 비우기 → 패키지 → 재시작 → 상태 확인 → 유지보수 해제, 일시 중지·재개·중단·재시도·건너뛰기	crates/orbivisorctl
 cli:cluster upgrade check	yes		--config --server --output	사전 점검과 계획(기본 선택): 과반수 여유, 비우기에 필요한 용량과 HA 예비 용량, 이동할 수 없는 VM, 실행 중인 작업, 버전 건너뛰기, 데이터 형식	crates/orbivisorctl
-cli:cluster upgrade preview	yes		--config --packages --bundle --server --output --restart --move-back --vm --allow-no-quorum-margin --rollback --accept-loss	선택한 옵션으로 사전 점검과 계획을 표시한다(노드 순서, 노드마다 VM의 이동 대상과 예상 시간)	crates/orbivisorctl
-cli:cluster upgrade start	yes		--config --packages --bundle --server --output --restart --move-back --vm --allow-no-quorum-margin --rollback --accept-loss --wait	업그레이드를 시작한다(리더가 노드를 하나씩: 유지보수 → 비우기 → 패키지 → 재시작 → 상태 확인 → 유지보수 해제)	crates/orbivisorctl
+cli:cluster upgrade preview	yes		--config --packages --bundle --server --output --scope --at --restart --move-back --vm --allow-no-quorum-margin --rollback --accept-loss	선택한 옵션으로 사전 점검과 계획을 표시한다(노드 순서, 노드마다 VM의 이동 대상과 예상 시간)	crates/orbivisorctl
+cli:cluster upgrade start	yes		--config --packages --bundle --server --output --scope --at --restart --move-back --vm --allow-no-quorum-margin --rollback --accept-loss --wait	업그레이드를 시작한다(리더가 노드를 하나씩: 유지보수 → 비우기 → 패키지 → 재시작 → 상태 확인 → 유지보수 해제)	crates/orbivisorctl
 cli:cluster upgrade upload	yes	<FILE>	--config --server --output	서명된 업데이트 번들 파일(`.orbu`)을 업로드한다. 노드마다 맞는 패키지를 가져가 확인하고 설치를 테스트한다	crates/orbivisorctl
 cli:cluster upgrade bundles	yes		--config --server --output	업로드한 번들과 노드별 준비 상태	crates/orbivisorctl
 cli:cluster upgrade prepare-bundle	yes	<BUNDLE>	--config --server --output	준비하지 못했거나 꺼져 있던 노드에서 준비를 다시 시도한다	crates/orbivisorctl
@@ -288,6 +288,16 @@ cli:volume flatten	yes	<VOLUME>	--config --no-wait --server --output	연결 복�
 cli:volume reclaim	yes	<VOLUME>	--config --no-wait --server --output	삭제한 스냅샷용으로 할당된 공간을 풀에 반환한다(계획 190, 공유 LVM 풀의 qcow2 볼륨). 사용하는 VM은 꺼져 있어야 한다	crates/orbivisorctl
 cli:volume move	yes	<VOLUME>	--config --pool --preview --server --no-wait --output	볼륨을 다른 풀로 이동한다(계획 121): 실행 중인 VM이 사용하면 VM을 정지하지 않고, 아니면 복사해서. id·이름은 그대로다	crates/orbivisorctl
 cli:volume share	yes	<VOLUME>	--config --off --server --output	볼륨을 공유 디스크로 전환한다(계획 121 — 여러 VM에 함께 연결한다, 공유 풀의 raw만). `--off`면 되돌린다	crates/orbivisorctl
+cli:share	no		--config --server --output	여러 VM이 함께 사용하는 공유 폴더(CephFS·NFS 풀): 목록, 생성, 크기 제한, 스냅샷, 삭제. VM에는 `vm share`로 추가한다	crates/orbivisorctl
+cli:share list	yes		--config --server --output	공유 폴더 목록	crates/orbivisorctl
+cli:share get	yes	<SHARE>	--config --server --output	공유 폴더 하나(JSON)	crates/orbivisorctl
+cli:share create	yes	<NAME>	--config --pool --quota --server --output --snapshot-every --snapshot-keep --folder	CephFS나 NFS 풀에 공유 폴더를 생성한다	crates/orbivisorctl
+cli:share set	yes	<SHARE>	--config --quota --server --snapshot-every --output --snapshot-keep --no-quota --no-snapshots	크기 제한이나 스냅샷 일정을 수정한다	crates/orbivisorctl
+cli:share delete	yes	<SHARE>	--config --yes --server --output	공유 폴더와 그 안의 파일, 스냅샷을 모두 삭제한다	crates/orbivisorctl
+cli:share snapshot	no		--config --server --output	공유 폴더의 스냅샷	crates/orbivisorctl
+cli:share snapshot list	yes	<SHARE>	--config --server --output	Usage: orbivisorctl share snapshot list [OPTIONS] <SHARE>	crates/orbivisorctl
+cli:share snapshot create	yes	<SHARE> <NAME>	--config --server --output	Usage: orbivisorctl share snapshot create [OPTIONS] <SHARE> <NAME>	crates/orbivisorctl
+cli:share snapshot delete	yes	<SHARE> <NAME>	--config --server --output	Usage: orbivisorctl share snapshot delete [OPTIONS] <SHARE> <NAME>	crates/orbivisorctl
 cli:iso	no		--config --server --output	설치 매체(ISO 이미지): 업로드, URL에서 다운로드, 목록과 사용 중인 VM, 삭제. VM에는 `vm cdrom`으로 연결한다	crates/orbivisorctl
 cli:iso list	yes		--config --pool --server --output	ISO 이미지(콘텐츠 종류가 iso인 볼륨)와 이를 CD-ROM 드라이브에 삽입한 VM	crates/orbivisorctl
 cli:iso upload	yes	<NAME>	--config --pool --file --server --output	ISO 파일을 업로드한다(dir·NFS 풀만, ISO 9660이나 UDF 이미지여야 함)	crates/orbivisorctl
@@ -344,6 +354,10 @@ cli:vm usb	no		--config --server --output	VM의 USB 장치(계획 187): 목록�
 cli:vm usb list	yes	<VM>	--config --server --output	VM의 USB 장치와 연결 상태	crates/orbivisorctl
 cli:vm usb add	yes	<VM>	--config --node --port --server --output	노드에 연결된 USB 장치를 VM에 추가한다. 실행 중인 VM에도 적용된다. VM과 다른 노드의 장치도 사용할 수 있다	crates/orbivisorctl
 cli:vm usb remove	yes	<VM> <INDEX>	--config --server --output	VM에서 USB 장치를 삭제한다	crates/orbivisorctl
+cli:vm share	no		--config --server --output	VM의 공유 폴더(계획 194): 목록, 추가, 제거	crates/orbivisorctl
+cli:vm share list	yes	<VM>	--config --server --output	VM의 공유 폴더	crates/orbivisorctl
+cli:vm share add	yes	<VM> <SHARE>	--config --tag --read-only --server --output --owner	VM에 공유 폴더를 추가한다. 실행 중인 VM은 종료한 뒤 다시 시작하면 적용된다	crates/orbivisorctl
+cli:vm share remove	yes	<VM> <SHARE>	--config --server --output	VM에서 공유 폴더를 제거한다. 파일은 유지된다	crates/orbivisorctl
 cli:vm gpu	yes	<VM>	--config --range --from --server --output --until --points	VM의 GPU: 요청, 시작한 노드가 할당한 장치(풀·프로필·노드·주소·vGPU/MIG 인스턴스), GPU 지표 기록 요약(기본 지난 1시간)	crates/orbivisorctl
 cli:vm fleet-migrate	yes	<VM>	--config --remote --node --server --folder --output --name --pool --network --security-group --bandwidth --force-cpu --dry-run --wait	실행 중인 VM을 다른 클러스터(원격)로 라이브 마이그레이션한다 — 같은 id·MAC·IP, 디스크는 복사하거나(같은 저장소면 복사 없음) 원본 클러스터에서 삭제한다(계획 90-7). `--wait`이면 단계·바이트를 표시하고, 확정 불명이면(`in_doubt`) 종료 코드 3	crates/orbivisorctl
 cli:vm fleet-resolve	yes	<VM>	--config --force-keep-source --server --output	확정 불명(`in_doubt`)인 클러스터 간 마이그레이션을 대상에 다시 확인해 해결한다(계획 90-7)	crates/orbivisorctl
@@ -413,6 +427,14 @@ cli:storage-balance set	yes		--config --mode --server --threshold --days --outpu
 cli:storage-balance group	no		--config --server --output	서로 대체할 수 있는 풀의 그룹. 디스크는 같은 그룹의 풀로만 이동한다	crates/orbivisorctl
 cli:storage-balance group set	yes	<NAME> <POOLS>	--config --server --output	그룹을 추가하거나 같은 이름의 그룹을 바꾼다(admin)	crates/orbivisorctl
 cli:storage-balance group delete	yes	<NAME>	--config --server --output	그룹을 삭제한다(admin)	crates/orbivisorctl
+cli:patch	no		--config --server --output	보안 패치(계획 199): 노드와 게스트 OS의 보안 공지, 게스트 패치 설치, 폐쇄망의 패치 파일	crates/orbivisorctl
+cli:patch status	yes		--config --server --output	노드와 VM의 보안 공지 요약, 사용 중인 패치 원본, 다음에 할 일	crates/orbivisorctl
+cli:patch nodes	yes	[NODE]	--config --server --output	노드별 보안 공지 수. 노드를 지정하면 공지 목록(심각도, CVE, 패키지)	crates/orbivisorctl
+cli:patch vms	yes	[VM]	--config --server --output	VM별 게스트 OS의 보안 공지 수. VM을 지정하면 공지 목록	crates/orbivisorctl
+cli:patch check	yes		--config --node --server --vm --output --source	지금 다시 확인한다(평소에는 하루에 한 번 자동으로 확인한다)	crates/orbivisorctl
+cli:patch install	yes	<VMS>...	--config --scope --server --source --output --reboot --snapshot-days --parallel --no-wait	실행 중인 VM의 게스트 OS에 패치를 설치한다: 스냅샷 → 설치 → 확인 → 재부팅(`--reboot`). 하나가 실패하면 나머지는 시작하지 않는다	crates/orbivisorctl
+cli:patch source	yes	[ISO]	--config --repositories --server --output	노드가 사용할 패치 원본을 표시하거나 변경한다(admin). 폐쇄망에서는 업로드한 패치 파일(ISO)을 지정한다	crates/orbivisorctl
+cli:patch script	yes		--config --os --out-file --server --output	폐쇄망에 가져갈 패치 파일을 생성하는 스크립트를 받는다(admin). 인터넷이 되는, 같은 OS의 PC에서 실행한다	crates/orbivisorctl
 cli:ha	no		--config --server --output	HA의 N+1 판정(계획 81): 노드마다 장애가 발생했을 때 시작할 수 없는 HA VM·용량을 초과하는 노드	crates/orbivisorctl
 cli:ha readiness	yes		--config --server --output	N+1 판정: HA 가능 노드 각각에 장애가 발생하면 시작할 수 없는 HA VM·용량을 초과하는 노드(리더가 10초마다 미리 계산한 결과)	crates/orbivisorctl
 cli:dpm	no		--config --server --output	DPM(계획 93): 부하가 낮을 때 비투표 노드를 대기 상태로 전환하고 필요하면 깨운다 — 상태·설정·미리 보기·추천 적용	crates/orbivisorctl
@@ -465,7 +487,7 @@ cli:backup get	yes	<BACKUP>	--config --server --output	백업(JSON). 증분 백�
 cli:backup delete	yes	<BACKUP>	--config --force --server --output	백업 파일과 기록을 삭제한다. 실패한 백업도 삭제한다	crates/orbivisorctl
 cli:backup recovery-points	yes	<VM>	--before --config --check --server --count --output --pool --node --network --wait --timeout --settle --allow-routed-networks --wait-done	VM 하나의 백업을 최신 것부터 판정하고(정상·의심 이후·의심·검증 실패·부팅 실패·체인 손상) 권장 복구 지점을 표시한다 (계획 108). 의심 백업이 있으면 그보다 앞선 백업만 권장한다. `--check`면 권장 지점부터 정상 후보로 복구 테스트를 시작한다(최신 것부터 차례로, 처음	crates/orbivisorctl
 cli:backup check	yes	<BACKUP>	--config --pool --node --server --network --output --wait --timeout --settle --allow-routed-networks --wait-done	부팅 검증(계획 108): 백업을 외부와 격리된 버블 네트워크에 새 VM으로 복원해 시작하고(실행 유지·게스트 에이전트·주소), 결과를 백업에 기록한 뒤(`backup list`의 BOOT) 정리한다	crates/orbivisorctl
-cli:backup restore	yes	<BACKUP>	--config --name --pool --server --node --output --live --wait --network --security-group --ip --gpu-pool --no-gpu --isolated	백업에서 새 VM(꺼짐)을 생성한다. 디스크는 새 볼륨에 복사하고 NIC는 새 MAC을 할당받는다	crates/orbivisorctl
+cli:backup restore	yes	<BACKUP>	--config --name --pool --server --node --output --live --wait --network --security-group --ip --gpu-pool --no-gpu --no-shares --isolated	백업에서 새 VM(꺼짐)을 생성한다. 디스크는 새 볼륨에 복사하고 NIC는 새 MAC을 할당받는다	crates/orbivisorctl
 cli:backup verify	yes	<BACKUP>	--config --wait --server --output	저장소 백업을 지금 검증한다(청크를 읽어 대조)	crates/orbivisorctl
 cli:backup convert	yes	[BACKUP]	--all-in-pool --config --server --store --output	기존 풀 백업을 백업 저장소로 변환한다(체인 포함). 원본은 남는다	crates/orbivisorctl
 cli:backup copy	yes	<BACKUP>	--config --store --server --wait --output	저장소 백업을 다른 저장소로 복사한다(대상에 없는 청크만)	crates/orbivisorctl
@@ -570,7 +592,7 @@ cli:state-backup set	yes		--config --store --at --server --day --output --keep	�
 cli:state-backup key	yes		--config --server --output	봉인 키를 생성하거나 교체한다. 복구 키는 이때 한 번만 표시된다 — 클러스터 외부에 보관한다. 교체하면 이전 파일은 이전 복구 키로만 복호화할 수 있다	crates/orbivisorctl
 cli:state-backup run	yes		--config --server --output	지금 백업한다(Task를 기다린다)	crates/orbivisorctl
 cli:state-backup list	yes		--config --server --output	저장소의 상태 백업 파일(최신순)	crates/orbivisorctl
-cli:state-backup download	yes	<NAME>	--config --output --server	파일을 암호화된 상태 그대로 다운로드한다(0600)	crates/orbivisorctl
+cli:state-backup download	yes	<NAME>	--config --out-file --server --output	파일을 암호화된 상태 그대로 다운로드한다(0600)	crates/orbivisorctl
 cli:pdu	no		--config --server --output	스마트 랙 PDU(계획 123): 콘센트 전력 읽기(SNMPv3·Redfish)와 노드 깨우기용 콘센트 제어 계정	crates/orbivisorctl
 cli:pdu list	yes		--config --server --output	PDU 목록(프로토콜·주소·제조사·읽기 상태·콘센트 수)	crates/orbivisorctl
 cli:pdu show	yes	<PDU>	--config --server --output	PDU 하나(비밀번호는 저장 여부만 표시)와 매핑한 노드	crates/orbivisorctl
@@ -587,7 +609,7 @@ cli:cert account get	yes	<ACCOUNT>	--config --server --output	Usage: orbivisorct
 cli:cert account check	yes	<ACCOUNT>	--config --server --output	CA에 다시 확인한다	crates/orbivisorctl
 cli:cert account delete	yes	<ACCOUNT>	--config --server --output	Usage: orbivisorctl cert account delete [OPTIONS] <ACCOUNT>	crates/orbivisorctl
 cli:cert dns	no		--config --server --output	DNS-01 공급자(`cluster.admin`): 추가·목록·보기·삭제	crates/orbivisorctl
-cli:cert dns add	yes	<NAME>	--config --provider --secret-file --output --zone-id --access-key-id --hosted-zone-id --region --server --key-name --algorithm --zone --url --server-id --path --zones --propagation-timeout --no-propagation-check	`cert dns add`의 인자	crates/orbivisorctl
+cli:cert dns add	yes	<NAME>	--config --provider --secret-file --server --output --zone-id --access-key-id --hosted-zone-id --region --dns-server --key-name --algorithm --zone --url --server-id --path --zones --propagation-timeout --no-propagation-check	`cert dns add`의 인자	crates/orbivisorctl
 cli:cert dns list	yes		--config --server --output	Usage: orbivisorctl cert dns list [OPTIONS]	crates/orbivisorctl
 cli:cert dns get	yes	<DNS>	--config --server --output	Usage: orbivisorctl cert dns get [OPTIONS] <DNS>	crates/orbivisorctl
 cli:cert dns delete	yes	<DNS>	--config --server --output	Usage: orbivisorctl cert dns delete [OPTIONS] <DNS>	crates/orbivisorctl

@@ -1,6 +1,6 @@
 # folder-spaces
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 access · 계보 계획 83, 102 · 안내서 `docs/guide/folders.md#종류-폴더를-공간으로업그레이드`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 access · 계보 계획 83, 102, 194 · 안내서 `docs/guide/folders.md#종류-폴더를-공간으로업그레이드`
 
 ## Purpose
 
@@ -353,6 +353,11 @@ API는 모든 노드가 `spaces-only`를 알리면 폴더를 `vm`·`network`·`s
 - **AND** `a-web`과 `a-lan`의 `spec.folder`는 모두 그 공간의 id다
 - **AND** 그 공간의 `operator` grant는 하나뿐이다
 
+#### Scenario: 스토리지 폴더에 공유 폴더가 있다
+
+- **WHEN** 리더가 스토리지 폴더 `teamA`를 같은 이름의 공간으로 합치고 그 안의 `shared-folder` 객체 `docs`를 옮긴다
+- **THEN** 읽은 리비전으로 `spec.folder`만 새 공간 id로 바꾼다. `docs`의 id와 레이블, 풀, 크기 제한은 그대로다
+
 #### Scenario: 하위 폴더의 grant
 
 - **GIVEN** 합치는 네트워크 폴더의 하위 폴더 `prod`에 따로 건 grant가 있다
@@ -487,7 +492,7 @@ CLI의 `folder convert <FOLDER>`는 폴더를 id로 풀어 `--to`(기본 `worksp
 | 멈춘 바꾸기는 지금 상태에서 이어 간다 | `crates/orbivisor-api/src/spaces.rs::upkeep` `crates/orbivisor-api/src/spaces.rs::read` `crates/orbivisor-api/src/spaces.rs::next_step` `crates/orbivisor-api/src/spaces.rs::STEPS_PER_TICK` | `crates/orbivisor-api/src/spaces.rs::nested_kind_folders_convert_top_down_and_partial_merges_finish` | 시험 |
 | grant 묶음이 같을 때만 같은 이름의 공간에 합친다 | `crates/orbivisor-api/src/spaces.rs::next_step` `crates/orbivisor-api/src/spaces.rs::GrantInfo` `crates/orbivisor-api/src/spaces.rs::read` | `crates/orbivisor-api/src/spaces.rs::same_grants_merge_into_one_workspace` `crates/orbivisor-api/src/spaces.rs::different_grants_stay_apart_with_the_kind_in_the_name` `crates/orbivisor-api/tests/spaces_only.rs::kind_folders_become_workspaces_without_widening_access` | 시험 |
 | 공간에 다른 상한이 있으면 합치지 않는다 | `crates/orbivisor-api/src/spaces.rs::merged_quota` `crates/orbivisor-api/src/spaces.rs::next_step` `crates/orbivisor-types/src/folder.rs::quota_dimensions` | `crates/orbivisor-api/src/spaces.rs::overlapping_quotas_and_failed_merges_stay_apart` `crates/orbivisor-api/src/spaces.rs::same_grants_merge_into_one_workspace` | 시험 |
-| 합치면 한 공간에 모든 것이 모인다 | `crates/orbivisor-api/src/spaces.rs::next_step` `crates/orbivisor-api/src/spaces.rs::apply` `crates/orbivisor-api/src/spaces.rs::move_member` `crates/orbivisor-types/src/gpu/group.rs::reserve_effect` | `crates/orbivisor-api/src/spaces.rs::same_grants_merge_into_one_workspace` `crates/orbivisor-api/tests/spaces_only.rs::kind_folders_become_workspaces_without_widening_access` | 시험 |
+| 합치면 한 공간에 모든 것이 모인다 | `crates/orbivisor-api/src/spaces.rs::next_step` `crates/orbivisor-api/src/spaces.rs::apply` `crates/orbivisor-api/src/spaces.rs::move_member` `crates/orbivisor-types/src/gpu/group.rs::reserve_effect` `crates/orbivisor-api/src/spaces.rs::read` `crates/orbivisor-types/src/folder.rs::member_kinds` | `crates/orbivisor-api/src/spaces.rs::same_grants_merge_into_one_workspace` `crates/orbivisor-api/tests/spaces_only.rs::kind_folders_become_workspaces_without_widening_access` | 시험 |
 | 합칠 공간에 같은 이름의 하위 폴더가 있으면 옮겨 오는 쪽 이름을 바꾼다 | `crates/orbivisor-api/src/spaces.rs::next_step` `crates/orbivisor-api/src/spaces.rs::unique_name` | `crates/orbivisor-api/src/spaces.rs::same_grants_merge_into_one_workspace` `crates/orbivisor-api/tests/spaces_only.rs::kind_folders_become_workspaces_without_widening_access` | 시험 |
 | 합치지 않는 폴더는 이름에 종류를 붙여 따로 둔다 | `crates/orbivisor-api/src/spaces.rs::unique_name` `crates/orbivisor-api/src/spaces.rs::kind_label` `crates/orbivisor-types/src/folder.rs::MAX_FOLDER_NAME` | `crates/orbivisor-api/src/spaces.rs::different_grants_stay_apart_with_the_kind_in_the_name` `crates/orbivisor-api/src/spaces.rs::unique_names_fit_the_length_limit` `crates/orbivisor-api/tests/spaces_only.rs::kind_folders_become_workspaces_without_widening_access` | 시험 |
 | 합치는 쓰기가 거절되면 그 폴더는 따로 둔다 | `crates/orbivisor-api/src/spaces.rs::upkeep` `crates/orbivisor-api/src/spaces.rs::next_step` `crates/orbivisor-types/src/quota.rs::quota_exceeded` | — | 코드 |
@@ -524,6 +529,7 @@ CLI의 `folder convert <FOLDER>`는 폴더를 id로 풀어 `--to`(기본 `worksp
   - `docs/guide/folders.md` 호스트 폴더와 공간 전용 노드 그룹 — `folder create rack-a --kind host`로 호스트 폴더를 만든다 — 모든 노드가 `spaces-only`를 알리면
     공간이 만들어진다(같은 문서의 업그레이드 절은 맞다).
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - `shared-folder`를 합치는 경우는 코드에서 확인했다.
   - 모든 노드가 공간을 알 때만 공간을 만들고 종류를 바꾼다: "호스트 폴더를 바꾼다".
   - 종류 바꾸기의 한쪽은 공간이다: 시험은 상태 400만 보고 메시지는 보지 않는다.
   - 공간으로 바꿔도 담긴 것과 권한은 그대로다: "할당량이 있는 폴더", "폴더 id를 가리키던 설정".

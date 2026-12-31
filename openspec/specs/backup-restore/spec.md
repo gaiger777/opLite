@@ -1,6 +1,6 @@
 # backup-restore
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 protection · 계보 계획 27, 40, 59, 62, 64, 65, 68, 76, 94, 96, 103, 107, 139, 175, 176, 177 · 안내서 `docs/guide/backup.md#백업과-복원`, `docs/guide/backup.md#저장소로-백업과-복원`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 protection · 계보 계획 27, 40, 59, 62, 64, 65, 68, 76, 94, 96, 103, 107, 139, 175, 176, 177, 194 · 안내서 `docs/guide/backup.md#백업과-복원`, `docs/guide/backup.md#저장소로-백업과-복원`
 
 ## Purpose
 
@@ -51,6 +51,11 @@ API는 그 백업의 `backup.restore`가 없는 사용자의 복원 요청을 �
 
 API는 복원 요청에 새 폴더의 `vm.create`, 대상 풀에 VM 디스크를 만들 권한, 맵을 쓴 뒤의 NIC 네트워크(`user`는 빼고)마다 `network.assign`, 허용 주소가 든 NIC의
 네트워크마다 `network.config`를 더 요구해야 한다(SHALL).
+
+#### Scenario: 공유 폴더가 포함된 백업 복원
+
+- **WHEN** 백업 VM 스펙에 공유 폴더가 있다
+- **THEN** CLI `--no-shares`는 `no_shares=true`를 보내 연결을 비우고 복원한다. `--isolated`와는 함께 줄 수 없다. 사용자가 연결을 유지하면 바꾼 스펙으로 공유 폴더의 권한과 준비 상태를 검사한다
 
 #### Scenario: 대상 풀의 권한이 없다
 
@@ -706,7 +711,7 @@ CLI의 `backup restore`는 `--ip`로 준 NIC와 주소 체계만 백업의 cloud
 |---|---|---|---|
 | 복원은 꺼진 새 VM을 만든다 | `crates/orbivisor-api/src/backups.rs::restore_backup` `crates/orbivisor-api/src/backups.rs::start_restore` `crates/orbivisor-api/src/tasks/backup.rs::restore` `crates/orbivisor-api/src/tasks/clone.rs::create_vm` | `crates/orbivisor-api/tests/backups.rs::restore_records_a_task_for_a_new_vm` `crates/orbivisor-api/tests/backup_tasks.rs::restore_makes_a_stopped_vm_from_the_backup` `crates/orbivisord/tests/backup.rs::running_vm_backup_restores_to_a_new_vm` | 시험 |
 | 백업의 `backup.restore`가 있어야 한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/backups.rs::viewers_read_backups_and_operators_manage_them` | 시험 |
-| 새 VM이 쓸 것마다 그 권한이 든다 | `crates/orbivisor-api/src/backups.rs::start_restore` `crates/orbivisor-api/src/authz/mod.rs::require_new` `crates/orbivisor-api/src/authz/mod.rs::require_pool` `crates/orbivisor-api/src/authz/mod.rs::require_networks` `crates/orbivisor-api/src/vms.rs::check_allowed_addresses` `crates/orbivisor-api/src/containers.rs::check_privilege` `crates/orbivisor-api/src/containers.rs::require_containers` | — | 코드 |
+| 새 VM이 쓸 것마다 그 권한이 든다 | `crates/orbivisor-api/src/backups.rs::start_restore` `crates/orbivisor-api/src/authz/mod.rs::require_new` `crates/orbivisor-api/src/authz/mod.rs::require_pool` `crates/orbivisor-api/src/authz/mod.rs::require_networks` `crates/orbivisor-api/src/vms.rs::check_allowed_addresses` `crates/orbivisor-api/src/containers.rs::check_privilege` `crates/orbivisor-api/src/containers.rs::require_containers` `crates/orbivisor-types/src/backup.rs::apply` `crates/orbivisor-api/src/shares.rs::check_vm` `crates/orbivisorctl/src/media.rs::fill` `crates/orbivisorctl/src/cli.rs::isolated_body` | — `crates/orbivisor-api/tests/backups.rs::restoring_without_the_shared_folders` `crates/orbivisorctl/src/media.rs::restore_map_fills_the_request` | 코드 |
 | 준비된 백업만 되살린다 | `crates/orbivisor-api/src/backups.rs::start_restore` `crates/orbivisor-api/src/backups.rs::backup_tasks` `crates/orbivisor-api/src/tasks/backup.rs::restore` | `crates/orbivisor-api/tests/backups.rs::restore_validates_the_request` `crates/orbivisor-api/tests/backups.rs::delete_records_a_task_where_the_backup_pool_is` `crates/orbivisor-api/tests/backups.rs::restore_records_a_task_for_a_new_vm` | 시험 |
 | 쓰이지 않는 이름으로만 되살린다 | `crates/orbivisor-api/src/backups.rs::start_restore` `crates/orbivisor-api/src/resources.rs::check_name` `crates/orbivisor-api/src/tasks/backup.rs::restore` | `crates/orbivisor-api/tests/backups.rs::restore_validates_the_request` | 시험 |
 | 새 VM은 백업한 때의 폴더에 놓인다 | `crates/orbivisor-api/src/backups.rs::start_restore` | `crates/orbivisor-api/tests/quotas.rs::clone_and_restore_are_checked_before_the_task` | 시험 |
@@ -736,6 +741,8 @@ CLI의 `backup restore`는 `--ip`로 준 NIC와 주소 체계만 백업의 cloud
 | 웹은 네트워크와 없는 보안 그룹의 대상을 고르게 한다 | `web/src/backups/BackupTable.tsx::RestoreDialog` `web/src/backups/BackupTable.tsx::BackupTable` | `web/src/backups/BackupsPage.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 공유 폴더가 포함된 백업 복원 조건을 반영했다. 기존 공유 폴더에 대한 참조와 복원 대상 디스크를 구별했다. 공유 데이터 자체의 복구는 미확인이다.
 
 - **계보**: 설계 `docs/superpowers/specs/2026-11-04-backup-design.md`(새 VM으로만 되살린다, §2.4 복원 Task)에서 복원에 닿는 줄과 안내서의 두 절을 읽었다. 계획 문서는 통독하지 않고 열셋 모두
   파일과 제목이 있는지 보았으며, 아래에서 "본문"이라고 적은 것은 복원이 나오는 줄을 검색해 읽은 것이다. 27(복원)과 40(증분 체인)은 제목, 59(TPM 상태), 62(폴더와 권한), 64(`vm.dedicated`와

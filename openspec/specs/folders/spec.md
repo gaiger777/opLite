@@ -1,10 +1,10 @@
 # folders
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 access · 계보 계획 62, 83, 101, 102 · 안내서 `docs/guide/folders.md#폴더`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 access · 계보 계획 62, 83, 101, 102, 194 · 안내서 `docs/guide/folders.md#폴더`
 
 ## Purpose
 
-폴더는 VM·네트워크·스토리지 풀·호스트를 묶어 권한과 할당량을 함께 거는 자리다. 클러스터 관리자와 폴더를 맡은 팀 관리자가 API·CLI·웹·선언형 문서·Terraform으로
+폴더는 VM·네트워크·스토리지 풀·공유 폴더·호스트를 묶어 권한과 할당량을 함께 거는 자리다. 클러스터 관리자와 폴더를 맡은 팀 관리자가 API·CLI·웹·선언형 문서·Terraform으로
 폴더를 만들고, 이름을 바꾸고, 다른 부모 아래로 옮기고, 지운다. 이 스펙은 폴더 트리의 꼴(종류, 부모, 이름, 깊이)과 그 트리를 읽고 바꾸는 규칙을 적는다.
 
 ## Requirements
@@ -297,6 +297,11 @@ API는 `PATCH /folders/{id}`에서 없는 칸은 그대로 두고 `parent`의 `n
 - **GIVEN** VM `a1`이 `/teamA`에 들어 있다
 - **WHEN** 관리자가 `/teamA`를 지운다
 - **THEN** 409 `folder_not_empty`다
+
+#### Scenario: VM에 붙이지 않은 공유 폴더만 있다
+
+- **WHEN** `shared-folder` 객체 하나가 든 스토리지 폴더를 지운다
+- **THEN** 상태 머신은 `FolderNotEmpty`로 거절한다. 공유 폴더 안에 파일이 있는지는 묻지 않는다
 
 #### Scenario: 빈 폴더
 
@@ -685,7 +690,7 @@ Terraform 데이터 소스 `data.orbivisor_folder`는 `path`와 `kind`(기본 `v
 | 이름 바꾸기와 지우기는 그 폴더의 `inventory.folder`로 한다 | `crates/orbivisor-api/src/folders.rs::patch_folder` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/permissions.rs::moving_a_folder_needs_move_inside_both_parents` `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` | 시험 |
 | 폴더 옮기기는 옛 부모와 새 부모 안 모두의 `inventory.move`가 있어야 한다 | `crates/orbivisor-api/src/folders.rs::patch_folder` `crates/orbivisor-api/src/folders.rs::require_move_inside` | `crates/orbivisor-api/tests/permissions.rs::moving_a_folder_needs_move_inside_both_parents` | 시험 |
 | 보낸 칸만 바꾼다 | `crates/orbivisor-api/src/folders.rs::FolderPatch` `crates/orbivisor-api/src/folders.rs::patch_folder` | — | 코드 |
-| 빈 폴더만 지운다 | `crates/orbivisor-cluster/src/folders.rs::check_delete` `crates/orbivisor-cluster/src/folders.rs::has_contents` `crates/orbivisor-api/src/folders.rs::delete_folder` | `crates/orbivisor-cluster/src/folders.rs::only_empty_folders_are_deleted` `crates/orbivisor-api/tests/permissions.rs::moving_members_needs_both_sides_and_changes_the_view` `crates/orbivisor-api/tests/permissions.rs::deleting_users_folders_and_objects_drops_their_grants` | 시험 |
+| 빈 폴더만 지운다 | `crates/orbivisor-cluster/src/folders.rs::check_delete` `crates/orbivisor-cluster/src/folders.rs::has_contents` `crates/orbivisor-api/src/folders.rs::delete_folder` `crates/orbivisor-types/src/folder.rs::member_kinds` | `crates/orbivisor-cluster/src/folders.rs::only_empty_folders_are_deleted` `crates/orbivisor-api/tests/permissions.rs::moving_members_needs_both_sides_and_changes_the_view` `crates/orbivisor-api/tests/permissions.rs::deleting_users_folders_and_objects_drops_their_grants` `crates/orbivisor-cluster/src/folders.rs::disk_quota_counts_shared_folder_limits_with_vm_disks` | 시험 |
 | `If-Match`를 주면 그 판일 때만 바꾸고 지운다 | `crates/orbivisor-api/src/resources.rs::if_match` `crates/orbivisor-api/src/folders.rs::patch_folder` `crates/orbivisor-api/src/folders.rs::delete_folder` | — | 코드 |
 | 볼 수 있는 폴더만 보인다 | `crates/orbivisor-api/src/folders.rs::list_folders` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/permissions.rs::every_list_shows_only_the_folders_of_a_folder_user` `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` | 시험 |
 | 종류로 거른 목록에는 공간도 든다 | `crates/orbivisor-api/src/folders.rs::list_folders` `crates/orbivisor-types/src/folder.rs::accepts` | `crates/orbivisor-api/tests/spaces_only.rs::kind_folders_become_workspaces_without_widening_access` `crates/orbivisor-api/tests/workspaces.rs::one_workspace_one_grant_covers_every_kind` | 시험 |

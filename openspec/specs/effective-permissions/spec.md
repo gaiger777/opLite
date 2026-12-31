@@ -1,6 +1,6 @@
 # effective-permissions
 
-> 기준 main `369fe894` (2026-12-30) · 도메인 access · 계보 계획 62, 83, 101, 102, 151, 161, 171, 175, 177, 193 · 안내서 `docs/guide/folders.md#grant와-평가`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 access · 계보 계획 62, 83, 101, 102, 151, 161, 171, 175, 177, 193, 194 · 안내서 `docs/guide/folders.md#grant와-평가`
 
 ## Purpose
 
@@ -41,6 +41,11 @@ API는 사용자의 유효 권한을 루트에서 모두에게 내려가는 gran
 ### Requirement: 폴더 grant는 하위 폴더와 그 안의 객체로 내려간다
 
 API는 `propagate`가 참인 폴더 grant의 권한을 그 폴더 자체, 모든 하위 폴더, 그 폴더들에 든 객체에만 주어야 한다(SHALL).
+
+#### Scenario: 공유 폴더를 바꾸는 Task
+
+- **WHEN** `share-update`의 대상인 공유 폴더가 공간 `team` 안에 있다
+- **THEN** Task의 권한을 판정할 때 대상의 종류 `shared-folder`와 id, `team`의 id를 쓴다. 대상이 사라지면 폴더 없이 그 종류와 대상 id로 판정한다
 
 #### Scenario: 하위 폴더의 VM
 
@@ -210,6 +215,12 @@ API는 경로가 가리키는 객체에서 요청이 요구하는 권한이 없�
 
 API는 본문이 새로 가리키는 네트워크·보안 그룹·볼륨·ISO·스토리지 풀의 사용 권한을 확인해 해당 객체를 볼 수 없으면 404 `not_found`로, 볼 수 있지만
 권한이 부족하면 403 `forbidden`으로 거절하며, 이중화 보조 노드를 새로 지정할 때는 해당 VM의 `vm.migrate`가 없으면 403으로 거절해야 한다(SHALL).
+
+#### Scenario: VM과 공유 폴더의 권한이 다르다
+
+- **GIVEN** 전역 `viewer`인 사용자가 VM 공간에서만 `operator`이고 공유 폴더 `docs`는 다른 공간에 있다
+- **WHEN** 새 VM의 `shares`에 `docs`를 넣는다
+- **THEN** 403 `forbidden`이다. `docs`가 든 공간에서 `share.use`를 물려받으면 같은 VM 생성은 201이다
 
 #### Scenario: 볼 수 없는 네트워크와 보안 그룹
 
@@ -589,7 +600,7 @@ API는 `GET /permissions/effective`와 `GET /permissions/who`의 `object`를 `ro
 
 #### Scenario: 받는 종류
 
-- **WHEN** 종류로 `folder`, `vm`, `network`, `storage-pool`, `router`, `floating-ip`, `load-balancer`, `network-migration`, `node`, `node-group`, `security-group`을 준다
+- **WHEN** 종류로 `folder`, `vm`, `network`, `storage-pool`, `router`, `floating-ip`, `load-balancer`, `network-migration`, `tls-certificate`, `node`, `node-group`, `security-group`, `shared-folder`를 준다
 - **THEN** 그 객체를 찾아 답한다
 
 #### Scenario: 모르는 종류
@@ -694,7 +705,7 @@ CLI는 `perm who`에서 대상에 닿는 grant의 표와, 서버가 준 전역 �
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 유효 권한은 전역 역할과 grant의 합집합이다 | `crates/orbivisor-types/src/authz_eval.rs::effective` `crates/orbivisor-api/src/authz/index.rs::build` `crates/orbivisor-api/src/authz/index.rs::get` | `crates/orbivisor-types/src/authz_eval.rs::global_role_is_a_root_grant` `crates/orbivisor-types/src/authz_eval.rs::group_grants_reach_members_and_external_users` `crates/orbivisor-api/src/authz/tests.rs::adding_a_grant_never_removes_privileges` `crates/orbivisor-api/src/authz/tests.rs::index_matches_reference` | 시험 |
-| 폴더 grant는 하위 폴더와 그 안의 객체로 내려간다 | `crates/orbivisor-types/src/authz_eval.rs::reaches` `crates/orbivisor-types/src/authz_eval.rs::ancestors` `crates/orbivisor-api/src/authz/index.rs::resolve` | `crates/orbivisor-types/src/authz_eval.rs::folder_grants_propagate_down_only` `crates/orbivisor-api/src/authz/tests.rs::permission_matrix` | 시험 |
+| 폴더 grant는 하위 폴더와 그 안의 객체로 내려간다 | `crates/orbivisor-types/src/authz_eval.rs::reaches` `crates/orbivisor-types/src/authz_eval.rs::ancestors` `crates/orbivisor-api/src/authz/index.rs::resolve` `crates/orbivisor-api/src/authz/owners.rs::task` `crates/orbivisor-api/src/authz/owners.rs::stored` | `crates/orbivisor-types/src/authz_eval.rs::folder_grants_propagate_down_only` `crates/orbivisor-api/src/authz/tests.rs::permission_matrix` | 시험 |
 | 내려가지 않는 grant는 대상 자체에만 닿는다 | `crates/orbivisor-types/src/authz_eval.rs::reaches` `crates/orbivisor-api/src/prometheus.rs::get_prometheus` | `crates/orbivisor-types/src/authz_eval.rs::non_propagating_grants_touch_only_their_target` `crates/orbivisor-api/src/authz/tests.rs::a_non_propagating_grant_stays_on_its_folder` `crates/orbivisor-api/tests/permissions.rs::permission_views_do_not_leak` | 시험 |
 | 객체 grant는 그 객체 하나에만 닿는다 | `crates/orbivisor-types/src/authz_eval.rs::reaches` `crates/orbivisor-api/src/authz/index.rs::add` | `crates/orbivisor-types/src/authz_eval.rs::object_grants_and_custom_roles` | 시험 |
 | 권한이 하나라도 있으면 그 대상을 볼 수 있다 | `crates/orbivisor-types/src/authz.rs::with_implied` | `crates/orbivisor-types/src/authz_eval.rs::object_grants_and_custom_roles` `crates/orbivisor-api/tests/permissions.rs::my_permissions_and_scoped_tokens` | 시험 |
@@ -702,7 +713,7 @@ CLI는 `perm who`에서 대상에 닿는 grant의 표와, 서버가 준 전역 �
 | 클러스터 권한은 루트에서만 본다 | `crates/orbivisor-api/src/authz/mod.rs::require_root` `crates/orbivisor-api/src/authz_routes.rs::check` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/authz/mod.rs::holds` | `crates/orbivisor-api/tests/permissions.rs::every_list_shows_only_the_folders_of_a_folder_user` `crates/orbivisor-api/src/authz/tests.rs::permission_matrix` `crates/orbivisor-api/tests/permissions.rs::auditor_reads_audit_but_not_accounts_or_grants_and_changes_nothing` `crates/orbivisor-api/tests/permissions.rs::audit_read_works_by_root_grant_only` `crates/orbivisor-api/tests/permissions.rs::a_custom_cluster_admin_role_still_reads_the_audit_log` `crates/orbivisor-api/src/authz_routes.rs::auditor_differs_from_viewer_only_on_the_audit_routes` | 시험 |
 | 계정과 비밀을 담은 종류는 읽기도 cluster.admin이다 | `crates/orbivisor-types/src/authz.rs::is_account_kind` `crates/orbivisor-types/src/authz.rs::kind_privilege` `crates/orbivisor-api/src/auth.rs::authorize` | `crates/orbivisor-api/src/auth.rs::builtin_privileges_match_role_authorizer` | 시험 |
 | 볼 수 없는 객체는 없는 객체와 같이 404다 | `crates/orbivisor-api/src/authz/mod.rs::require` `crates/orbivisor-api/src/authz_routes.rs::check` `crates/orbivisor-api/src/authz_routes.rs::resolve` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/src/authz/tests.rs::the_evaluator_follows_commits` | 시험 |
-| 본문이 가리키는 객체도 그 객체의 권한으로 본다 | `crates/orbivisor-api/src/authz/mod.rs::require_networks_with` `crates/orbivisor-api/src/authz/mod.rs::require_security_groups` `crates/orbivisor-api/src/authz/mod.rs::require_volumes` `crates/orbivisor-api/src/authz/mod.rs::require_isos` `crates/orbivisor-api/src/authz/mod.rs::require_pool` `crates/orbivisor-api/src/vms.rs::check_attachments` `crates/orbivisor-api/src/ft_api.rs::check_use_of` `crates/orbivisor-api/src/ft_api.rs::enable_ft` `crates/orbivisor-api/src/authz/mod.rs::require_vm_disk_pool` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/tests/permissions.rs::migrate_pools_isos_and_clone_folders_are_checked` `crates/orbivisor-api/tests/shared_resources.rs::security_groups_live_in_workspaces_and_root_ones_are_shared` `crates/orbivisor-api/tests/sdn_routing.rs::review1_router_interfaces_and_chosen_addresses` `crates/orbivisor-api/tests/ft_api.rs::ft_needs_the_right_to_the_other_node` | 시험 |
+| 본문이 가리키는 객체도 그 객체의 권한으로 본다 | `crates/orbivisor-api/src/authz/mod.rs::require_networks_with` `crates/orbivisor-api/src/authz/mod.rs::require_security_groups` `crates/orbivisor-api/src/authz/mod.rs::require_volumes` `crates/orbivisor-api/src/authz/mod.rs::require_isos` `crates/orbivisor-api/src/authz/mod.rs::require_pool` `crates/orbivisor-api/src/vms.rs::check_attachments` `crates/orbivisor-api/src/ft_api.rs::check_use_of` `crates/orbivisor-api/src/ft_api.rs::enable_ft` `crates/orbivisor-api/src/authz/mod.rs::require_vm_disk_pool` `crates/orbivisor-api/src/shares.rs::check_vm` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/tests/permissions.rs::migrate_pools_isos_and_clone_folders_are_checked` `crates/orbivisor-api/tests/shared_resources.rs::security_groups_live_in_workspaces_and_root_ones_are_shared` `crates/orbivisor-api/tests/sdn_routing.rs::review1_router_interfaces_and_chosen_addresses` `crates/orbivisor-api/tests/ft_api.rs::ft_needs_the_right_to_the_other_node` `crates/orbivisor-api/tests/shares.rs::attaching_needs_share_use` | 시험 |
 | 목록은 볼 수 있는 것만 준다 | `crates/orbivisor-api/src/authz/mod.rs::filter` `crates/orbivisor-api/src/authz/mod.rs::filter_by` | `crates/orbivisor-api/tests/permissions.rs::every_list_shows_only_the_folders_of_a_folder_user` | 시험 |
 | 규칙이 없는 경로는 막는다 | `crates/orbivisor-api/src/authz_routes.rs::layer` `crates/orbivisor-api/src/authz_routes.rs::rule` `crates/orbivisor-api/src/authz_routes.rs::scim_caller` | — | 코드 |
 | 폴더에만 권한이 있으면 만들 때 폴더를 주어야 한다 | `crates/orbivisor-api/src/authz/mod.rs::require_new` `crates/orbivisor-api/src/authz/index.rs::anywhere` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/tests/vms.rs::operators_manage_vms_and_viewers_only_read` `crates/orbivisor-api/tests/shared_resources.rs::security_groups_live_in_workspaces_and_root_ones_are_shared` | 시험 |
@@ -744,13 +755,14 @@ CLI는 `perm who`에서 대상에 닿는 grant의 표와, 서버가 준 전역 �
     자원 절은 둘 다 적는다).
   - `docs/guide/folders.md#위임과-상승-막기` — 남의 유효 권한은 `permission.modify`가 없으면 사용자가 있든 없든 403이다 — 대상을 볼 수 없으면 404다.
   - `crates/orbivisor-api/src/permissions.rs::EffectiveQuery`·`WhoQuery`의 API 설명과 CLI `perm effective`의 도움말 — 대상은 루트·폴더·VM·네트워크·스토리지 풀이다 — 서버는
-    11종류를 받는다.
+    루트를 빼고 폴더와 객체 12종류를 받는다.
   - `docs/guide/folders.md#404와-403-거르는-곳` — 이름이나 id로 남의 객체가 있는지 알 수 없다 — 경로에서는 맞지만, 본문에 적은 이름은 볼 수 없으면 404, 없으면 400이라 갈린다
     (`crates/orbivisor-api/src/authz/mod.rs::require_networks_with`, 남은 의문).
   - `docs/guide/folders.md#공용-자원` — `GET /permissions/mine`의 `shared`는 구성원이 아니면 빈 것이다 — 칸이 응답에서 빠진다
     (`crates/orbivisor-api/src/permissions.rs::MyPermissions`).
   - 노드 지표의 권한은 대장 `D-537`에 있다.
 - **시험이 없는 시나리오**:
+  - 공유 폴더 Task의 주인 판정과 `shared-folder/docs`에 대한 두 권한 조회는 코드로 확인했다.
   - 계정과 비밀을 담은 종류: "따로 정한 권한"의 값은 시험이 역할마다의 답으로만 본다.
   - 클러스터 권한: "루트 grant로 받은 cluster.admin", "대상을 찾기 전에 본다". 계정과 비밀을 담은 종류: 자기 토큰과 grant를 읽는 경로.
   - 본문이 가리키는 객체: "디스크와 ISO"의 볼륨과, 이미 붙어 있던 것을 다시 보지 않는 것.

@@ -1,6 +1,6 @@
 # tasks
 
-> 기준 main `419a61f6` (2026-12-30) · 도메인 cluster · 계보 계획 5, 12, 45, 152, 157, 175, 177, 179, 181, 186, 192, 194 · 안내서 `docs/guide/web-ui.md#알림-센터`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 cluster · 계보 계획 5, 12, 45, 152, 157, 175, 177, 179, 181, 186, 192, 194, 199 · 안내서 `docs/guide/web-ui.md#알림-센터`
 
 ## Purpose
 
@@ -65,6 +65,12 @@ API는 실행기가 실행할 Task를 저장하기 전에 요청한 사용자의
 
 API는 앞 판이 풀지 못하는 종류나 칸을 쓴 Task를, 그 종류가 요구하는 기능을 알리지 않은 노드가 하나라도 있으면 만들지 않고 409
 `cluster_upgrading`으로 거절해야 한다(SHALL).
+
+#### Scenario: 공유 폴더와 패치 작업의 저장 경계
+
+- **WHEN** 공유 폴더 생성·수정·삭제 또는 스냅샷 생성·삭제 Task를 만든다
+- **THEN** `shared-folders`가 공통이어야 한다
+- **AND** 노드와 VM의 OS 패치 확인·실행 및 여러 VM의 패치 작업은 `os-patching`이 공통이어야 한다
 
 #### Scenario: 파일 시스템과 MDS의 Task
 
@@ -722,7 +728,7 @@ Task는 `sdn-central-rebuild`를 SDN 구성 작업으로 분류하고 대상 노
 | Task는 맡은 노드가 정해진 대기 상태로 만든다 | `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-types/src/task.rs::TaskSpec` | `crates/orbivisor-api/tests/tasks.rs::tasks_created_while_runner_is_down_run_when_it_starts` `crates/orbivisor-types/src/task.rs::new_task_is_pending` | 시험 |
 | Task에 요청자와 대상의 이름을 남긴다 | `crates/orbivisor-api/src/tasks.rs::label_task` `crates/orbivisor-api/src/audit.rs::requester` | `crates/orbivisor-api/tests/permissions.rs::token_cap_task_requester_and_console_revocation` | 시험 |
 | 이미 일어난 일은 끝난 채 만드는 기록 Task로 남긴다 | `crates/orbivisor-types/src/task.rs::TaskStatus::record` `crates/orbivisor-api/src/ha.rs::finish` `crates/orbivisor-api/src/ha.rs::record_power_off` `crates/orbivisor-api/src/ha_health.rs::record_check` `crates/orbivisor-api/src/ha_health.rs::record_observe` `crates/orbivisor-api/src/flap.rs::record` `crates/orbivisor-api/src/cpu_baseline.rs::record` `crates/orbivisor-api/src/node_power.rs::record` `crates/orbivisord/src/checks.rs::record_bond` | `crates/orbivisor-api/tests/ha.rs::the_task_runner_does_not_run_a_record_task` `crates/orbivisor-types/src/task.rs::status_times_are_optional_and_carried_over` | 시험 |
-| 모르는 노드가 있는 종류의 Task는 만들지 않는다 | `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/task.rs::needs_ceph_fs` `crates/orbivisor-api/src/ceph_fs.rs::create_fs` `crates/orbivisor-api/src/ceph_fs.rs::add_mds` `crates/orbivisor-api/src/ceph_fs.rs::remove_mds` `crates/orbivisor-api/src/ceph.rs::create_exclusive` | `crates/orbivisor-api/src/tasks.rs::vmware_and_export_tasks_need_every_node` `crates/orbivisor-types/src/task.rs::ceph_ops_are_tagged_by_kind` `crates/orbivisor-api/tests/ceph.rs::file_system_routes` | 시험 |
+| 모르는 노드가 있는 종류의 Task는 만들지 않는다 | `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/task.rs::needs_ceph_fs` `crates/orbivisor-api/src/ceph_fs.rs::create_fs` `crates/orbivisor-api/src/ceph_fs.rs::add_mds` `crates/orbivisor-api/src/ceph_fs.rs::remove_mds` `crates/orbivisor-api/src/ceph.rs::create_exclusive` `crates/orbivisor-types/src/task.rs::is_share` `crates/orbivisor-types/src/task.rs::needs_os_patching` | `crates/orbivisor-api/src/tasks.rs::vmware_and_export_tasks_need_every_node` `crates/orbivisor-types/src/task.rs::ceph_ops_are_tagged_by_kind` `crates/orbivisor-api/tests/ceph.rs::file_system_routes` `crates/orbivisor-api/tests/guest_patches.rs::an_install_takes_a_snapshot_patches_and_restarts` `crates/orbivisor-api/tests/ceph_tasks.rs::a_managed_shared_folder_is_a_subvolume` | 시험 |
 | 목록은 볼 수 있는 Task만 준다 | `crates/orbivisor-api/src/resources.rs::list` `crates/orbivisor-api/src/resources.rs::LabelFilter` `crates/orbivisor-api/src/authz/mod.rs::filter_by` | `crates/orbivisor-api/tests/permissions.rs::every_list_shows_only_the_folders_of_a_folder_user` | 시험 |
 | Task를 읽을 권한은 대상을 따른다 | `crates/orbivisor-api/src/authz/owners.rs::task` `crates/orbivisor-api/src/authz/owners.rs::around_task` `crates/orbivisor-api/src/authz_routes.rs::check` `crates/orbivisor-api/src/resources.rs::lookup` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/tests/ft_api.rs::the_tasks_belong_to_the_vm` | 시험 |
 | Task의 답은 비밀을 가린다 | `crates/orbivisor-api/src/volumes.rs::public_task` `crates/orbivisor-api/src/vms.rs::writes_vm` | `crates/orbivisor-api/tests/downloads.rs::downloads_an_iso_and_checks_its_sha256` `crates/orbivisor-api/tests/templates_api.rs::deploy_from_a_template_with_overrides` | 시험 |
@@ -750,6 +756,8 @@ Task는 `sdn-central-rebuild`를 SDN 구성 작업으로 분류하고 대상 노
 | 단일 중앙 재구성은 SDN 작업으로 실행한다 | `crates/orbivisor-types/src/task.rs::is_sdn` `crates/orbivisor-api/src/tasks/sdn.rs::perform` `crates/orbivisor-api/src/tasks/sdn.rs::rebuild_central` | `crates/orbivisor-api/tests/sdn_tasks.rs::central_rebuild_replaces_the_dead_one` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 공유 폴더 작업 5가지와 패치 작업 5가지의 공통 기능 검사를 분리했다. 작업 실행 시험과 생성 전 기능 분기를 대조했다. 모든 종류에서 구버전 거절을 각각 실행한 범위는 아니다.
 
 - **419a61f6 대조** — 세 공개 경로는 직접 기능을 확인한 뒤 `create_exclusive`로 저장한다. 원격 MDS 추가와 재시작 하위 작업은 `create_task_with_id`에서 검사한다. 세 새 종류는 `perform`에서 Ceph 실행기에 넘긴다. MDS를 포함하는 기존 재시작 Task도 같은 기능을 요구한다.
 

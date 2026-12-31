@@ -1,6 +1,6 @@
 # web-shell
 
-> 기준 main `419a61f6` (2026-12-30) · 도메인 web · 계보 계획 61, 77, 80, 85, 110, 116, 151, 161, 194 · 안내서 `docs/guide/web-ui.md#메뉴사이드바`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 web · 계보 계획 61, 77, 80, 85, 110, 116, 151, 161, 194, 198, 199 · 안내서 `docs/guide/web-ui.md#메뉴사이드바`
 
 ## Purpose
 
@@ -17,8 +17,8 @@
 #### Scenario: 관리자의 메뉴
 
 - **WHEN** 관리자가 창 폭 1280px 이상에서 홈을 연다
-- **THEN** 개요에는 대시보드 `/`, 경보 `/alerts`, 활동 `/activity`가 있다
-- **AND** 보호에는 백업과 복제·재해 복구가, 관리에는 `/fleet`, `/settings`, `/settings/users`로 가는 세 항목이 있다
+- **THEN** 개요에는 대시보드 `/`, 경보 `/alerts`, 활동 `/activity`, 클라우드 배우기 `/learn`이 있다
+- **AND** 보호에는 백업, 복제·재해 복구와 보안 패치 `/patches`가, 관리에는 `/fleet`, `/settings`, `/settings/users`로 가는 세 항목이 있다
 
 #### Scenario: 메뉴에 없는 화면
 
@@ -46,6 +46,12 @@
 - **WHEN** 메뉴를 본다
 - **THEN** 관리 묶음이 없고, 활동에는 `/activity`·`/tasks`·`/history`만 있다
 - **AND** 폴더 자체를 볼 수 없으므로 공간 항목도 없다
+
+#### Scenario: 공유 폴더와 보안 패치
+
+- **WHEN** 루트 권한 없이 스토리지와 보호 항목을 본다
+- **THEN** 스토리지의 볼륨 다음에 공유 폴더 `/shares`가 있다. `shared-folder` 목록은 객체마다 걸러 받는다
+- **AND** `/patches`와 `/learn`은 메뉴 자체에서 권한이나 기능 공지로 거르지 않는다
 
 #### Scenario: 위임받은 노드
 
@@ -676,8 +682,24 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 
 ### Requirement: 메뉴 화면은 "이 화면" 안내를 펼친 채 시작한다
 
-웹은 메뉴가 잇는 화면(홈과 VM 만들기 제외)의 제목 아래에 무엇을 하는 곳, 처음 할 일, 설정하면 어떻게 움직이나를 담은 안내를 펼쳐 보이고, 접으면 그
-브라우저에 사용자마다 화면별로 기억해야 한다(SHALL).
+웹은 화면 머리에 안내가 지정되면 메뉴의 도움말 주제에서 그림·설명을 가져와 제목 아래에 펼쳐 보이고, 접은 상태를 사용자와 화면마다 기억해야 한다(SHALL).
+
+#### Scenario: 같은 주제의 그림
+
+- **WHEN** `/load-balancers`에서 안내를 펼치고 같은 그림이 지정된 빈 목록을 본다
+- **THEN** 그림은 안내에 한 번만 보이고 다른 그림을 지정한 빈 목록은 그림을 유지한다
+- **AND** 안내에는 무엇·언제·주의와 동작 방식·시작 단계 중 내용이 있는 부분을 보인다. 학습 경로의 네트워크 장 6/7 링크는 `/learn?unit=load-balancers`로 간다
+
+#### Scenario: 이전 판의 안내를 접었다
+
+- **WHEN** `guide./volumes`에 `closed`가 남은 사용자가 볼륨을 연다
+- **THEN** 새 안내가 펼쳐진다. 이제 접으면 `hidden`을, 다시 열면 `open`을 기록한다
+- **AND** 모든 화면에서 숨기기를 누르면 사용자 메뉴의 설명을 끄고 다시 켜는 방법을 알린다
+
+#### Scenario: 별도 도움말 칸
+
+- **WHEN** 설정 화면에 오른쪽 도움말 칸이 붙어 있다
+- **THEN** 화면 머리의 안내는 그리지 않는다
 
 #### Scenario: 처음 할 일
 
@@ -696,7 +718,7 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 #### Scenario: 접고 다시 연다
 
 - **WHEN** 안내를 접고 같은 화면을 다시 연다
-- **THEN** 안내 대신 제목 옆에 이 화면 단추가 있고, 누르면 다시 펼쳐진다
+- **THEN** 안내 대신 제목 옆에 화면 안내 단추가 있고, 누르면 다시 펼쳐진다
 
 #### Scenario: 목록을 읽지 못한다
 
@@ -710,7 +732,7 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 
 ### Requirement: 도움말은 패널 하나에 정해진 차례로 보인다
 
-웹은 제목이나 칸 옆의 ⓘ, 빈 화면의 자세히, "이 화면" 안내의 자세한 안내를 누르면 그 주제를 패널 하나에 무엇·어떻게·언제·그림·예·주의의 차례로 보이고,
+웹은 제목이나 칸 옆의 ⓘ, 빈 화면의 자세히를 누르면 그 주제를 패널 하나에 무엇·어떻게·언제·그림·예·주의의 차례로 보이고,
 닫으면 연 단추로 초점을 돌려야 한다(SHALL).
 
 #### Scenario: 주제를 연다
@@ -740,7 +762,7 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 메뉴는 할 일 네 묶음과 아래에 고정된 관리로 나뉜다 | `web/src/layout/nav.ts::GROUPS` `web/src/layout/nav.ts::ADMIN_GROUP` `web/src/layout/Sidebar.tsx::NavTree` `web/src/layout/UserMenu.tsx::UserMenu` | `web/src/layout/AppLayout.test.tsx` `web/src/layout/nav.test.ts` | 시험 |
-| 메뉴는 볼 수 있는 화면만 잇는다 | `web/src/layout/nav.ts::pageVisible` `web/src/layout/nav.ts::visibleItems` `web/src/layout/nav.ts::visibleGroups` `web/src/layout/nav.ts::itemHome` `web/src/layout/menuGate.ts::useMenuGate` `web/src/layout/nav.ts::readsAudit` `web/src/activity/ActivityPage.tsx::ActivityPage` | `web/src/layout/nav.test.ts` `web/src/layout/AppLayout.test.tsx` | 시험 |
+| 메뉴는 볼 수 있는 화면만 잇는다 | `web/src/layout/nav.ts::pageVisible` `web/src/layout/nav.ts::visibleItems` `web/src/layout/nav.ts::visibleGroups` `web/src/layout/nav.ts::itemHome` `web/src/layout/menuGate.ts::useMenuGate` `web/src/layout/nav.ts::readsAudit` `web/src/activity/ActivityPage.tsx::ActivityPage` `web/src/auth/permissions.ts::perObject` `web/src/App.tsx` | `web/src/layout/nav.test.ts` `web/src/layout/AppLayout.test.tsx` | 시험 |
 | 클러스터에 없는 기능은 메뉴에서만 빠진다 | `web/src/layout/menuGate.ts::useMenuGate` `web/src/layout/nav.ts::visibleItems` `web/src/layout/PageTabs.tsx::areaTabs` | `web/src/usage/UsagePage.test.tsx` `web/src/kubernetes/chip.test.tsx` `web/src/routes.test.tsx` | 시험 |
 | 지금 항목은 주소에 맞는 가장 긴 앞부분으로 정한다 | `web/src/layout/nav.ts::placeOf` `web/src/layout/Sidebar.tsx::NavTree` `web/src/layout/Sidebar.tsx::RailNav` `web/src/layout/nav.ts::navOf` `web/src/layout/nav.ts::isCurrentItem` | `web/src/layout/nav.test.ts` `web/src/layout/AppLayout.test.tsx` | 시험 |
 | 메뉴는 보지 않은 경보와 실패를 점으로 알린다 | `web/src/layout/badges.ts::useNavBadges` `web/src/layout/badges.ts::recentFailures` `web/src/layout/badges.ts::unseenAlerts` `web/src/layout/badges.ts::markFailuresSeen` `web/src/layout/badges.ts::markAlertsSeen` `web/src/layout/Sidebar.tsx::BadgeCount` `web/src/layout/Sidebar.tsx::ItemLink` | `web/src/layout/AppLayout.test.tsx` | 시험 |
@@ -767,7 +789,7 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 | 단축키 도움말은 단축키 표를 묶음으로 보인다 | `web/src/layout/ShortcutsHelp.tsx::ShortcutsHelp` `web/src/lib/shortcuts.ts::SHORTCUTS` `web/src/lib/shortcuts.ts::keyLabel` | `web/src/layout/HeaderTools.test.tsx` `web/src/lib/shortcuts.test.ts` | 시험 |
 | 모양 설정은 브라우저에 남고 바로 바뀐다 | `web/src/lib/density.tsx::DensityProvider` `web/src/lib/theme.tsx::ThemeProvider` `web/src/lib/guides.ts::useGuides` `web/src/i18n/index.ts::setLanguage` `web/src/lib/prefs.ts::readPref` `web/src/layout/UserMenu.tsx::UserMenu` `web/src/lib/prefsSync.ts::applyPrefs` | `web/src/layout/AppLayout.test.tsx` `web/src/lib/density.test.tsx` `web/src/lib/guides.test.tsx` `web/src/lib/prefsSync.test.ts` | 시험 |
 | 옛 판이 남긴 메뉴 기억은 옮기거나 지운다 | `web/src/layout/AppLayout.tsx::useMenuChangedNotice` `web/src/layout/Sidebar.tsx::dropLastTabs` `web/src/lib/prefs.ts::readUserPref` | `web/src/layout/AppLayout.test.tsx` | 시험 |
-| 메뉴 화면은 "이 화면" 안내를 펼친 채 시작한다 | `web/src/guide/PageGuide.tsx::PageGuide` `web/src/guide/steps.ts::GUIDE_STEPS` `web/src/components/PageHeader.tsx::PageHeader` | `web/src/guide/PageGuide.test.tsx` `web/src/help/HelpPanel.test.tsx` | 시험 |
+| 메뉴 화면은 "이 화면" 안내를 펼친 채 시작한다 | `web/src/guide/PageGuide.tsx::PageGuide` `web/src/guide/steps.ts::GUIDE_STEPS` `web/src/components/PageHeader.tsx::PageHeader` `web/src/components/PageHeader.tsx::useGuideClosed` `web/src/help/pageTopic.ts::useRegisterGuideDiagram` `web/src/components/EmptyState.tsx::EmptyState` `web/src/guide/path.ts::placeInPath` `web/src/guide/PageGuide.tsx::StepRow` | `web/src/guide/PageGuide.test.tsx` `web/src/help/HelpPanel.test.tsx` | 시험 |
 | 도움말은 패널 하나에 정해진 차례로 보인다 | `web/src/help/HelpPanel.tsx::HelpPanel` `web/src/help/HelpBody.tsx::HelpBody` `web/src/help/help.ts::openHelp` `web/src/help/pageTopic.ts::useIsPageTopic` `web/src/components/InfoButton.tsx::InfoButton` `web/src/components/EmptyState.tsx::EmptyState` | `web/src/help/HelpPanel.test.tsx` `web/src/guide/PageGuide.test.tsx` | 시험 |
 
 ## 확인 메모
@@ -812,9 +834,9 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
     `web/src/auth/permissions.ts::perObject`
   - 같은 문서의 메뉴 "상세 화면은 그 항목에 속한다" — 이동 경로가 이전 › 이전·가져오기이고 `/remotes/dr`은 원격 클러스터·복제다 — 가상 머신 › 이전·가져오기와 복제·재해
     복구다(개요 › 폴더는 `D-650`). `web/src/layout/nav.ts::GROUPS`
-  - 같은 문서의 메뉴 지도 "이 화면" 안내 — 안 한 일은 바로 가는 링크이고 보기가 볼륨 화면의 데이터 디스크 만들기다 — 그 화면 자신의 만들기는 글로만 보이고, 갈 곳이 없는 일은
-    까닭을 붙인 글이다. `web/src/guide/PageGuide.tsx::PageGuide`
+  - `docs/guide/web-ui.md`의 “이 화면” 안내에는 시작 단계마다 바로 가는 링크가 있다고 적었다. `web/src/guide/PageGuide.tsx::StepRow`는 해당 화면의 만들기를 글로만 보이고 갈 곳이 없으면 까닭을 덧붙인다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 루트 권한이 없을 때의 새 메뉴, 안내를 다시 열 때 저장하는 값과 도움말 칸이 붙었을 때의 생략은 코드로 확인했다.
   - 클러스터에 없는 기능은 메뉴에서만 빠진다: "노드를 읽을 수 없다", "VM 목록을 아직 모른다". "계량을 모르는 노드"는 메뉴 표의 갈래만 단언하고 노드의 `features`를 세는
     `useMenuGate`는 단언하지 않는다.
   - 진단을 열었을 때 접은 메뉴와 휴대폰 아래 막대의 표시. 시험은 넓은 화면에서 대상 네 종류의 메뉴와 이동 경로를 본다.
@@ -841,6 +863,7 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
   - 모양 설정은 브라우저에 남고 바로 바뀐다: 테마와 언어의 처음 값, 저장소가 쓰기를 막을 때, "운영체제의 밝기", "사용자 메뉴의 자리". 소개 띠와 안내가 사라지는 것은 `web/src/index.css`의 규칙으로 봤다.
   - 옛 판이 남긴 메뉴 기억은 옮기거나 지운다: "사용자별이 아니던 기억", "마지막 탭 기억".
 - **다루지 않는 것**:
+  - 학습 단원과 진행률, 상태별 설명 — `screen-learning`
   - 명령 팔레트(⌘K, 메뉴 맨 위의 찾기 단추가 여는 것)와 즐겨찾기·최근 — `command-palette`, 홈 `/` — `home-dashboard`·`home-usage`·`home-nodes`,
     상태 띠·지금 처리할 것·지난 24시간·활동 `/activity` — `home-attention`, 인프라 맵 `/?map=1`과 그 단축키 — `infra-map`, 목록의 찾기·단축키와 `?create=1` — `data-table`, 데몬이
     웹 파일을 내주는 것 — `web-assets`

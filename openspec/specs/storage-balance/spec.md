@@ -1,6 +1,6 @@
 # storage-balance
 
-> 기준 main `07e2fcaf` (2026-12-30) · 도메인 storage · 계보 계획 192 · 안내서 `docs/guide/storage.md#스토리지-균형계획-192-기능-storage-balance`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 storage · 계보 계획 192, 199 · 안내서 `docs/guide/storage.md#스토리지-균형계획-192-기능-storage-balance`
 
 ## Purpose
 
@@ -355,9 +355,14 @@ API는 사용률 문턱 50~95%, 예측 기간 0~90일, 고유한 이름의 그�
 
 ### Requirement: 자동 시작 보류
 
-리더는 `auto`에서 미완료 클러스터 업그레이드·유지보수·종료 중인 노드 순으로 사유를 골라 `paused`와 추천만 내고 계산 후 확인한 설정이 달라졌을 때도 시작하지 않아야 한다(SHALL).
+리더는 `auto`에서 `scheduled`가 아닌 미완료 클러스터 업그레이드·유지보수·종료 중인 노드 순으로 사유를 골라 `paused`와 추천만 내고 계산 후 확인한 설정이 달라졌을 때도 시작하지 않아야 한다(SHALL).
 
-#### Scenario: 업그레이드가 끝나지 않았다
+#### Scenario: 시작을 기다리는 예약 업그레이드
+
+- **WHEN** 클러스터 업그레이드가 `scheduled` 상태로만 남아 있다
+- **THEN** 업그레이드 사유로 자동 이동을 보류하지 않는다. 유지보수 및 노드 종료 여부는 별도로 확인한다
+
+#### Scenario: 업그레이드가 진행 중이다
 
 - **WHEN** 유지보수 노드 없이 업그레이드가 진행 중이다
 - **THEN** `paused.code=upgrading`이며 노드 이름은 없다
@@ -578,7 +583,7 @@ CLI는 `storage-balance group` 변경 시 읽은 설정 판을 `If-Match`로 보
 | 추천 단위와 우선순위 | `crates/orbivisor-api/src/storage_balance.rs::Model::units` `crates/orbivisor-api/src/storage_balance.rs::Model::splits` `crates/orbivisor-api/src/storage_balance.rs::Model::plan` `crates/orbivisor-api/src/storage_balance.rs::Model::target` `crates/orbivisor-api/src/storage_balance.rs::Rank` | `crates/orbivisor-api/src/storage_balance.rs::the_disks_of_a_vm_move_together` `crates/orbivisor-api/src/storage_balance.rs::the_cheapest_copy_that_is_enough_goes_first` `crates/orbivisor-api/src/storage_balance.rs::several_disks_move_when_none_is_enough` `crates/orbivisor-api/src/storage_balance.rs::the_smallest_disk_that_is_enough_moves_to_the_emptiest_pool` `crates/orbivisor-api/src/storage_balance.rs::tiny_disks_are_not_worth_moving` | 시험 |
 | 추천 재검사와 회차 한도 | `crates/orbivisor-api/src/storage_balancer.rs::compute` `crates/orbivisor-api/src/storage_balance.rs::Model::refuse` `crates/orbivisor-api/src/storage_balance.rs::Model::plan` `crates/orbivisor-api/src/storage_balance.rs::MAX_MOVES` `crates/orbivisor-api/src/storage_balancer.rs::MAX_RETRIES` `crates/orbivisor-api/src/disk_move.rs::plan_move` | `crates/orbivisor-api/src/storage_balance.rs::a_refused_target_is_replaced_by_another` `crates/orbivisor-api/src/storage_balance.rs::several_disks_move_when_none_is_enough` | 시험 |
 | 끄기와 추천 모드 | `crates/orbivisor-api/src/storage_balancer.rs::compute` `crates/orbivisor-api/src/storage_balancer.rs::Round::groups` `crates/orbivisor-api/src/storage_balancer.rs::run_once` `crates/orbivisor-api/src/disk_move.rs::move_volume` | `crates/orbivisor-api/tests/storage_balance.rs::off_and_same_device_recommend_nothing` `crates/orbivisor-api/tests/storage_balance.rs::a_recommended_move_is_applied_by_the_volume_api` | 시험 |
-| 자동 시작 보류 | `crates/orbivisor-api/src/storage_balancer.rs::run_once` `crates/orbivisor-api/src/storage_balancer.rs::paused` `crates/orbivisor-api/src/storage_balancer.rs::upgrading` | `crates/orbivisor-api/tests/storage_balance.rs::auto_moves_the_disks_of_a_vm_together` `crates/orbivisor-api/tests/storage_balance.rs::auto_waits_for_an_upgrade_and_leaves_declared_disks` | 시험 |
+| 자동 시작 보류 | `crates/orbivisor-api/src/storage_balancer.rs::run_once` `crates/orbivisor-api/src/storage_balancer.rs::paused` `crates/orbivisor-api/src/storage_balancer.rs::upgrading` `crates/orbivisor-types/src/upgrade.rs::is_active` | `crates/orbivisor-api/tests/storage_balance.rs::auto_moves_the_disks_of_a_vm_together` `crates/orbivisor-api/tests/storage_balance.rs::auto_waits_for_an_upgrade_and_leaves_declared_disks` | 시험 |
 | 자동 이동의 동시 실행 한도 | `crates/orbivisor-api/src/storage_balance.rs::Model::startable` `crates/orbivisor-api/src/storage_balance.rs::Model::count_running` `crates/orbivisor-api/src/storage_balance.rs::declared` `crates/orbivisor-api/src/storage_balancer.rs::run_once` `crates/orbivisor-api/src/storage_balancer.rs::MAX_RUNNING` | `crates/orbivisor-api/src/storage_balance.rs::auto_starts_one_move_per_place` `crates/orbivisor-api/src/storage_balance.rs::pools_on_the_same_space_share_their_room` `crates/orbivisor-api/src/storage_balance.rs::the_disks_of_a_vm_move_together` `crates/orbivisor-api/tests/storage_balance.rs::auto_waits_for_an_upgrade_and_leaves_declared_disks` | 시험 |
 | 디스크별 자동 이동과 감사 | `crates/orbivisor-api/src/storage_balancer.rs::start` `crates/orbivisor-api/src/storage_balancer.rs::movable` `crates/orbivisor-api/src/storage_balancer.rs::refused` `crates/orbivisor-api/src/disk_move.rs::begin_move` `crates/orbivisor-api/src/storage_balancer.rs::run_once` | `crates/orbivisor-api/tests/storage_balance.rs::auto_moves_the_disks_of_a_vm_together` | 시험 |
 | 리더 상태 읽기 | `crates/orbivisor-api/src/storage_balancer.rs::get_storage_balance` `crates/orbivisor-api/src/storage_balancer.rs::board_status` `crates/orbivisor-api/src/placement_board.rs::placement_status` `crates/orbivisor-api/src/score.rs::status` `crates/orbivisor-api/src/placement_api.rs::get_placement` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/storage_balance.rs::hidden_volumes_are_only_counted` `crates/orbivisor-api/tests/storage_balance.rs::a_recommended_move_is_applied_by_the_volume_api` | 시험 |
@@ -590,6 +595,8 @@ CLI는 `storage-balance group` 변경 시 읽은 설정 판을 `If-Match`로 보
 | 웹의 조회 주기와 적용 단추 | `web/src/storage/balance/BalanceView.tsx::BalanceView` | `web/src/storage/balance/BalanceView.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 시작 예약과 실행 중인 업그레이드를 구분했다. 예약만 있을 때의 동시 동작은 코드 대조다.
 
 - **계보** — `docs/superpowers/specs/2026-12-30-plan192-storage-balance-design.md`의 계획 192가 계획 53의 게시판, 계획 81의 예측, 계획 121·145·150의 디스크 이동을 연결했다. `07e2fcaf`에서 제7절에 0.1.51 실험실 결과가 추가됐다. 두 디스크를 옮긴 뒤 게스트 파일과 전체 디스크의 해시가 유지됐다고 기록한다. 이 검토에서 실장비 시험을 반복하지 않았다. 같은 VG로의 수동 이동 제한은 [디스크 옮기기](../volume-move/spec.md)에 적었다.
 - **문서와 코드의 차이**
