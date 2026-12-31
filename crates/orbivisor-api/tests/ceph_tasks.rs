@@ -17,6 +17,7 @@ use orbivisor_driver::ceph::{
     CONF_MARK, CephHost, CephOptions, CephPaths, CmdOutput, DAEMON_PACKAGES, FakeRunner,
 };
 use orbivisor_peer::pki::{ClusterCa, s3_cert};
+use orbivisor_types::ca::{CaRequestSpec, CaRequestStatus, CertPurpose, SignRequest};
 use orbivisor_types::ceph::{
     CEPH_NAME, CephDaemon, CephKeys, CephMon, CephNoout, CephPending, CephPhase, CephSpec,
     CephStatus, CephWideVm, is_key256,
@@ -2737,18 +2738,63 @@ async fn a_locked_ca_needs_a_signed_certificate() {
     let cluster = &c.env.cluster;
     let written = cluster.update_spec(info.id, None, info.labels, &locked);
     written.await.unwrap();
+    // `CertKeeper`는 몇 초마다 본다. 서명하라고 알릴 때에는 서명할 요청이 올라가 있어야 한다.
+    let keeper = {
+        let (cluster, node) = (cluster.clone(), c.env.node);
+        tokio::spawn(async move {
+            let serving = || {
+                let ceph = cluster.get_by_name::<CephSpec>(CEPH_NAME).unwrap();
+                ceph.unwrap().status.rgw.contains(&node)
+            };
+            while !serving() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let request = SignRequest {
+                node,
+                purpose: CertPurpose::S3,
+                csr_pem: String::new(),
+                names: s3().cert_names(),
+                reason: String::new(),
+                cert_pem: String::new(),
+                signature: String::new(),
+            };
+            let spec = CaRequestSpec {
+                request,
+                created_at: 0,
+            };
+            let request = Resource::new("s3", spec);
+            cluster.create(&request).await.unwrap();
+        })
+    };
     let task = c.run(TaskOp::CephRgwAdd, id).await;
     assert!(
         error(&task).contains("orbivisorctl cluster ca sign"),
         "{task}"
     );
+    let (_, requests) = cluster.list::<CaRequestSpec>().unwrap();
+    assert_eq!(requests.len(), 1, "nothing to sign yet");
+    keeper.await.unwrap();
     assert_eq!(c.ceph().rgw, [c.env.node]);
     assert!(!h.path(TLS).exists());
 
+    // 관리자가 서명하자마자 다시 해도, 노드가 그것을 받아 올 때까지 기다린다.
     let signed = s3_cert(&ca, &s3().cert_names()).unwrap();
-    signed.save_s3(&h.path("pki")).unwrap();
+    let issued = CaRequestStatus {
+        cert_pem: Some(signed.cert_pem.clone()),
+    };
+    let given = cluster.update_status::<CaRequestSpec>(requests[0].id, &issued);
+    given.await.unwrap();
+    let keeper = {
+        let (signed, pki) = (signed.clone(), h.path("pki"));
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            signed.save_s3(&pki).unwrap();
+        })
+    };
     let task = c.run(TaskOp::CephRgwAdd, id).await;
     assert_eq!(state(&task), "succeeded", "{task}");
+    keeper.await.unwrap();
     assert!(h.read(TLS).starts_with(signed.cert_pem.trim()));
 
     let mut renamed = s3();

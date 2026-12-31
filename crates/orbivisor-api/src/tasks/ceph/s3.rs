@@ -75,7 +75,7 @@ impl Run<'_> {
         let node = self.me.id;
         update_ceph(&self.ctx.cluster, |s| add_node(&mut s.rgw, node)).await?;
         self.stage("creating-gateway").await;
-        gateway.write_cert(&s3).await?;
+        gateway.obtain_cert(&s3).await?;
         let name = rgw_name(self.name());
         let changed = self.host.rgw_changed(&name, &s3).await;
         // 다시 답할 때까지 S3 주소를 쥐지 않는다.

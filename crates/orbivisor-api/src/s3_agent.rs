@@ -17,6 +17,7 @@ use orbivisor_driver::ceph::CephHost;
 use orbivisor_peer::pki::{ApiTls, ClusterCa, cert_names, needs_renewal, s3_cert, signed_api_cert};
 use orbivisor_store::backend::s3_admin::S3Admin;
 use orbivisor_types::acme::CertificateSpec;
+use orbivisor_types::ca::{CaRequestSpec, CertPurpose};
 use orbivisor_types::ceph::{CEPH_NAME, CephSpec, S3Keys};
 use orbivisor_types::cluster::ClusterSpec;
 use orbivisor_types::host::same_host;
@@ -185,6 +186,9 @@ pub(crate) fn names_match(cert_pem: &str, names: &[String]) -> bool {
     let within = |a: &[String], b: &[String]| a.iter().all(|x| b.iter().any(|y| same_host(x, y)));
     cert_names(cert_pem).is_ok_and(|have| within(&have, names) && within(names, &have))
 }
+
+/// [`CertKeeper`](crate::cert_keeper::CertKeeper)가 요청을 올리거나 서명된 것을 받아 오기를 기다리는 한도(5초마다 돈다)
+const KEEPER_LIMIT: Duration = Duration::from_secs(30);
 
 /// firewalld에 S3가 연 포트(`443/tcp`)와 그 영역
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -408,6 +412,42 @@ impl S3Gateway {
              `orbivisorctl cluster ca sign`, then try again"
                 .into()
         })
+    }
+
+    /// CA 키가 잠긴 클러스터에서, 이 노드의 S3 인증서를 [`CertKeeper`](crate::cert_keeper::CertKeeper)가 곧 요청하거나 받아
+    /// 올 참인지. 관리자의 서명을 기다리는 요청이 이미 있으면 거짓이다.
+    fn keeper_owes(&self, s3: &CephS3) -> bool {
+        let locked = self
+            .cluster
+            .list::<ClusterSpec>()
+            .is_ok_and(|(_, c)| (c.first()).is_some_and(|c| c.spec.ca_key_pem.is_empty()));
+        if s3.certificate.is_some() || !locked {
+            return false;
+        }
+        let names = s3.cert_names();
+        self.cluster.list::<CaRequestSpec>().is_ok_and(|(_, all)| {
+            !all.iter().any(|r| {
+                let request = &r.spec.request;
+                request.node == self.node
+                    && request.purpose == CertPurpose::S3
+                    && request.names == names
+                    && r.status.cert_pem.is_none()
+            })
+        })
+    }
+
+    /// [`write_cert`](Self::write_cert)와 같되, 얻지 못하면 서명할 요청이 올라가거나 서명된 것을 받아 올 때까지 기다린다. 그래야
+    /// "서명한 뒤 다시 하라"는 말대로 곧바로 서명할 수 있고, 서명하자마자 다시 해도 된다.
+    pub(crate) async fn obtain_cert(&self, s3: &CephS3) -> Result<(), String> {
+        let options = self.host.options();
+        let deadline = tokio::time::Instant::now() + options.wait_limit.min(KEEPER_LIMIT);
+        while let Err(e) = self.write_cert(s3).await {
+            if !self.keeper_owes(s3) || tokio::time::Instant::now() >= deadline {
+                return Err(e);
+            }
+            tokio::time::sleep(options.wait_step).await;
+        }
+        Ok(())
     }
 
     /// 게이트웨이가 답할 때까지 기다린다.
