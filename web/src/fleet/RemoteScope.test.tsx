@@ -154,14 +154,13 @@ it("draws this cluster's VM list over the relay with scoped links and the remote
   );
 });
 
-it("hides write buttons from users who are not hub admins and does not ask remote permissions", async () => {
+// 사용자 2026-12-31: 전체 클러스터는 관리자만 — 주소로 열어도 원격에 아무것도 묻지 않는다
+it("does not open a remote for users who are not hub admins", async () => {
   const { seen } = renderApp("/fleet/c/b/vms", { ...ADMIN, role: "operator" });
-  expect(await screen.findByRole("link", { name: "remote-vm" }, { timeout: 3000 })).toBeVisible();
   expect(
-    screen.getByText("Read only: only administrators of this cluster make changes on remotes."),
-  ).toBeInTheDocument();
-  expect(screen.queryByRole("link", { name: "Create VM" })).not.toBeInTheDocument();
-  expect(seen.relayed).not.toContain("GET /permissions/mine");
+    await screen.findByText("You do not have permission to view this page.", {}, { timeout: 3000 }),
+  ).toBeVisible();
+  expect(seen.relayed).toEqual([]);
 });
 
 it("lets hub admins act as the remote token allows", async () => {
@@ -169,9 +168,6 @@ it("lets hub admins act as the remote token allows", async () => {
   expect(await screen.findByRole("link", { name: "remote-vm" }, { timeout: 3000 })).toBeVisible();
   // 원격 권한(토큰 주인)을 묻고, 받지 못하면 읽기만
   await waitFor(() => expect(seen.relayed).toContain("GET /permissions/mine"));
-  expect(
-    screen.queryByText("Read only: only administrators of this cluster make changes on remotes."),
-  ).not.toBeInTheDocument();
 });
 
 it("sends screens outside the drill-down table to the remote web", async () => {

@@ -10,6 +10,7 @@ import type { MemberKind } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
+import { useSideColumn } from "@/components/resize";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -155,6 +156,7 @@ type Dialog = "add" | "rename" | "convert" | "moveFolder" | "quota" | "delete" |
  */
 export function InventoryPage() {
   const { t } = useTranslation();
+  const side = useSideColumn("inventory", { gap: 0, className: "hidden xl:flex" });
   const perms = usePermissions();
   const navigate = useNavigate();
   const folders = useList("folder");
@@ -321,7 +323,10 @@ export function InventoryPage() {
           )
         }
       />
-      <div className="grid min-w-0 overflow-hidden rounded-xl border bg-card md:grid-cols-[15rem_minmax(0,1fr)] xl:grid-cols-[16.5rem_minmax(0,1fr)_22rem]">
+      <div
+        className="relative grid min-w-0 overflow-hidden rounded-xl border bg-card [--side:22rem] md:grid-cols-[15rem_minmax(0,1fr)] xl:grid-cols-[16.5rem_minmax(0,1fr)_var(--side-w,var(--side))]"
+        style={side.style}
+      >
         <aside
           aria-label={t("inventory.treeLabel")}
           className="hidden border-r p-2 md:row-span-2 md:flex md:h-[calc(100svh-11rem)] md:min-h-96 xl:row-span-1"
@@ -371,6 +376,7 @@ export function InventoryPage() {
             menu={menu}
           />
         </div>
+        {side.edge}
         <aside
           aria-label={t("inventory.sidePanel")}
           className="min-w-0 border-t p-4 md:col-start-2 xl:col-start-3 xl:border-t-0 xl:border-l"

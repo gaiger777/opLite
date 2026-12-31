@@ -14,6 +14,7 @@ import { ApiError, api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import { usePermissions, usePermissionsReady } from "@/auth/usePermissions";
 import { ListPending } from "@/components/ListPending";
+import { useSideColumn } from "@/components/resize";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { archOf, useCpuModels } from "@/cpu/cpu";
@@ -78,9 +79,9 @@ const VM_CHECK = "vm-check";
 // 창의 모양은 공통(`composer/style` — 이것보다 먼저 그림)이고, 열림·빛남 테두리는 `.vb [data-level]` 뒤에 다시 적어 이긴다.
 // 움직임(고른 칸 반짝임)은 줄이기를 고르지 않았을 때만.
 const STYLE = `
-.vb-grid{display:grid;gap:1rem;grid-template-columns:minmax(0,1fr)}
+.vb-grid{--side:19rem;position:relative;display:grid;gap:1rem;grid-template-columns:minmax(0,1fr)}
 @media(min-width:1280px){.vb-page{height:calc(100dvh - 6.5rem);min-height:36rem}
-.vb-grid{flex:1;min-height:0;grid-template-columns:minmax(0,1fr) 19rem;align-items:stretch}
+.vb-grid{flex:1;min-height:0;grid-template-columns:minmax(0,1fr) var(--side-w,var(--side));align-items:stretch}
 .vb-col{min-height:0;display:flex;flex-direction:column;overflow-y:auto;overscroll-behavior:contain}
 .vb-center{padding:.25rem}
 .vb-checks{flex:1 1 auto;min-height:4.5rem;overflow-y:auto;overscroll-behavior:contain}}
@@ -190,6 +191,7 @@ function markExisting(s: BuilderState, volume: string): BuilderState {
 
 function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder: string }) {
   const { t } = useTranslation();
+  const side = useSideColumn("create", { gap: 16, className: "hidden xl:flex" });
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const perms = usePermissions();
@@ -838,13 +840,14 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
           </>
         ) : (
           <>
-            <div className="vb-grid">
+            <div className="vb-grid" style={side.style}>
               {narrow && (
                 <div className="rounded-lg border bg-card p-3">
                   <NameFields />
                 </div>
               )}
               <Chassis />
+              {side.edge}
               <Summary
                 server={server}
                 failure={alert}

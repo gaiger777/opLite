@@ -221,7 +221,10 @@ export function useAttentionItems(
         limit: found.limit,
         unit: t(`dashboard.subscription.units.${info.metric ?? "node"}`),
       }),
-      action: { label: t("dashboard.subscription.manage"), to: "/settings/license" },
+      // 라이선스 화면은 관리자만 연다
+      action: canSettings
+        ? { label: t("dashboard.subscription.manage"), to: "/settings/license" }
+        : undefined,
       impact: 0,
       at: 0,
       snoozable: true,

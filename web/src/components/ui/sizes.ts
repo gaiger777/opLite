@@ -23,14 +23,15 @@ export const DIALOG_SIZE: Record<DialogSize, string> = {
 
 /**
  * 옆 서랍 크기 단계(왼쪽·오른쪽 서랍만 — 아래에서 올라오는 서랍은 화면 폭이다).
+ * 폭은 `--sheet-w`에 두고 `ui/sheet`가 쓴다: 오른쪽 서랍은 사용자가 끌어 바꾼 폭이 이것을 이긴다(`components/resize`).
  * - `sm` 메뉴·짧은 목록 / `md` 미리 보기·알림 / `lg` 폼(만들기·고치기) / `xl` 상세(표·탭) / `full` 큰 그림(인프라 지도)
  */
 export type SheetSize = "sm" | "md" | "lg" | "xl" | "full";
 
 export const SHEET_SIZE: Record<SheetSize, string> = {
-  sm: "sm:max-w-[clamp(18rem,22vw,24rem)]",
-  md: "sm:max-w-[clamp(24rem,30vw,32rem)]",
-  lg: "sm:max-w-[clamp(35rem,40vw,48rem)]",
-  xl: "sm:max-w-[clamp(40rem,55vw,72rem)]",
-  full: "sm:max-w-[min(92vw,100rem)]",
+  sm: "sm:[--sheet-w:clamp(18rem,22vw,24rem)]",
+  md: "sm:[--sheet-w:clamp(24rem,30vw,32rem)]",
+  lg: "sm:[--sheet-w:clamp(35rem,40vw,48rem)]",
+  xl: "sm:[--sheet-w:clamp(40rem,55vw,72rem)]",
+  full: "sm:[--sheet-w:min(92vw,100rem)]",
 };

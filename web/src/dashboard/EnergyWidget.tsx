@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
+import { usePermissions } from "@/auth/usePermissions";
 import { InfoButton } from "@/components/InfoButton";
 import { StatusChip } from "@/components/StatusChip";
 import { Sparkline } from "@/dashboard/Sparkline";
@@ -18,18 +19,26 @@ import { useList } from "@/api/live";
 import { errorMessage } from "@/i18n/errors";
 import { stateHint } from "@/stateHints/stateHint";
 
-/** 기간 한 줄: kWh · 탄소(강도 설정이 없으면 "강도 설정" 고리) */
+/** 기간 한 줄: kWh · 탄소(강도 설정이 없으면 관리자에게 "강도 설정" 고리, 다른 역할에는 왜 없는지) */
 function Period({ name, totals, lang }: { name: string; totals: EnergyTotals; lang: string }) {
   const { t } = useTranslation();
+  const admin = usePermissions().has("cluster.admin");
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
       <dt className="text-xs text-muted-foreground">{name}</dt>
       <dd className="flex flex-col text-[13px] tabular-nums">
         <span className="font-medium">{formatKwh(totals.kwh, lang)}</span>
         {totals.co2_g == null ? (
-          <Link to="/settings#card-energy-carbon" className="text-xs underline underline-offset-2">
-            {t("energy.widget.setIntensity")}
-          </Link>
+          admin ? (
+            <Link
+              to="/settings#card-energy-carbon"
+              className="text-xs underline underline-offset-2"
+            >
+              {t("energy.widget.setIntensity")}
+            </Link>
+          ) : (
+            <span className="text-xs text-muted-foreground">{t("energy.widget.noIntensity")}</span>
+          )
         ) : (
           <span className="text-xs text-muted-foreground">{formatCo2(totals.co2_g, lang)}</span>
         )}

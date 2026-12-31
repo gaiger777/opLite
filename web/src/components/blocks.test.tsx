@@ -71,7 +71,8 @@ describe("DetailLayout", () => {
     );
     // 한 칸일 때 두 칸의 구획이 한 줄로 풀리고 번호가 작은 것부터 온다(번호 없는 구획은 맨 뒤)
     const layout = container.querySelector("[data-slot=detail-layout]")!;
-    expect([...layout.children].every((c) => c.className.includes("max-xl:contents"))).toBe(true);
+    const columns = [...layout.children].filter((c) => c.getAttribute("role") !== "separator");
+    expect(columns.map((c) => c.className.includes("max-xl:contents"))).toEqual([true, true]);
     const order = (text: string) =>
       [...layout.querySelectorAll("[data-slot=detail-slot]")]
         .find((el) => el.textContent === text)!
@@ -91,9 +92,11 @@ describe("DetailLayout", () => {
       </DetailLayout>,
     );
     const root = container.firstElementChild!;
-    // 1280px 아래는 한 칸(옆 칸이 아래로), 그 위는 3칸 격자의 2 + 1
-    expect(root).toHaveClass("grid-cols-1", "xl:grid-cols-3", "max-w-[1440px]");
-    expect(screen.getByText("usage").parentElement).toHaveClass("xl:col-span-2", "min-w-0");
+    // 1280px 아래는 한 칸(옆 칸이 아래로), 그 위는 주 칸 2 : 옆 칸 1이고 그 사이를 끌어 폭을 바꾼다
+    expect(root).toHaveClass("grid-cols-1", "max-w-[1440px]");
+    expect(root).toHaveClass("xl:grid-cols-[minmax(0,1fr)_var(--side-w,var(--side))]");
+    expect(root).toHaveClass("[--side:calc((100%-2*var(--gap))/3)]");
+    expect(screen.getByRole("separator", { name: "Resize" })).toHaveClass("hidden", "xl:flex");
     expect(screen.getByRole("group", { name: "At a glance" })).toHaveTextContent("recent tasks");
     await expectNoAxeViolations(container);
   });
@@ -101,7 +104,7 @@ describe("DetailLayout", () => {
   it("keeps the width cap without a side column", () => {
     const { container } = render(<DetailLayout>only</DetailLayout>);
     expect(container.firstElementChild).toHaveClass("max-w-[1440px]");
-    expect(container.firstElementChild).not.toHaveClass("xl:grid-cols-3");
+    expect(screen.queryByRole("separator")).toBeNull();
     expect(container.querySelector("[data-slot=detail-aside]")).toBeNull();
   });
 });

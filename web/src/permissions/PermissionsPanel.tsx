@@ -583,6 +583,9 @@ function ChangeRoleDialog({
   );
 }
 
+/** 역할 고르기 칸의 값 */
+const roleValue = (r: AccessRole) => (r.builtin ? `builtin:${r.name}` : `custom:${r.id}`);
+
 /**
  * grant 더하기. 주체는 사용자 목록을 읽을 수 있으면(admin) 사용자·그룹에서 고르고, 못 읽으면(폴더 위임자) 이미
  * 이 대상에 권한이 있는 주체에서 고르거나 id를 넣는다. 역할은 누구나 읽는 역할 목록에서 고른다. 서버가 위임
@@ -593,13 +596,16 @@ export function AddGrantDialog({
   label,
   known = [],
   choices: targets,
+  role: initialRole,
   onClose,
   onDone,
 }: {
   target: Target;
   label: string;
-  /** 대상을 고르게 한다(설정 › 권한의 더하기) */
+  /** 대상을 고르게 한다(역할·권한 화면의 더하기) */
   choices?: { target: Target; label: string }[];
+  /** 처음 골라 둘 역할(역할·권한 화면에서 보던 역할) */
+  role?: AccessRole;
   /** 이미 보이는 주체(위임자가 고를 수 있는 것) */
   known?: PrincipalRef[];
   onClose(): void;
@@ -614,7 +620,9 @@ export function AddGrantDialog({
   const names = usePrincipalNames();
   const [kind, setKind] = useState<PrincipalRef["type"]>("user");
   const [principal, setPrincipal] = useState("");
-  const [chosenRole, setRole] = useState<string | null>(null);
+  const [chosenRole, setRole] = useState<string | null>(
+    initialRole ? roleValue(initialRole) : null,
+  );
   const [propagate, setPropagate] = useState(true);
   const [error, setError] = useState<string | undefined>();
   const [targetIndex, setTargetIndex] = useState(0);
@@ -625,7 +633,7 @@ export function AddGrantDialog({
     .filter((r) => r.builtin || r.id)
     .filter((r) => grantable(perms, r.privileges, target, spread))
     .map((r) => ({
-      value: r.builtin ? `builtin:${r.name}` : `custom:${r.id}`,
+      value: roleValue(r),
       label: r.builtin ? t(`roles.${r.name}`) : r.name,
     }));
   // 고른 역할이 대상·propagate를 바꿔 줄 수 없게 되면 줄 수 있는 첫 역할로(운영자가 있으면 운영자)

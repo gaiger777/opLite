@@ -307,7 +307,7 @@ export function MembersPanel({ folder, label }: { folder: string; label: string 
             ))}
           </ul>
           <Link
-            to="/settings/permissions"
+            to="/settings/roles"
             className={cn(
               "mt-1.5 inline-block text-xs text-brand-fg underline-offset-4 hover:underline",
             )}

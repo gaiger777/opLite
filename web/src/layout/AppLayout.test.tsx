@@ -122,10 +122,15 @@ it("lists every group's items for admins", async () => {
     "Firewall",
     "Availability & placement",
   ]);
-  expect(names("Protection")).toEqual(["Backups", "Replication & DR", "Security patches"]);
+  expect(names("Protection")).toEqual(["Backups", "Replication & DR"]);
   // 기록은 개요의 "활동"(탭: 시간줄 · 작업 · 변경 기록 · 코드로 관리 · 감사 로그 — 계획 110-8)
   expect(names("Overview")).toEqual(["Dashboard", "Alerts", "Activity"]);
-  expect(names("Administration")).toEqual(["Fleet", "Settings", "Users & permissions"]);
+  expect(names("Administration")).toEqual([
+    "Fleet",
+    "Settings",
+    "Users & permissions",
+    "Security patches",
+  ]);
   // 내 토큰·2단계 인증은 사이드바에 없다(사용자 메뉴).
   expect(within(nav).queryByRole("link", { name: /API tokens|two-step/i })).toBeNull();
   wide.mockRestore();
@@ -264,16 +269,13 @@ it("shows the console without page tabs", async () => {
   expect(screen.queryByRole("navigation", { name: / pages$/ })).not.toBeInTheDocument();
 });
 
-it("shows operators only the administration items they can read", async () => {
+// 사용자 2026-12-31: 관리 묶음의 네 메뉴는 관리자만 — 메뉴에 없고, 주소로 열어도 화면 대신 안내가 나온다
+it("keeps the administration group from operators, also by address", async () => {
   const wide = wideScreen();
-  shell("/settings", { ...ADMIN, role: "operator" });
+  shell("/patches", { ...ADMIN, role: "operator" });
   const nav = await screen.findByRole("navigation", { name: "Main" });
-  expect(links(group(nav, "Administration"))).toEqual([
-    ["Fleet", "/fleet"],
-    ["Settings", "/settings"],
-  ]);
-  // 설정은 화면 안 탭 대신 왼쪽 목차(`SettingsLayout`)가 화면들을 잇는다(계획 80-8) — 권한은 그 시험이 본다.
-  expect(screen.queryByRole("navigation", { name: "Settings pages" })).toBeNull();
+  expect(groupNames(nav)).not.toContain("Administration");
+  expect(await screen.findByText("You do not have permission to view this page.")).toBeVisible();
   wide.mockRestore();
 });
 
@@ -501,6 +503,7 @@ it("keeps the administration items as icons fixed below the rail", async () => {
     ["", "/fleet"],
     ["", "/settings"],
     ["", "/settings/users"],
+    ["", "/patches"],
   ]);
   // 라이선스는 설정 안의 장이다 — 설정 항목이 지금 화면이다.
   expect(within(admin).getByRole("link", { name: "Settings" })).toHaveAttribute(

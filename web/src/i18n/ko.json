@@ -393,10 +393,8 @@
     "networkFolders": "네트워크 폴더",
     "storageFolders": "스토리지 폴더",
     "permissions": "권한",
-    "advancedAccess": "고급 권한",
-    "customRoles": "사용자 정의 역할",
-    "roleMenus": "역할별 메뉴",
-    "roles": "역할",
+    "roles": "역할·권한",
+    "rolesKeywords": "고급 권한, 사용자 정의 역할, 역할별 메뉴, 권한 부여, 메뉴 숨기기, grant, role, RBAC",
     "groups": "그룹",
     "security": "로그인·2단계 인증",
     "account": "2단계 인증",
@@ -736,7 +734,7 @@
       "vm-batch-create": "{{target}} 외 VM 여러 대 생성",
       "vm-ft-protect": "{{target}} 무중단 이중화 시작",
       "vm-ft-disable": "{{target}} 무중단 이중화 비활성화",
-      "vm-ft-test-failover": "{{target}} Secondary 장애 조치 테스트",
+      "vm-ft-test-failover": "{{target}} 이중화 장애 조치 테스트",
       "vm-guest-agent-update": "{{target}} 에이전트 업데이트",
       "vm-os-patch-check": "{{target}} 게스트 OS 보안 업데이트 확인",
       "vm-os-patch": "{{target}} 게스트 OS 패치 설치",
@@ -1814,8 +1812,8 @@
     "haPending": "HA 보호 준비 중",
     "ftList": {
       "header": "이중화(FT)",
-      "primary": "Primary",
-      "secondary": "Secondary",
+      "primary": "활성",
+      "secondary": "대기",
       "state": {
         "unprotected": "보호 안 됨",
         "seeding": "이중화 구성 중",
@@ -1826,8 +1824,8 @@
       },
       "synced": "동기화됨",
       "syncing": "동기화 중",
-      "about": "무중단 이중화의 Secondary입니다. Primary 노드에 장애가 발생하면 재부팅 없이 이어서 실행합니다. 관리는 Primary에서 합니다.",
-      "memory": "Secondary 노드는 VM 메모리의 2배(VM과 체크포인트 사본)를 예약합니다."
+      "about": "무중단 이중화의 대기 VM입니다. 활성 노드에 장애가 발생하면 재부팅 없이 이어서 실행합니다. 관리는 활성 VM에서 합니다.",
+      "memory": "대기 노드는 VM 메모리의 2배(VM과 체크포인트 사본)를 예약합니다."
     }
   },
   "consistency": {
@@ -7751,7 +7749,6 @@
       "create": "인증 영역 생성"
     },
     "permissions": {
-      "intro": "대부분 공간의 구성원 탭(역할 3개)으로 충분합니다. 이 화면은 누가(사용자·그룹) 어디서(클러스터 전체·폴더·VM 하나) 무엇을(역할) 할 수 있는지 모두 모은 표입니다. 권한은 합산되기만 하며, 거부 권한은 없습니다.",
       "empty": "권한을 추가하면 전역 역할 외에 폴더나 VM별로 사용자·그룹에 권한을 부여할 수 있습니다.",
       "target": "권한을 적용할 위치입니다. 폴더를 선택하고 '폴더 안의 항목과 하위 폴더까지 적용'을 활성화하면 폴더 안의 VM·네트워크·스토리지에도 적용됩니다.",
       "principalKind": "사용자 한 명에게 부여할지, 여러 사용자를 묶은 그룹에 부여할지 선택합니다. 사용자가 많으면 그룹을 권장합니다.",
@@ -7760,7 +7757,7 @@
       "propagate": "활성화하면 폴더 안의 모든 항목(VM·네트워크·스토리지)과 하위 폴더까지 이 권한이 적용됩니다. 비활성화하면 폴더 자체(이름 변경 등)에만 적용되고, 폴더 안의 VM에는 적용되지 않습니다."
     },
     "roles": {
-      "intro": "역할은 허용된 작업(권한 목록)의 모음입니다. 내장 역할(관리자·운영자·조회자) 외에 '백업 전용' 같은 역할을 생성해 권한 화면에서 부여합니다.",
+      "intro": "역할은 허용된 작업의 모음입니다. 역할을 고르면 누가 가졌는지, 왼쪽에 어떤 메뉴가 보이는지, 무엇을 할 수 있는지 이 화면에서 모두 확인하고 바꿉니다.",
       "empty": "역할을 생성하면 '스냅샷 생성 전용'처럼 필요한 권한만 부여할 수 있습니다."
     },
     "groups": {

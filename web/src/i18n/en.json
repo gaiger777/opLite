@@ -393,10 +393,8 @@
     "networkFolders": "Network folders",
     "storageFolders": "Storage folders",
     "permissions": "Permissions",
-    "advancedAccess": "Advanced access",
-    "customRoles": "Custom roles",
-    "roleMenus": "Menus per role",
-    "roles": "Roles",
+    "roles": "Roles & permissions",
+    "rolesKeywords": "advanced access, custom roles, menus per role, grants, hide menus, RBAC, permission",
     "groups": "Groups",
     "security": "Sign-in & two-factor",
     "account": "Two-step verification",
@@ -1814,11 +1812,11 @@
     "haPending": "HA protection pending",
     "ftList": {
       "header": "Fault tolerance",
-      "primary": "Primary",
-      "secondary": "Secondary",
+      "primary": "Active",
+      "secondary": "Standby",
       "state": {
         "unprotected": "Not protected",
-        "seeding": "Making the second copy",
+        "seeding": "Making the standby",
         "protected": "Protected",
         "solo": "On one node only",
         "paused": "Paused",
@@ -1826,8 +1824,8 @@
       },
       "synced": "In sync",
       "syncing": "Syncing",
-      "about": "The secondary of a fault tolerant VM. It takes over without a reboot if the primary's node is lost. Manage it through the primary.",
-      "memory": "The secondary's node sets aside twice the VM's memory: the VM and a checkpoint copy."
+      "about": "The standby of a fault tolerant VM. It takes over without a reboot if the active node is lost. Manage it through the active VM.",
+      "memory": "The standby node sets aside twice the VM's memory: the VM and a checkpoint copy."
     }
   },
   "consistency": {
@@ -7751,7 +7749,6 @@
       "create": "Create a sign-in realm"
     },
     "permissions": {
-      "intro": "Workspace members (three roles) cover most needs. This is one table of who (users, groups) can do what (role) where (the whole cluster, a folder, one VM). Permissions only add up; nothing denies.",
       "empty": "Add permissions to give users and groups work per folder or VM, beyond their global role.",
       "target": "Where the permission applies. Choose a folder and turn on 'Apply inside the folder and its subfolders' to also cover the VMs, networks and storage in it.",
       "principalKind": "Give it to one person, or to a group of people. With many people, groups are easier.",
@@ -7760,7 +7757,7 @@
       "propagate": "On: the permission reaches everything in the folder (VMs, networks, storage) and its subfolders. Off: it applies to the folder itself only (renaming it and so on), not even to the VMs directly in it."
     },
     "roles": {
-      "intro": "A role is a set of things someone can do (a privilege list). Besides the built-in roles (administrator, operator, viewer), make roles such as \"backups only\" and give them on the Permissions page.",
+      "intro": "A role is a set of things someone can do. Pick a role to see and change who has it, which menus it shows on the left and what it allows, all on this page.",
       "empty": "Create a role to hand out just the work needed, such as \"takes snapshots only\"."
     },
     "groups": {

@@ -19,6 +19,7 @@ import { useTranslation } from "react-i18next";
 import { Link, Outlet, useLocation } from "react-router";
 
 import { usePermissions } from "@/auth/usePermissions";
+import { useSideColumn } from "@/components/resize";
 import { Button } from "@/components/ui/button";
 import { closeHelp, dockHelp, useHelpTopic } from "@/help/help";
 import { HelpBody } from "@/help/HelpPanel";
@@ -115,8 +116,13 @@ export function SettingsLayout() {
   );
   const wide = useWide();
   const [body, setBody] = useState<HTMLElement | null>(null);
+  const side = useSideColumn("help", { gap: 28, className: "flex" });
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-7 min-[120rem]:grid-cols-[200px_880px_minmax(0,1fr)]">
+    // 오른쪽 도움말 칸의 원래 폭은 본문 880px을 뺀 나머지다
+    <div
+      className="relative grid grid-cols-1 gap-4 [--side:calc(100%-1136px)] lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-7 min-[120rem]:grid-cols-[200px_minmax(0,1fr)_var(--side-w,var(--side))]"
+      style={side.style}
+    >
       <nav aria-label={t("settings.toc")} className="min-w-0 self-start lg:sticky lg:top-4">
         <ul className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 lg:mx-0 lg:flex-col lg:gap-0.5 lg:overflow-visible lg:px-0">
           {groups.map((group, index) => (
@@ -164,6 +170,7 @@ export function SettingsLayout() {
       >
         <Outlet />
       </div>
+      {wide && side.edge}
       {wide && <HelpColumn body={body} />}
     </div>
   );

@@ -251,6 +251,20 @@
           "detail": "See who changed what and when, and verify that the log was not altered."
         }
       }
+    },
+    "page": {
+      "all": "All roles",
+      "allHint": "Every permission and menu at a glance",
+      "builtin": "Built-in roles",
+      "custom": "Custom roles",
+      "privileges": "{{count}} privileges",
+      "holders": "Users and groups with this role",
+      "holdersAll": "Permissions of users and groups",
+      "holdersHint": "A global role applies to the whole cluster. An added permission applies to its target (the whole cluster, a folder or one VM). All permissions of a user add up.",
+      "holdersEmpty": "No user or group has this role.",
+      "holdersEmptyHint": "Use Add permission at the top right to give this role to a user or group.",
+      "menus": "Left menu",
+      "customMenus": "The left menu follows the global role of the user (admin, operator, viewer or auditor). Users who only have custom roles automatically see the menus they have permission for."
     }
   }
 }

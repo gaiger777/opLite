@@ -28,6 +28,7 @@ export function HelpPanel() {
     <Sheet open={shown} onOpenChange={(open) => !open && closeHelp()}>
       <SheetContent
         side={phone ? "bottom" : "right"}
+        name="help"
         data-help-panel
         // 패널 뒤의 칸·대화상자를 읽으며 볼 수 있게 흐리게 하지 않는다.
         overlayClassName="bg-transparent supports-backdrop-filter:backdrop-blur-none"
@@ -40,11 +41,7 @@ export function HelpPanel() {
             back.focus();
           }
         }}
-        className={
-          phone
-            ? "max-h-[85svh] gap-0 overflow-y-auto p-0"
-            : "w-full gap-0 overflow-y-auto p-0 sm:max-w-md"
-        }
+        className={phone ? "max-h-[85svh] gap-0 overflow-y-auto p-0" : "gap-0 overflow-y-auto p-0"}
       >
         <SheetTitle className="border-b px-4 py-3 pr-12 text-base">
           {topic?.label ?? t("help.title")}

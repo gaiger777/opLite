@@ -11,6 +11,7 @@ import { useNavigate } from "react-router";
 import { useOptionalPrincipal } from "@/auth/AuthProvider";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { SetupBanner } from "@/components/FormDialog";
+import { useSideColumn } from "@/components/resize";
 import { useSetupMode } from "@/components/setupMode";
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -89,6 +90,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   onCreated?(made: Created): void;
 }) {
   const { t } = useTranslation();
+  const side = useSideColumn("create", { gap: 16, className: "hidden xl:flex" });
   const navigate = useNavigate();
   const me = useOptionalPrincipal();
   const text = useProblemText();
@@ -530,8 +532,9 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
         {setup && <SetupBanner setup={setup} />}
         {head(heading)}
         <Announcer text={said} />
-        <div className="cx-body">
+        <div className="cx-body" style={as === "page" ? side.style : undefined}>
           {list ? flat : canvas}
+          {as === "page" && side.edge}
           <Rail
             sentence={spec.sentence(v, ctx)}
             left={left}

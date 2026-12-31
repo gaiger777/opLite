@@ -47,8 +47,8 @@ export const COMPOSER_STYLE = `
 .cx-bar{position:sticky;bottom:0;padding-bottom:max(.5rem,env(safe-area-inset-bottom))}
 .cx-canvas{position:relative;display:grid;gap:1rem;grid-template-columns:repeat(var(--cx-cols,2),minmax(0,1fr));align-items:start}
 .cx-lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;color:color-mix(in oklab,var(--foreground) 30%,transparent)}
-.cx-body{display:grid;gap:1rem;grid-template-columns:minmax(0,1fr)}
-@media(min-width:1280px){.cx-page .cx-body{grid-template-columns:minmax(0,1fr) 20rem;align-items:start}.cx-page .cx-body>.cx-rail{position:sticky;top:0}}
+.cx-body{--side:20rem;position:relative;display:grid;gap:1rem;grid-template-columns:minmax(0,1fr)}
+@media(min-width:1280px){.cx-page .cx-body{grid-template-columns:minmax(0,1fr) var(--side-w,var(--side));align-items:start}.cx-page .cx-body>.cx-rail{position:sticky;top:0}}
 @media(max-width:639px){.cx-canvas{grid-template-columns:minmax(0,1fr)}.cx-canvas>.cx-cell{grid-column:auto!important;grid-row:auto!important}.cx-lines{display:none}}
 @media(prefers-reduced-motion:no-preference){.cx-panel[data-flash]{animation:cx-flash 1.2s ease-out}
 @keyframes cx-pop{from{opacity:0;transform:scale(.97) translateY(-2px)}}

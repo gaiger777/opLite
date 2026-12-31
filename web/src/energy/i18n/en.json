@@ -245,6 +245,7 @@
       "pue": "× PUE {{pue}}",
       "spark": "Cluster power over 24 hours, now {{value}}",
       "setIntensity": "Set carbon intensity",
+      "noIntensity": "No carbon intensity (an admin sets it)",
       "dpmOff": "DPM is off",
       "dpmOn": "DPM: {{mode}} · no node in standby",
       "standby_one": "{{count}} node in standby · saved about {{kwh}} so far",

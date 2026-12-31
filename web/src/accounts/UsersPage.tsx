@@ -31,7 +31,7 @@ import { stateHint } from "@/stateHints/stateHint";
 // 만들기 빠른 카드(만들기 개편 CX-5) — 작성기 조각과 문구는 처음 펼칠 때 받는다.
 const QuickUser = lazy(() => import("@/accounts/create/load").then((m) => m.quickUser()));
 
-type User = components["schemas"]["UserView"];
+export type User = components["schemas"]["UserView"];
 type Role = components["schemas"]["Role"];
 
 // `none`(계획 62): 전역 역할 없이 폴더·객체 grant로만 권한을 받는다.
@@ -155,12 +155,11 @@ export function UsersPage() {
         return (
           <RowActions
             name={user.name}
-            // 주 동작: 이 사용자에게 건 권한(설정 › 권한을 이 이름으로 찾은 것)
+            // 주 동작: 이 사용자에게 건 권한(역할·권한 화면을 이 이름으로 찾은 것)
             primary={{
               id: "grants",
               label: t("users.viewGrants"),
-              onSelect: () =>
-                void navigate(`/settings/permissions?q=${encodeURIComponent(user.name)}`),
+              onSelect: () => void navigate(`/settings/roles?q=${encodeURIComponent(user.name)}`),
             }}
             items={[
               // 잠긴 계정 풀기(계획 127)
@@ -346,7 +345,8 @@ function RoleSelect({
   );
 }
 
-function RoleDialog({
+/** 전역 역할 바꾸기(역할·권한 화면도 쓴다) */
+export function RoleDialog({
   user,
   returnFocus,
   onClose,

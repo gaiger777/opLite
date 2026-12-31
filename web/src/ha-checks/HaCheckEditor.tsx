@@ -17,6 +17,7 @@ import { usePermissions } from "@/auth/usePermissions";
 import { CopyButton } from "@/components/CopyButton";
 import { Field } from "@/components/Field";
 import { PageHeader } from "@/components/PageHeader";
+import { useSideColumn } from "@/components/resize";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -205,6 +206,7 @@ function Editor({
   title: string;
 }) {
   const { t } = useTranslation();
+  const side = useSideColumn("haCheck", { gap: 16, className: "hidden lg:flex" });
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const nodes = useList("node").data ?? [];
@@ -471,7 +473,10 @@ function Editor({
           {saveError}
         </p>
       )}
-      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
+      <div
+        className="relative grid min-w-0 gap-4 [--side:26rem] lg:grid-cols-[minmax(0,1fr)_var(--side-w,var(--side))]"
+        style={side.style}
+      >
         <section aria-labelledby="ha-editor-tree" className="flex min-w-0 flex-col gap-2">
           <div className="flex flex-wrap items-baseline gap-2">
             <h2 id="ha-editor-tree" className="text-base font-medium">
@@ -501,6 +506,7 @@ function Editor({
             />
           </FieldsCtx.Provider>
         </section>
+        {side.edge}
         <aside aria-label={t("rules.ha.side")} className="flex min-w-0 flex-col gap-3">
           <Sentence
             root={root}

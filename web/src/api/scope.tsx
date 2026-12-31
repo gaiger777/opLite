@@ -6,6 +6,7 @@ import { createApiClient, remoteApiPath, ScopeContext } from "@/api/client";
 import { LiveProvider } from "@/api/LiveProvider";
 import { createQueryClient } from "@/api/queryClient";
 import { TaskIndexProvider } from "@/api/taskIndex";
+import { usePermissions } from "@/auth/usePermissions";
 import { VmActionHost } from "@/vms/VmActionHost";
 
 /**
@@ -23,10 +24,14 @@ export function ApiScopeProvider({ remote, children }: { remote: string; childre
 /**
  * 원격 들어가기 경로(`/fleet/c/:remote`)의 틀: 범위마다 따로인 캐시(`QueryClient` — 로컬 캐시와 섞이지 않는다), API 범위,
  * 중계 watch(`LiveProvider`), Task 색인·VM 동작 대화상자를 한 벌 더 둔다. 원격이 바뀌면 모두 새로다. 이 모듈들은 첫 화면
- * 묶음에 이미 있으므로 틀은 여기(첫 화면)에 두고, 원격 띠·링크 바꾸기는 늦게 받는 `fleet/RemoteScopeLayout`이다.
+ * 묶음에 이미 있으므로 틀은 여기(첫 화면)에 두고, 원격 띠·링크 바꾸기는 늦게 받는 `fleet/RemoteScopeLayout`이다. 관리자가 아니면
+ * 원격에 아무것도 묻지 않는다(화면을 볼 수 없다는 안내는 셸이 한다).
  */
 export function RemoteScope() {
   const { remote = "" } = useParams();
+  if (!usePermissions().has("cluster.admin")) {
+    return null;
+  }
   return <Scope key={remote} remote={remote} />;
 }
 

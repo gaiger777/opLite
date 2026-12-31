@@ -423,7 +423,7 @@ it("opens the permissions given to a user from the row's main action", async () 
   await user.click(within(row).getByRole("button", { name: "View permissions kim" }));
   await waitFor(() =>
     expect(`${router.state.location.pathname}${router.state.location.search}`).toBe(
-      "/settings/permissions?q=kim",
+      "/settings/roles?q=kim",
     ),
   );
 });

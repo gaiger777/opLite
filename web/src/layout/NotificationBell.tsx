@@ -5,9 +5,9 @@ import { useList } from "@/api/live";
 import { usePrincipal } from "@/auth/AuthProvider";
 import { ACTION_ICONS } from "@/components/icons";
 import { Button } from "@/components/ui/button";
-import { ResizableSheetContent } from "@/components/ResizableSheet";
 import {
   Sheet,
+  SheetContent,
   SheetDescription,
   SheetHeader,
   SheetTitle,
@@ -89,13 +89,13 @@ export function NotificationBell() {
           )}
         </Button>
       </SheetTrigger>
-      <ResizableSheetContent name="center" className="gap-0">
+      <SheetContent name="center" className="gap-0">
         <SheetHeader>
           <SheetTitle>{t("center.title")}</SheetTitle>
           <SheetDescription>{t("center.description")}</SheetDescription>
         </SheetHeader>
         <NotificationCenter />
-      </ResizableSheetContent>
+      </SheetContent>
     </Sheet>
   );
 }

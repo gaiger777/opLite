@@ -8,9 +8,9 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { DIALOG_SIZE, SHEET_SIZE } from "@/components/ui/sizes";
 
-/** `sm:max-w-[clamp(min, vw, max)]`의 세 값(rem·vw·rem) */
+/** `sm:max-w-[clamp(min, vw, max)]`(서랍은 `sm:[--sheet-w:clamp(…)]`)의 세 값(rem·vw·rem) */
 function clampOf(cls: string) {
-  const m = /^sm:max-w-\[clamp\(([\d.]+)rem,([\d.]+)vw,([\d.]+)rem\)\]$/.exec(cls);
+  const m = /^sm:(?:max-w-\[|\[--sheet-w:)clamp\(([\d.]+)rem,([\d.]+)vw,([\d.]+)rem\)\]$/.exec(cls);
   if (!m) throw new Error(`not a clamp tier: ${cls}`);
   return { min: +m[1]!, vw: +m[2]!, max: +m[3]! };
 }

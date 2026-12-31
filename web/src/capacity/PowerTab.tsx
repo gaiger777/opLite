@@ -84,9 +84,11 @@ export function PowerTab() {
             })}
           </span>
         )}
-        <Link to="/settings#card-energy-dpm" className="underline underline-offset-4">
-          {t("energy.tab.settings")}
-        </Link>
+        {admin && (
+          <Link to="/settings#card-energy-dpm" className="underline underline-offset-4">
+            {t("energy.tab.settings")}
+          </Link>
+        )}
       </p>
       {error && (
         <p role="alert" className="text-sm text-destructive">

@@ -11,7 +11,6 @@ import {
   useParams,
 } from "react-router";
 
-import { useOptionalPrincipal } from "@/auth/AuthProvider";
 import { ListPending } from "@/components/ListPending";
 import { useFleet } from "@/fleet/FleetPage";
 import { remoteSubpath, scopedPath } from "@/fleet/paths";
@@ -114,7 +113,6 @@ function RemoteBanner({
 }) {
   const { t } = useTranslation();
   const { pathname, search } = useLocation();
-  const admin = useOptionalPrincipal()?.role === "admin";
   const fleet = useFleet();
   const cluster = fleet.data?.clusters.find((c) => c.remote === remote);
   const shownVersion = cluster?.summary?.cluster.version ?? version;
@@ -130,7 +128,6 @@ function RemoteBanner({
           <span className="font-normal">{t("fleet.scope.version", { version: shownVersion })}</span>
         )}
       </span>
-      {!admin && <span className="text-xs">{t("fleet.scope.readOnly")}</span>}
       <span className="ml-auto flex items-center gap-4">
         <a
           href={remoteWebUrl(url, pathname, search)}

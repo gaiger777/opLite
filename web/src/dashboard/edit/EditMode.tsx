@@ -31,6 +31,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useSideColumn } from "@/components/resize";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -545,6 +546,7 @@ function Card({
 function Board(props: EditProps & { wide: boolean; bodies: Map<WidgetId, ReactNode> }) {
   const { layout, onChange, visible, wide, bodies } = props;
   const { t } = useTranslation();
+  const side = useSideColumn("dashboard", { gap: 20, className: "hidden min-[1400px]:flex" });
   const dnd = useDnd();
   const root = useRef<HTMLDivElement>(null);
   const hidden = useHidden(props);
@@ -688,7 +690,8 @@ function Board(props: EditProps & { wide: boolean; bodies: Map<WidgetId, ReactNo
           {gap(`r:${key}`)}
           <div
             data-edit-row={`r:${key}`}
-            className="grid items-start gap-5 min-[1400px]:grid-cols-[minmax(0,1fr)_17rem] 2xl:grid-cols-[minmax(0,1fr)_20rem]"
+            className="relative grid items-start gap-5 [--side:17rem] min-[1400px]:grid-cols-[minmax(0,1fr)_var(--side-w,var(--side))] 2xl:[--side:20rem]"
+            style={side.style}
           >
             {(["main", "side"] as const).map((col) => (
               <div

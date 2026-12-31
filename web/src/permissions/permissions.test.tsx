@@ -7,7 +7,8 @@ import { grantable } from "@/permissions/grants";
 import { PermissionsPanel, routingGrants, useObjectNames } from "@/permissions/PermissionsPanel";
 import { PRIVILEGES } from "@/auth/permissions";
 import i18n from "@/i18n";
-import { GroupsPage, RolesPage } from "@/permissions/SettingsPermissionsPage";
+import { GroupsPage } from "@/permissions/GroupsPage";
+import { RolesPage } from "@/permissions/RolesPage";
 import { floatingIpView, folder, folderId, routerView } from "@/test/fixtures";
 import { expectNoAxeViolations } from "@/test/axe";
 import { choose, create, fillIn, openPanel } from "@/test/composer";
@@ -171,7 +172,7 @@ it("creates a custom role from the privilege checklist", async () => {
   );
   const user = userEvent.setup();
   const { container } = renderPage(<RolesPage />, { as: ADMIN });
-  // 역할을 고르면 그 권한이 묶음별 체크 트리로 보인다(계획 77-6). 처음엔 첫 역할이다.
+  // 역할을 고르면 그 권한이 묶음별 체크 트리로 보인다(계획 77-6). 처음엔 모든 역할이다.
   await user.click(await screen.findByRole("button", { name: /^vm-user/ }));
   expect(screen.getByRole("button", { name: /^vm-user/ })).toHaveAttribute("aria-pressed", "true");
   const detail = screen.getByRole("region", { name: "vm-user" });

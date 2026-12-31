@@ -570,20 +570,12 @@ export const appRoutes: RouteObject[] = [
                 lazy: page(() => import("@/realms/RealmsPage"), "RealmsPage"),
               },
               {
-                path: "settings/permissions",
-                lazy: page(() => import("@/permissions/SettingsPermissionsPage"), "GrantsPage"),
-              },
-              {
                 path: "settings/roles",
-                lazy: page(() => import("@/permissions/SettingsPermissionsPage"), "RolesPage"),
-              },
-              {
-                path: "settings/menus",
-                lazy: page(() => import("@/roleMenus/RoleMenusPage"), "RoleMenusPage"),
+                lazy: page(() => import("@/permissions/RolesPage"), "RolesPage"),
               },
               {
                 path: "settings/groups",
-                lazy: page(() => import("@/permissions/SettingsPermissionsPage"), "GroupsPage"),
+                lazy: page(() => import("@/permissions/GroupsPage"), "GroupsPage"),
               },
               {
                 path: "settings/account",

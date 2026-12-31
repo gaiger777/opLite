@@ -11,6 +11,7 @@ import { usePermissions } from "@/auth/usePermissions";
 import { useCalmRows } from "@/components/data-table/calm";
 import { useIsPhone } from "@/components/data-table/DataTable";
 import { PageHeader } from "@/components/PageHeader";
+import { useSideColumn } from "@/components/resize";
 import { Button } from "@/components/ui/button";
 import { ActiveAlertsWidget } from "@/dashboard/ActiveAlertsWidget";
 import { Attention, useAttentionItems } from "@/dashboard/Attention";
@@ -240,6 +241,7 @@ export function DashboardPage() {
 
 function Dashboard() {
   const { t } = useTranslation();
+  const side = useSideColumn("dashboard", { gap: 20, className: "hidden min-[1400px]:flex" });
   const phone = useIsPhone();
   const { user } = usePrincipal();
   // 노드·용량·클러스터 지표는 루트 `cluster.read`가 있어야 한다. 없으면(폴더 사용자) 숨기고 한 줄로 알린다.
@@ -410,9 +412,11 @@ function Dashboard() {
       return (
         <div
           key={key}
-          className="grid grid-cols-1 items-start gap-5 min-[1400px]:grid-cols-[minmax(0,1fr)_17rem] 2xl:grid-cols-[minmax(0,1fr)_20rem]"
+          className="relative grid grid-cols-1 items-start gap-5 [--side:17rem] min-[1400px]:grid-cols-[minmax(0,1fr)_var(--side-w,var(--side))] 2xl:[--side:20rem]"
+          style={side.style}
         >
           {column(row.main)}
+          {side.edge}
           <div className="flex min-w-0 flex-col gap-5 md:max-[1399px]:flex-row md:max-[1399px]:flex-wrap md:max-[1399px]:*:flex-[1_1_17rem]">
             {row.side.map(box)}
           </div>

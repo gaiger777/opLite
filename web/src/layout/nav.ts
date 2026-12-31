@@ -392,16 +392,10 @@ export const GROUPS: NavGroup[] = [
         ],
         match: ["/dr-runs"],
       },
-      // 노드와 게스트 OS의 보안 업데이트(계획 199). VM은 볼 수 있는 것만 보이므로 누구나 연다.
-      one("patches", "nav.patches", {
-        to: "/patches",
-        help: "patches",
-        keywords: "nav.patchesKeywords",
-      }),
     ],
   },
   {
-    // 사이드바 아래 고정 영역(계획 80 §1): 항목 5개(계획 90 전체 클러스터), 스크롤 없음
+    // 사이드바 아래 고정 영역(계획 80 §1): 항목 4개, 스크롤 없음. 모두 관리자만 연다(사용자 2026-12-31) — 화면마다 `admin`을 단다.
     id: "admin",
     key: "nav.group.admin",
     keywords: "nav.oldArea.settings",
@@ -416,11 +410,11 @@ export const GROUPS: NavGroup[] = [
             to: "/fleet",
             help: "fleet",
             key: "nav.fleetOverview",
-            kind: "remote",
+            admin: true,
             keywords: "nav.fleetKeywords",
           },
-          { to: "/fleet/search", help: "fleetSearch", key: "nav.fleetSearch", kind: "remote" },
-          { to: "/fleet/moves", help: "fleetMoves", key: "nav.fleetMoves", kind: "remote" },
+          { to: "/fleet/search", help: "fleetSearch", key: "nav.fleetSearch", admin: true },
+          { to: "/fleet/moves", help: "fleetMoves", key: "nav.fleetMoves", admin: true },
           { to: "/fleet/connections", help: "remotes", key: "nav.fleetConnections", admin: true },
         ],
       },
@@ -429,16 +423,16 @@ export const GROUPS: NavGroup[] = [
         key: "nav.menu.settings",
         toc: true,
         pages: [
-          { to: "/settings", help: "settings", key: "nav.item.general", kind: "settings" },
+          { to: "/settings", help: "settings", key: "nav.item.general", admin: true },
           // 설정의 장(계획 110-9 — 긴 일반 화면을 주제별로): 고가용성·자원·CPU
           // 업데이트 채널·클러스터 업그레이드(계획 118)
           {
             to: "/settings/updates",
             help: "settingsUpdates",
             key: "nav.settingsUpdates",
-            kind: "settings",
+            admin: true,
           },
-          { to: "/settings/ha", help: "settingsHa", key: "nav.settingsHa", kind: "settings" },
+          { to: "/settings/ha", help: "settingsHa", key: "nav.settingsHa", admin: true },
           // 클러스터 상태 백업(계획 143-2c): admin만(`cluster.admin`)
           {
             to: "/settings/state-backup",
@@ -450,14 +444,14 @@ export const GROUPS: NavGroup[] = [
             to: "/settings/resources",
             help: "settingsResources",
             key: "nav.settingsResources",
-            kind: "settings",
+            admin: true,
           },
           // 라이선스(계획 119): 사이드바에 따로 두지 않고 설정 안에서만(중복 정리)
           {
             to: "/settings/license",
             help: "subscription",
             key: "nav.subscription",
-            kind: "settings",
+            admin: true,
           },
           {
             to: "/settings/notifications",
@@ -479,13 +473,13 @@ export const GROUPS: NavGroup[] = [
             to: "/settings/hardening",
             help: "settingsHardening",
             key: "nav.settingsHardening",
-            kind: "settings",
+            admin: true,
           },
           {
             to: "/settings/certificates",
             help: "certs",
             key: "nav.certificates",
-            kind: "certificate",
+            admin: true,
             keywords: "nav.certificatesKeywords",
           },
           // 디스크 암호화 키 공급자(계획 103): 읽기 `cluster.read`, 바꾸기 admin
@@ -493,7 +487,7 @@ export const GROUPS: NavGroup[] = [
             to: "/settings/key-providers",
             help: "keyProviders",
             key: "nav.keyProviders",
-            kind: "key-provider",
+            admin: true,
             keywords: "nav.keyProvidersKeywords",
           },
           // 보안 기준 점검(계획 104 §4.3): 클러스터·노드 항목은 `cluster.read`, VM 항목은 볼 수 있는 VM만(서버가 거른다)
@@ -501,7 +495,7 @@ export const GROUPS: NavGroup[] = [
             to: "/security",
             help: "securityBaseline",
             key: "nav.securityBaseline",
-            kind: "settings",
+            admin: true,
             keywords: "nav.securityBaselineKeywords",
           },
         ],
@@ -510,21 +504,27 @@ export const GROUPS: NavGroup[] = [
         id: "users",
         key: "nav.menu.users",
         pages: [
-          { to: "/settings/users", help: "users", key: "nav.users", kind: "user" },
-          { to: "/settings/groups", help: "groups", key: "nav.groups", kind: "group" },
-          { to: "/settings/realms", help: "realms", key: "nav.item.realms", kind: "realm" },
-          // 계획 62·102: 모든 grant 표·사용자 정의 역할(admin) — 보통은 공간의 구성원 탭으로 충분하므로 "고급"으로 뒤에
+          { to: "/settings/users", help: "users", key: "nav.users", admin: true },
+          { to: "/settings/groups", help: "groups", key: "nav.groups", admin: true },
+          { to: "/settings/realms", help: "realms", key: "nav.item.realms", admin: true },
+          // 역할마다 누가 가졌고(모든 grant) 무엇을 할 수 있고 어떤 메뉴가 보이는지 한 화면(사용자 2026-12-31 — 고급 권한·사용자 정의
+          // 역할·역할별 메뉴 세 화면을 합침)
           {
-            to: "/settings/permissions",
-            help: "permissions",
-            key: "nav.advancedAccess",
+            to: "/settings/roles",
+            help: "roles",
+            key: "nav.roles",
             admin: true,
+            keywords: "nav.rolesKeywords",
           },
-          { to: "/settings/roles", help: "roles", key: "nav.customRoles", admin: true },
-          // 역할마다 왼쪽 메뉴에 보일 항목(사용자 2026-12-31)
-          { to: "/settings/menus", help: "roleMenus", key: "nav.roleMenus", admin: true },
         ],
       },
+      // 노드와 게스트 OS의 보안 업데이트(계획 199)
+      one("patches", "nav.patches", {
+        to: "/patches",
+        help: "patches",
+        admin: true,
+        keywords: "nav.patchesKeywords",
+      }),
     ],
   },
   {
@@ -568,6 +568,9 @@ export const LEGACY_REDIRECTS: LegacyRedirect[] = [
   { from: "/infra", to: "/nodes", groups: ["infra"] },
   { from: "/protect", to: "/backups" },
   { from: "/settings/remotes", to: "/fleet/connections" },
+  // 고급 권한·역할별 메뉴는 역할·권한 화면이 되었다(사용자 2026-12-31). 사용자 목록의 `?q=<이름>`도 그대로 잇는다.
+  { from: "/settings/permissions", to: "/settings/roles" },
+  { from: "/settings/menus", to: "/settings/roles" },
   { from: "/remotes/-manage", to: "/fleet/connections" },
   // 계획 71 빌더 보기는 계획 77-5에서 VM 만들기 한 화면이 되었다.
   { from: "/vms/-new/builder", to: "/vms/-new" },

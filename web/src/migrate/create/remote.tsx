@@ -21,6 +21,7 @@ import { roomiestPool } from "@/composer/suggest";
 import type { ComposerSpec, CreateCtx, PickerProps } from "@/composer/types";
 import { emptyDraft, newVm, toSpec } from "@/dr/model";
 import { errorMessage } from "@/i18n/errors";
+import { useCanOpen } from "@/layout/useCanOpen";
 import { formatMib } from "@/lib/format";
 import { type FlowHost, sourcePanel } from "@/migrate/create/common";
 import { sourceOf } from "@/migrate/sources";
@@ -125,13 +126,16 @@ export function remoteRequest(v: RemoteValues, w: RemoteWorld): PlanRequest | Mo
 
 function ConnectionPicker({ v, ctx, choose }: P) {
   const { t } = useTranslation();
+  const canOpen = useCanOpen();
   if (ctx.world.remotes.length === 0) {
     return (
       <p className="text-sm text-muted-foreground">
         {t("migrations.remote.none")}{" "}
-        <Link to="/fleet/connections" className="underline underline-offset-4">
-          {t("nav.remotes")}
-        </Link>
+        {canOpen("/fleet/connections") && (
+          <Link to="/fleet/connections" className="underline underline-offset-4">
+            {t("nav.remotes")}
+          </Link>
+        )}
       </p>
     );
   }
@@ -169,13 +173,16 @@ function HowPicker({ v, choose }: P) {
 
 function SendPicker({ v, ctx, choose }: P) {
   const { t } = useTranslation();
+  const canOpen = useCanOpen();
   return (
     <div className="flex flex-col gap-2">
       <p className="text-xs text-muted-foreground">
         {t("migrations.remote.how.direction", { remote: v.remote })}{" "}
-        <Link to="/fleet/moves" className="underline underline-offset-4">
-          {t("migrations.remote.how.moves")}
-        </Link>
+        {canOpen("/fleet/moves") && (
+          <Link to="/fleet/moves" className="underline underline-offset-4">
+            {t("migrations.remote.how.moves")}
+          </Link>
+        )}
       </p>
       <ChoiceList
         label={t("migrations.remote.how.pick", { remote: v.remote })}
@@ -354,7 +361,12 @@ export function remoteSpec(
     submit: async (body) => {
       if ("move" in body) {
         await deps.move(body.move);
-        return { name: body.move.vm, href: "/fleet/moves" };
+        // 이동 목록은 관리자만 연다. 다른 역할은 그 VM에서 진행을 본다.
+        const list = perms.has("cluster.admin");
+        return {
+          name: body.move.vm,
+          href: list ? "/fleet/moves" : `/vms/${encodeURIComponent(body.move.vm)}`,
+        };
       }
       const plan = await call(
         api.POST("/dr-plans", { params: { query: { migrated_from: "orbivisor" } }, body }),

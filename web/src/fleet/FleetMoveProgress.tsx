@@ -8,10 +8,12 @@ import { Link } from "react-router";
 import { useTaskIndex } from "@/api/taskIndex";
 import type { Vm } from "@/api/types";
 import { MOVE_STAGES, type MoveMode, stageIndex, stageOf } from "@/fleet/model";
+import { useCanOpen } from "@/layout/useCanOpen";
 import { describeProgress } from "@/tasks/tasks";
 
 export function FleetMoveStatus({ vm }: { vm: Vm }) {
   const { t } = useTranslation();
+  const canOpen = useCanOpen();
   const vmTasks = useTaskIndex().get(vm.id) ?? [];
   const move = vm.status.fleet_move;
   const incoming = vm.status.incoming;
@@ -36,9 +38,13 @@ export function FleetMoveStatus({ vm }: { vm: Vm }) {
         <span className="font-medium text-destructive">
           {t("fleet.progress.inDoubt", { cluster: move.cluster })}
         </span>
-        <Link to="/fleet/moves" className="underline underline-offset-4">
-          {t("fleet.progress.resolve")}
-        </Link>
+        {canOpen("/fleet/moves") ? (
+          <Link to="/fleet/moves" className="underline underline-offset-4">
+            {t("fleet.progress.resolve")}
+          </Link>
+        ) : (
+          <span>{t("fleet.progress.askAdmin")}</span>
+        )}
       </span>
     );
   }

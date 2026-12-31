@@ -1,6 +1,8 @@
 import { cn } from "cn";
 import type { ReactNode } from "react";
 
+import { useSideColumn } from "@/components/resize";
+
 /**
  * 상세 화면 본문(계획 85 틀 T2): 주 칸 2/3 + 옆 칸 1/3, 본문 최대 1440px(1920에서 왼쪽 맞춤 — 값 사이가 벌어지지 않게),
  * 1280px 아래는 한 칸(옆 칸이 아래로). `aside`가 없으면 주 칸만 같은 최대 폭으로 둔다. 옆 칸에는 미리 보기·최근 작업·
@@ -24,24 +26,23 @@ export function DetailLayout({
   className?: string;
   children: ReactNode;
 }) {
+  const side = useSideColumn("detail", { gap: 16, className: "hidden xl:flex" });
   return (
     <div
       data-slot="detail-layout"
       className={cn(
-        "grid w-full max-w-[1440px] grid-cols-1 gap-(--gap)",
-        aside && "xl:grid-cols-3",
+        "relative grid w-full max-w-[1440px] grid-cols-1 gap-(--gap)",
+        // 옆 칸의 원래 폭은 셋 가운데 하나다
+        aside &&
+          "[--side:calc((100%-2*var(--gap))/3)] xl:grid-cols-[minmax(0,1fr)_var(--side-w,var(--side))]",
         className,
       )}
+      style={side.style}
     >
-      <div
-        className={cn(
-          "flex min-w-0 flex-col gap-(--gap)",
-          aside && "xl:col-span-2",
-          stack && "max-xl:contents",
-        )}
-      >
+      <div className={cn("flex min-w-0 flex-col gap-(--gap)", stack && "max-xl:contents")}>
         {children}
       </div>
+      {aside && side.edge}
       {aside && (
         // `<aside>`는 `<main>` 안에서 랜드마크 규칙에 걸린다 — 이름 있는 묶음으로 둔다.
         <div

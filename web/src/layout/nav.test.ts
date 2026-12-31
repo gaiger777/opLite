@@ -54,18 +54,19 @@ it("has four task groups plus administration last, and the account group outside
     "admin",
     "account",
   ]);
-  // 1440×900에서 위 메뉴가 스크롤 없이 다 보이게 항목은 18개까지(리뷰 1 심각 1 — 기록은 개요의 항목, 내보내기는 이전의
-  // 탭, 계획 83의 폴더·계획 87의 사용량·계획 88의 쿠버네티스(레이블 단 VM이 있을 때만), 계획 199의 보안 패치가 하나씩 더 — 1440×900 스크린샷으로 확인)
+  // 1440×900에서 위 메뉴가 스크롤 없이 다 보이게 항목은 17개까지(리뷰 1 심각 1 — 기록은 개요의 항목, 내보내기는 이전의
+  // 탭, 계획 83의 폴더·계획 87의 사용량·계획 88의 쿠버네티스(레이블 단 VM이 있을 때만)가 하나씩 더 — 1440×900 스크린샷으로 확인)
   expect(
     GROUPS.filter((g) => g.id !== "admin" && !g.hidden)
       .flatMap((g) => g.items)
       .filter((i) => !i.hidden),
-  ).toHaveLength(18);
-  // 관리 영역은 항목 3개(라이선스는 설정 안의 장 — 아래 고정 — 스크롤 없음, 계획 80 §1, 계획 90의 전체 클러스터 — 1440×900 스크린샷으로 확인)
+  ).toHaveLength(17);
+  // 관리 영역은 항목 4개(라이선스는 설정 안의 장 — 아래 고정 — 스크롤 없음, 계획 80 §1, 계획 90의 전체 클러스터, 계획 199의 보안 패치)
   expect(GROUPS.find((g) => g.id === "admin")!.items.map((i) => i.id)).toEqual([
     "fleet",
     "settings",
     "users",
+    "patches",
   ]);
   // 메뉴에 VMware 전용 항목이 없다(계획 80 §5 — VMware는 이전·가져오기의 원본 하나).
   for (const group of GROUPS) {
@@ -163,10 +164,9 @@ it.each([
   ["/settings/users", "admin", "users"],
   ["/settings/groups", "admin", "users"],
   ["/settings/roles", "admin", "users"],
-  ["/settings/menus", "admin", "users"],
-  ["/settings/permissions", "admin", "users"],
   ["/settings/realms", "admin", "users"],
   ["/settings/license", "admin", "settings"],
+  ["/patches", "admin", "patches"],
   ["/settings/tokens", "account", "tokens"],
   ["/settings/account", "account", "account"],
 ])("puts %s in %s › %s", (pathname, groupId, itemId) => {
@@ -239,39 +239,24 @@ it("shows every item but the hidden create page to admins", () => {
   ).toBe(false);
 });
 
-it.each(["operator", "viewer"] as const)("hides admin-only items from %s", (role) => {
+// 사용자 2026-12-31: 전체 클러스터·설정·사용자·권한·보안 패치는 관리자만 — 메뉴에도 없고 주소로도 열리지 않는다
+it.each(["operator", "viewer", "auditor"] as const)("keeps administration from %s", (role) => {
   const items = Object.fromEntries(
     visibleGroups(gate(role)).map((g) => [g.id, visibleItems(g, gate(role)).map((i) => i.id)]),
   );
-  expect(items.admin).toEqual(["fleet", "settings"]);
-  // 원격 클러스터 상태·전체 클러스터는 누구나 읽고, 연결(관리) 탭은 admin만이다.
+  expect(items.admin).toBeUndefined();
+  const pages = GROUPS.find((g) => g.id === "admin")!.items.flatMap((i) => i.pages);
+  expect(pages.filter((p) => !p.admin)).toEqual([]);
+  for (const to of [...pages.map((p) => p.to), "/fleet/c/b/vms/web"]) {
+    expect(hitVisible(navOf(to)!, gate(role)), to).toBe(false);
+    expect(hitVisible(navOf(to)!, gate("admin")), to).toBe(true);
+  }
+  // 원격 클러스터 상태(복제)와 내 계정은 그대로 누구나 연다
   const remotes = allItems.find((i) => i.id === "replication")!;
   expect(itemHome(remotes, gate(role))).toBe("/remotes");
-  const fleet = allItems.find((i) => i.id === "fleet")!;
-  expect(itemHome(fleet, gate(role))).toBe("/fleet");
-  expect(
-    pageVisible(
-      fleet.pages.find((p) => p.to === "/fleet/connections")!,
-      gate(role),
-    ),
-  ).toBe(false);
-  // 설정의 알림·보안 탭은 admin만이다.
-  const settings = allItems.find((i) => i.id === "settings")!;
-  expect(settings.pages.filter((p) => pageVisible(p, gate(role))).map((p) => p.to)).toEqual([
-    "/settings",
-    // 설정의 장(계획 110-9 — 업데이트는 계획 118)은 일반처럼 설정을 읽는 누구나
-    "/settings/updates",
-    "/settings/ha",
-    "/settings/resources",
-    // 라이선스는 설정을 읽는 누구나(바꾸기만 admin)
-    "/settings/license",
-    "/settings/hardening",
-    "/settings/certificates",
-    // 키 공급자(계획 103)는 `cluster.read`로 읽는다(바꾸기만 admin)
-    "/settings/key-providers",
-    // 보안 점검(계획 104)은 설정을 읽는 누구나(VM 항목은 볼 수 있는 VM만)
-    "/security",
-  ]);
+  for (const to of ["/settings/tokens", "/settings/account"]) {
+    expect(hitVisible(navOf(to)!, gate(role)), to).toBe(true);
+  }
 });
 
 it("lets only users who may create a VM somewhere open the create page", () => {

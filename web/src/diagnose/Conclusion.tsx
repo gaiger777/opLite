@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { alertRuleTitle, runwayDays } from "@/dashboard/attentionItems";
 import { useFill } from "@/diagnose/fill";
 import { alertKey } from "@/diagnose/link";
+import { useCanOpen } from "@/layout/useCanOpen";
 import { EXEC_WATCH_LINK, useNodeTrust } from "@/nodes/trust";
 import { failureText } from "@/tasks/failures/failure";
 import { useFailureStrings } from "@/tasks/failures/strings";
@@ -153,14 +154,15 @@ function AlertEvidence({ alert }: { alert: AlertView }) {
 }
 
 /** 경보를 조치할 화면. 대상 화면 안에 그 일을 하는 구획이 있으면 거기로 */
-function actionHref(alert: AlertView): string {
-  if (alert.condition === "os_security_updates") return "/patches";
+function actionHref(alert: AlertView, canOpen: (to: string) => boolean): string {
+  if (alert.condition === "os_security_updates" && canOpen("/patches")) return "/patches";
   const href = alertHref(alert.subject);
   return alert.condition === "node_unknown_executable" ? `${href}${EXEC_WATCH_LINK}` : href;
 }
 
 function AlertFinding({ alert }: { alert: AlertView }) {
   const { t } = useTranslation();
+  const canOpen = useCanOpen();
   const text = (part: string) => t(`alertRunbook.${alert.condition}.${part}`, { defaultValue: "" });
   return (
     <Finding
@@ -181,7 +183,7 @@ function AlertFinding({ alert }: { alert: AlertView }) {
       evidence={<AlertEvidence alert={alert} />}
       cause={text("cause")}
       fix={fixSteps(text("fix"))}
-      href={actionHref(alert)}
+      href={actionHref(alert, canOpen)}
       action={t("diagnoseUi.goTo", { name: subjectText(alert.subject) })}
     />
   );

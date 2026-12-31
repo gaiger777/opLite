@@ -37,6 +37,7 @@ import {
 import { ViewTabs } from "@/components/data-table/ViewTabs";
 import { ACTION_ICONS } from "@/components/icons";
 import { Pager, usePage } from "@/components/Pager";
+import { useSideColumn } from "@/components/resize";
 import { tableMessage, TableMessage } from "@/components/TableMessage";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -1371,12 +1372,27 @@ export function DataTable<T>(props: Props<T>) {
   );
   // 옆 상세 판(계획 110-5): 목록 오른쪽에 붙는다(목록은 남은 폭)
   return docked && docRow !== undefined ? (
-    <div className="grid grid-cols-[minmax(0,1fr)_minmax(19rem,23rem)] items-start gap-4">
-      {body}
-      <DockPanel onClose={closePeek}>{props.peek!(docRow)}</DockPanel>
-    </div>
+    <DockedTable
+      table={body}
+      panel={<DockPanel onClose={closePeek}>{props.peek!(docRow)}</DockPanel>}
+    />
   ) : (
     body
+  );
+}
+
+/** 목록과 그 오른쪽의 상세 판(폭은 끌어 바꾼다) */
+function DockedTable({ table, panel }: { table: ReactNode; panel: ReactNode }) {
+  const side = useSideColumn("peek", { gap: 16, className: "flex" });
+  return (
+    <div
+      className="relative grid grid-cols-[minmax(0,1fr)_var(--side-w,var(--side))] items-start gap-4 [--side:23rem]"
+      style={side.style}
+    >
+      {table}
+      {side.edge}
+      {panel}
+    </div>
   );
 }
 

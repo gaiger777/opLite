@@ -103,7 +103,6 @@
       "version": "Version {{version}}",
       "openWeb": "Open in {{name}}'s web",
       "back": "Fleet",
-      "readOnly": "Read only: only administrators of this cluster make changes on remotes.",
       "notFound": "There is no remote cluster {{name}}.",
       "elsewhere": "This screen doesn't open over the relay",
       "elsewhereHint": "Open screens such as settings, users, permissions and SDN editing in the remote cluster's own web.",
@@ -200,6 +199,7 @@
       "stages": "Move stages",
       "inDoubt": "Move to {{cluster}} is in doubt — the source is paused, and the VM may be running in the target.",
       "resolve": "Resolve",
+      "askAdmin": "Ask an administrator to resolve it.",
       "incoming": "Arriving from cluster {{cluster}} ({{state}})"
     },
     "moves": {

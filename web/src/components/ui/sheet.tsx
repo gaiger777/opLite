@@ -3,6 +3,7 @@
 import * as React from "react"
 import { cn } from "cn"
 
+import { useSheetWidth } from "@/components/resize"
 import { SHEET_SIZE, type SheetSize } from "@/components/ui/sizes"
 import { Dialog as SheetPrimitive } from "radix-ui"
 
@@ -47,7 +48,38 @@ function SheetOverlay({
   )
 }
 
+type SheetContentProps = React.ComponentProps<typeof SheetPrimitive.Content> & {
+  /** 옆 서랍의 크기 단계(`ui/sizes.ts`) — 폭은 화면을 따라 커진다. `className`으로 폭을 따로 주지 않는다. */
+  size?: SheetSize
+  side?: "top" | "right" | "bottom" | "left"
+  showCloseButton?: boolean
+  overlayClassName?: string
+}
+
+/** 오른쪽 서랍은 모두 왼쪽 가장자리를 끌어 폭을 바꾼다. 폭은 `name`별로(없으면 크기 단계별로) 기억한다. */
 function SheetContent({
+  name,
+  ...props
+}: SheetContentProps & { name?: "assistant" | "center" | "help" | "task" }) {
+  return (props.side ?? "right") === "right" ? (
+    <ResizableContent {...props} name={name ?? props.size ?? "md"} />
+  ) : (
+    <Content {...props} />
+  )
+}
+
+function ResizableContent({ name, style, ...props }: SheetContentProps & { name: string }) {
+  const { width, edge } = useSheetWidth(name)
+  return (
+    <Content
+      {...props}
+      style={width ? ({ ...style, "--sheet-w": width } as React.CSSProperties) : style}
+      edge={edge}
+    />
+  )
+}
+
+function Content({
   className,
   children,
   side = "right",
@@ -56,13 +88,8 @@ function SheetContent({
   size = "md",
   edge,
   ...props
-}: React.ComponentProps<typeof SheetPrimitive.Content> & {
-  /** 옆 서랍의 크기 단계(`ui/sizes.ts`) — 폭은 화면을 따라 커진다. `className`으로 폭을 따로 주지 않는다. */
-  size?: SheetSize
-  side?: "top" | "right" | "bottom" | "left"
-  showCloseButton?: boolean
-  overlayClassName?: string
-  /** 서랍 가장자리의 것(폭을 바꾸는 손잡이). 열 때 먼저 포커스를 받지 않게 닫기 단추 뒤에 둔다. */
+}: SheetContentProps & {
+  /** 폭을 바꾸는 손잡이. 열 때 먼저 포커스를 받지 않게 닫기 단추 뒤에 둔다. */
   edge?: React.ReactNode
 }) {
   return (
@@ -75,7 +102,10 @@ function SheetContent({
           "fixed z-50 flex flex-col gap-4 bg-popover bg-clip-padding text-sm text-popover-foreground shadow-lg transition duration-200 ease-in-out data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:border-t data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:h-full data-[side=left]:border-r data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:h-full data-[side=right]:border-l data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b data-open:animate-in data-open:fade-in-0 data-[side=bottom]:data-open:slide-in-from-bottom-10 data-[side=left]:data-open:slide-in-from-left-10 data-[side=right]:data-open:slide-in-from-right-10 data-[side=top]:data-open:slide-in-from-top-10 data-closed:animate-out data-closed:fade-out-0 data-[side=bottom]:data-closed:slide-out-to-bottom-10 data-[side=left]:data-closed:slide-out-to-left-10 data-[side=right]:data-closed:slide-out-to-right-10 data-[side=top]:data-closed:slide-out-to-top-10",
           // 옆 서랍의 폭은 변형(data-[side=…]:) 없이 둔다 — 변형이 붙으면 className의 w-full·sm:max-w-2xl과 합쳐지지 않고
           // 선택자가 더 세서 늘 이겨, 모든 서랍이 24rem(작은 화면은 3/4)으로 좁아져 칸 이름이 꺾였다.
-          (side === "left" || side === "right") && ["w-full", SHEET_SIZE[size]],
+          (side === "left" || side === "right") && [
+            "w-full sm:max-w-[min(var(--sheet-w),96vw)]",
+            SHEET_SIZE[size],
+          ],
           className
         )}
         {...props}

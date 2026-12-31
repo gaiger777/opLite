@@ -10,10 +10,10 @@ import type { Task } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { CopyButton } from "@/components/CopyButton";
 import { Button } from "@/components/ui/button";
-import { ResizableSheetContent } from "@/components/ResizableSheet";
-import { Sheet, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { diagnoseHref } from "@/diagnose/link";
 import { serverSkew } from "@/fileRestore/fileRestore";
+import { useCanOpen } from "@/layout/useCanOpen";
 import { formatTime, uuidTime } from "@/lib/format";
 import { CENTER_BUTTON, setTaskOpener, TASK_PARAM } from "@/tasks/center";
 import { errorMessage } from "@/i18n/errors";
@@ -146,6 +146,7 @@ function CancelButton({ task }: { task: Task }) {
 export function TaskDetail({ task }: { task: Task }) {
   const { t, i18n } = useTranslation();
   useNamesFor(task);
+  const canOpen = useCanOpen();
   const lookup = useTargetLookup();
   const target = taskTarget(task, lookup);
   const node = lookup.node.get(task.spec.node);
@@ -297,7 +298,7 @@ export function TaskDetail({ task }: { task: Task }) {
         {detail && <Row label={t("tasks.drawer.detail")}>{detail}</Row>}
         {related.map((r) => (
           <Row key={`${r.kind}-${r.name}`} label={t(`tasks.drawer.related.${r.kind}`)}>
-            {r.href ? (
+            {r.href && canOpen(r.href) ? (
               <Link to={r.href} className="text-brand underline-offset-4 hover:underline">
                 {r.name}
               </Link>
@@ -382,7 +383,7 @@ function OpenTaskDrawer({
     : t("tasks.drawer.title");
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <ResizableSheetContent
+      <SheetContent
         name="task"
         size="lg"
         onCloseAutoFocus={(e) => {
@@ -407,7 +408,7 @@ function OpenTaskDrawer({
             </p>
           )}
         </div>
-      </ResizableSheetContent>
+      </SheetContent>
     </Sheet>
   );
 }

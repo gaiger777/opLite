@@ -57,7 +57,7 @@ it("is a form-sized side sheet with sections and a footer that stays below the f
   expect(sheet).toHaveAttribute("data-side", "right");
   // 휴대폰은 전체 폭, 넓으면 폼 서랍 단계(화면을 따라 560~768px — `ui/sizes.ts`)
   expect(sheet).toHaveClass("w-full", SHEET_SIZE.lg);
-  expect(SHEET_SIZE.lg).toBe("sm:max-w-[clamp(35rem,40vw,48rem)]");
+  expect(SHEET_SIZE.lg).toBe("sm:[--sheet-w:clamp(35rem,40vw,48rem)]");
   expect(sheet).toHaveAccessibleDescription("Fires when the condition holds.");
   expect(within(sheet).getByRole("region", { name: "Condition" })).toBeInTheDocument();
   expect(within(sheet).getByRole("region", { name: "Notify" })).toBeInTheDocument();

@@ -10,6 +10,7 @@ import { call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
+import { useSideColumn } from "@/components/resize";
 import { Stamp } from "@/components/Stamp";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
@@ -172,6 +173,7 @@ function Timeline({ entries }: { entries: Entry[] }) {
 /** `/diagnose?kind=vm|node|task|alert&id=…[&at=…]` */
 export function DiagnosePage() {
   const { t } = useTranslation();
+  const side = useSideColumn("diagnose", { gap: 24, className: "hidden lg:flex" });
   const api = useApi();
   const [params] = useSearchParams();
   const kindParam = params.get("kind");
@@ -254,8 +256,12 @@ export function DiagnosePage() {
         <ListPending error={query.error} />
       ) : (
         <>
-          <div className="grid items-start gap-6 lg:grid-cols-[3fr_2fr]">
+          <div
+            className="relative grid items-start gap-6 [--side:calc((100%-1.5rem)*0.4)] lg:grid-cols-[minmax(0,1fr)_var(--side-w,var(--side))]"
+            style={side.style}
+          >
             <Conclusion data={data} />
+            {side.edge}
             <section aria-labelledby="diagnose-checks" className="flex flex-col gap-2">
               <h2 id="diagnose-checks" className="text-base font-semibold">
                 {t("diagnoseUi.checks")}
