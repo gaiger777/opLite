@@ -2657,6 +2657,7 @@ mod tests {
                 "vm-ft",
                 "upgrade-rollback",
                 "os-patching",
+                "role-menus",
                 "san-connect",
                 "lb-metrics",
                 "lb-proxy",
