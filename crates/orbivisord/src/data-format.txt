@@ -642,3 +642,5 @@
 # 계획 202: 리소스 RecoveryProof·RecoveryReport, 복구 시험의 wait app과 시도의 decided_at·level, 경보 조건 recovery_proof_*(모두 기능 상수
 # recovery-proof 뒤에서만 생김) — 같은 번호
 1 89fc39173fc8311faf4e97d3c52745f1998da860c90f00bcd9843e67908327ce
+# 계획 202: 이름이 겹친 스키마 셋을 나눔(문서의 이름만, 저장 자료는 그대로)
+1 2c4d706b0979364746add2a386960bb21d0d631b0e615bc1e8a89f6799a06d9d

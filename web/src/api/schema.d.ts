@@ -26142,7 +26142,7 @@ export interface components {
                      * @description 운영으로 넘기기를 청함(`kept`일 때만, 설계 §3.3 — 계획 108-2). 스케줄러가 VM을 끄고 NIC를 되돌리고 라벨을 떼고
                      *     거품을 지운 뒤 `promoted`로 끝낸다.
                      */
-                    promote?: components["schemas"]["PromoteRequest"];
+                    promote?: components["schemas"]["RecoveryPromoteRequest"];
                     /** Format: int64 */
                     started_at?: number;
                     /** @default pending */
@@ -33038,14 +33038,10 @@ export interface components {
                 [key: string]: string;
             };
         };
-        /** @description 운영으로 넘기기 요청(설계 §3.3) */
+        /** @description `POST /cluster/promote`: 상대 노드가 꺼졌다고 운영자가 보증하고 이 노드를 단독 투표 노드로 올린다. */
         PromoteRequest: {
-            /** @description 원본 네트워크 → 넘긴 VM의 NIC를 붙일 네트워크. 맵에 없는 원본은 원본 그대로다. */
-            networks?: {
-                [key: string]: string;
-            };
-            /** @description NIC를 되돌리고 라벨을 뗐다(남은 일은 거품 지우기) */
-            remapped?: boolean;
+            /** @description 상대 노드 이름을 그대로(잘못 누르기 막기) */
+            confirm: string;
         };
         /** @description 일정이 맡는 VM과 그 증명 */
         ProofCoverage: {
@@ -33111,6 +33107,24 @@ export interface components {
             name: string;
             /** @description 사는 곳: 백업 풀 이름 또는 `store:<저장소 이름>` */
             target: string;
+        };
+        /** @description 보고서 목록의 한 줄(서명한 본문은 빼고) */
+        ProofReportSummary: {
+            /** Format: int32 */
+            failed: number;
+            /**
+             * Format: int64
+             * @description 회차가 끝난 시각(유닉스 초)
+             */
+            finished_at: number;
+            /** Format: int32 */
+            no_point: number;
+            /** Format: int64 */
+            number: number;
+            /** Format: int32 */
+            proven: number;
+            /** Format: int32 */
+            skipped: number;
         };
         /** @description 요소를 빼거나 복구 코드를 다시 만들 때의 본인 확인: TOTP 코드나 복구 코드(`code`), 또는 로컬 사용자의 비밀번호 */
         ProofRequest: {
@@ -33610,7 +33624,7 @@ export interface components {
              * @description 운영으로 넘기기를 청함(`kept`일 때만, 설계 §3.3 — 계획 108-2). 스케줄러가 VM을 끄고 NIC를 되돌리고 라벨을 떼고
              *     거품을 지운 뒤 `promoted`로 끝낸다.
              */
-            promote?: components["schemas"]["PromoteRequest"];
+            promote?: components["schemas"]["RecoveryPromoteRequest"];
             /** Format: int64 */
             started_at?: number;
             /** @default pending */
@@ -33728,6 +33742,15 @@ export interface components {
              * @description 권하는 복구 지점(백업 id): 자르기 앞의 `clean`·`dismissed` 가운데 가장 새것. 없으면 쓰지 않는다.
              */
             recommended?: string;
+        };
+        /** @description 운영으로 넘기기 요청(설계 §3.3) */
+        RecoveryPromoteRequest: {
+            /** @description 원본 네트워크 → 넘긴 VM의 NIC를 붙일 네트워크. 맵에 없는 원본은 원본 그대로다. */
+            networks?: {
+                [key: string]: string;
+            };
+            /** @description NIC를 되돌리고 라벨을 뗐다(남은 일은 거품 지우기) */
+            remapped?: boolean;
         };
         /** @description 복구 증명 일정(Raft 리소스, 폴더 없음). 만들고 고치기는 루트 `cluster.admin`이다. */
         RecoveryProofSpec: {
@@ -34353,23 +34376,31 @@ export interface components {
             /** @description 경고 수 */
             warnings: number;
         };
-        /** @description 보고서 목록의 한 줄(서명한 본문은 빼고) */
+        /** @description 모은 수 */
         ReportSummary: {
-            /** Format: int32 */
-            failed: number;
+            /** @description 상태별 항목 수(있는 상태만) */
+            by_state: {
+                [key: string]: number;
+            };
             /**
              * Format: int64
-             * @description 회차가 끝난 시각(유닉스 초)
+             * @description 디스크 용량 합(바이트)
              */
-            finished_at: number;
-            /** Format: int32 */
-            no_point: number;
-            /** Format: int64 */
-            number: number;
-            /** Format: int32 */
-            proven: number;
-            /** Format: int32 */
-            skipped: number;
+            capacity_bytes: number;
+            /**
+             * Format: int64
+             * @description 지금 회차에서 복사한 바이트의 합(디스크마다의 회차 체크포인트)
+             */
+            copied_bytes: number;
+            /** @description 내린 시간(전환한 항목만) */
+            downtime_s: components["schemas"]["DowntimeSummary"];
+            /**
+             * Format: int64
+             * @description 마지막 델타 바이트의 합
+             */
+            last_delta_bytes: number;
+            /** @description 항목 수 */
+            vms: number;
         };
         /** @description `POST /dr-plans/{key}/actions/reprotect` 본문(설계 §3.6) */
         ReprotectRequest: {
@@ -36561,7 +36592,7 @@ export interface components {
                  * @description 운영으로 넘기기를 청함(`kept`일 때만, 설계 §3.3 — 계획 108-2). 스케줄러가 VM을 끄고 NIC를 되돌리고 라벨을 떼고
                  *     거품을 지운 뒤 `promoted`로 끝낸다.
                  */
-                promote?: components["schemas"]["PromoteRequest"];
+                promote?: components["schemas"]["RecoveryPromoteRequest"];
                 /** Format: int64 */
                 started_at?: number;
                 /** @default pending */
@@ -63473,7 +63504,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReportSummary"][];
+                    "application/json": components["schemas"]["ProofReportSummary"][];
                 };
             };
             "4XX": {

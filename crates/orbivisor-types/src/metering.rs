@@ -115,7 +115,7 @@ pub enum Power {
 
 /// 사건의 주체 종류. 곁 장부 열쇠의 첫 칸(u8)이다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema), schema(as = MeterSubjectKind))]
 #[serde(rename_all = "snake_case")]
 pub enum SubjectKind {
     Vm,

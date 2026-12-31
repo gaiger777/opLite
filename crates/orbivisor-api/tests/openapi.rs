@@ -356,3 +356,50 @@ fn collect_refs<'a>(value: &'a serde_json::Value, out: &mut Vec<&'a str>) {
         _ => {}
     }
 }
+
+/// utoipa는 이름이 같은 자료형을 말없이 덮어써 다른 API의 문서를 틀리게 한다. 겹치면 `schema(as = …)`로 나눈다.
+#[test]
+fn schema_names_are_unique() {
+    fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files = Vec::new();
+    for name in ["orbivisor-types", "orbivisor-api"] {
+        sources(&crates.join(name).join("src"), &mut files);
+    }
+    let mut seen = std::collections::BTreeMap::<String, Vec<String>>::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        // 자료형 앞의 속성은 빈 줄이나 앞 항목의 끝에서 시작한다.
+        let mut attributes = String::new();
+        for line in text.lines() {
+            let mut words = line.split_whitespace().skip_while(|w| w.starts_with("pub"));
+            let kind = words.next().unwrap_or("");
+            if matches!(kind, "struct" | "enum") && attributes.contains("ToSchema") {
+                let own = words.next().unwrap_or("");
+                let given = attributes.split_once("schema(as = ").map(|(_, rest)| rest);
+                let name = given.unwrap_or(own);
+                let end = name.find(|c: char| !c.is_alphanumeric() && c != '_');
+                let name = &name[..end.unwrap_or(name.len())];
+                let at = file.strip_prefix(&crates).unwrap().display().to_string();
+                seen.entry(name.to_string()).or_default().push(at);
+            }
+            let ends = line.trim().is_empty() || line.starts_with('}') || kind == "struct";
+            match ends || kind == "enum" {
+                true => attributes.clear(),
+                false => attributes.push_str(line),
+            }
+        }
+    }
+    assert!(seen.len() > 1000, "the scan misses types: {}", seen.len());
+    seen.retain(|_, at| at.len() > 1);
+    assert!(seen.is_empty(), "same schema name twice: {seen:#?}");
+}

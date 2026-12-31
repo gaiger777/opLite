@@ -18,7 +18,7 @@ export type ProofItem = Schemas["ProofItem"];
 export type ProofRun = Schemas["ProofRun"];
 export type Coverage = Schemas["ProofCoverage"];
 export type CoveredVm = Schemas["CoveredVm"];
-export type ReportSummary = Schemas["ReportSummary"];
+export type ReportSummary = Schemas["ProofReportSummary"];
 export type SignedReport = Schemas["SignedReport"];
 export type ReportBody = Schemas["ReportBody"];
 

@@ -574,7 +574,7 @@ pub struct RecoveryCheckStatus {
 
 /// 운영으로 넘기기 요청(설계 §3.3)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema), schema(as = RecoveryPromoteRequest))]
 #[serde(default)]
 pub struct PromoteRequest {
     /// 원본 네트워크 → 넘긴 VM의 NIC를 붙일 네트워크. 맵에 없는 원본은 원본 그대로다.
