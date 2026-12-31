@@ -44,6 +44,7 @@ export const DIAGRAM_IDS = [
   "permissionGrant",
   "groupMembers",
   "roleSet",
+  "roleMenus",
   "tokenUse",
   "certIssue",
   "licenseKey",
@@ -65,7 +66,6 @@ export const DIAGRAM_IDS = [
   "stateBackup",
   "overcommit",
   "hardening",
-  "learnPath",
 ] as const;
 
 export type DiagramId = (typeof DIAGRAM_IDS)[number];

@@ -47,20 +47,20 @@ it("has a text in both languages for every box and arrow of the flow diagrams", 
   expect(missing).toEqual([]);
 });
 
-it("builds the learning path from menu pages, each at most once", () => {
+it("builds the manual from menu pages, each at most once", () => {
   const pages = new Set(GROUPS.flatMap((g) => g.items.flatMap((i) => i.pages.map((p) => p.to))));
   const units = CHAPTERS.flatMap((c) => c.units);
   expect(units.filter((u) => !pages.has(u))).toEqual([]);
   expect(new Set(units).size).toBe(units.length);
   for (const lng of ["ko", "en"]) {
     for (const c of CHAPTERS) {
-      expect(i18n.exists(`pageGuide.learn.chapter.${c.id}.title`, { lng })).toBe(true);
-      expect(i18n.exists(`pageGuide.learn.chapter.${c.id}.goal`, { lng })).toBe(true);
+      expect(i18n.exists(`pageGuide.manual.chapter.${c.id}.title`, { lng })).toBe(true);
+      expect(i18n.exists(`pageGuide.manual.chapter.${c.id}.goal`, { lng })).toBe(true);
     }
   }
 });
 
-it("shows the picture and explanation of the page, its place in the learning path, and hides all guides on request", async () => {
+it("shows the picture and explanation of the page, its place in the manual, and hides all guides on request", async () => {
   mockLists({});
   const user = userEvent.setup();
   renderPage(
@@ -75,10 +75,7 @@ it("shows the picture and explanation of the page, its place in the learning pat
   for (const name of ["What is it", "When to use it", "How it works", "Watch out"]) {
     expect(within(guide).getByRole("heading", { name })).toBeInTheDocument();
   }
-  expect(within(guide).getByRole("link", { name: /Learning path: .* 6\/7/ })).toHaveAttribute(
-    "href",
-    "/learn?unit=load-balancers",
-  );
+  expect(within(guide).getByRole("button", { name: /Read in Help: / })).toBeVisible();
   // 같은 그림은 한 번만, 다른 그림은 빈 상태에 그대로
   const empty = (title: string) =>
     screen.getByText(title).closest<HTMLElement>("[data-slot=empty-state]")!;

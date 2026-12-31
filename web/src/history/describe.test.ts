@@ -1,3 +1,4 @@
+import type { components } from "@/api/schema";
 import { changeSummary, fieldName, kindName, valueText } from "@/history/describe";
 import i18n from "@/i18n";
 import { entry } from "@/test/declarative";
@@ -59,4 +60,43 @@ it("sums up a change: before → after where the server sent values, else the fi
     "외 2개 항목",
   ]);
   expect(changeSummary(entry(2, { op: "create", changed: [] }), ko)).toEqual([]);
+});
+
+it("names every manifest kind", () => {
+  // 종류가 늘면 타입 검사가 여기서 멈춘다
+  const all: Record<components["schemas"]["ManifestKind"], true> = {
+    Vm: true,
+    Volume: true,
+    Network: true,
+    Router: true,
+    FloatingIp: true,
+    SecurityGroup: true,
+    LoadBalancer: true,
+    StoragePool: true,
+    Folder: true,
+    PlacementRule: true,
+    HaGroup: true,
+    HaCheck: true,
+    BackupJob: true,
+    BackupStore: true,
+    Remote: true,
+    Grant: true,
+    AccessRole: true,
+    Group: true,
+    AlertRule: true,
+    NotificationTarget: true,
+    Realm: true,
+    Settings: true,
+    Certificate: true,
+    AcmeAccount: true,
+    AcmeDns: true,
+    NodeHardware: true,
+    NodePower: true,
+    GpuPool: true,
+    NodeGroup: true,
+    NetworkZone: true,
+    TlsCertificate: true,
+    SharedFolder: true,
+  };
+  for (const kind of Object.keys(all)) expect(kindName(kind, ko), kind).toMatch(/[가-힣]/);
 });

@@ -358,6 +358,69 @@ it("uploads an update file, shows each node's preparation and upgrades from it",
   vi.unstubAllGlobals();
 });
 
+it("shows what each version changes, up to an upgrade and back to a rollback", async () => {
+  const text = (version: string, title: string) =>
+    [
+      `# Orbivisor ${version} — 2026-12-30`,
+      "",
+      "한국어",
+      "",
+      `# Orbivisor ${version} — 2026-12-30 (English)`,
+      "",
+      `Summary of ${version}`,
+      "",
+      "## Added",
+      "",
+      `- **${title}**: Explained`,
+      "",
+      "## Removed",
+      "",
+      "- **Old thing**: Gone",
+      "",
+    ].join("\n");
+  mockLists({ node: [running("node-a", "9.1.0")] as never[] });
+  server.use(
+    http.get(apiUrl("/update-bundles"), () =>
+      HttpResponse.json({
+        key: true,
+        rollback_floor: "0.1.24",
+        items: [
+          { ...file("9.3.0"), notes: `${text("9.3.0", "New C")}\n${text("9.2.0", "New B")}` },
+          { ...file("9.1.0"), notes: text("9.1.0", "New A") },
+          file("9.0.0"),
+        ],
+      }),
+    ),
+  );
+  const user = userEvent.setup();
+  renderPage(<SettingsPage />, { path: "/settings/updates" });
+  const list = await screen.findByRole("list", { name: "Uploaded update files" });
+  await waitFor(() => expect(list).toHaveTextContent("Summary of 9.3.0 (Added 1 · Removed 1)"));
+  // 올리면: 지금 버전 뒤의 모든 버전
+  await user.click(within(list).getByRole("button", { name: "Release notes for 9.3.0" }));
+  const up = await screen.findByRole("dialog", { name: "What changes when you upgrade to 9.3.0" });
+  expect(up).toHaveTextContent("after the current version 9.1.0");
+  expect(within(up).getByText("New C")).toBeVisible();
+  expect(within(up).getByText("New B")).toBeVisible();
+  expect(within(up).queryByText("New A")).toBeNull();
+  expect(within(up).getAllByRole("heading", { name: "Removed" })).toHaveLength(2);
+  await expectNoAxeViolations(up);
+  await user.keyboard("{Escape}");
+  // 내리면: 떠나는 버전에서 잃는 것
+  await user.click(within(list).getByRole("button", { name: "Release notes for 9.0.0" }));
+  const down = await screen.findByRole("dialog", {
+    name: "What is undone when you roll back to 9.0.0",
+  });
+  expect(within(down).getByText("New A")).toBeVisible();
+  expect(within(down).queryByText("New B")).toBeNull();
+  await user.keyboard("{Escape}");
+  // 지금 버전: 그 노트를 펼치고, 이전 버전(이 웹에 든 노트)은 접어 둔다.
+  await user.click(within(list).getByRole("button", { name: "Release notes for 9.1.0" }));
+  const now = await screen.findByRole("dialog", { name: "Orbivisor 9.1.0 release notes" });
+  expect(within(now).getByText("New A")).toBeVisible();
+  expect(within(now).getByText("Orbivisor 0.1.60").closest("details")).not.toHaveAttribute("open");
+});
+
 it("does not offer an upload without a release key", async () => {
   server.use(
     http.get(apiUrl("/update-bundles"), () => HttpResponse.json({ key: false, items: [] })),

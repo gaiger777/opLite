@@ -4,7 +4,7 @@
 #
 # 쓰는 법: scripts/update-bundle.sh <판> <만들 디렉터리> <패키지.deb|.rpm>…
 #   키: $ORBIVISOR_TOOLS_KEY(Ed25519 PEM 비밀 키 — scripts/advisories-sign.sh와 같다. 공개 키 보는 법도 거기에)
-#   바뀐 점: $NOTES(글, 화면에 보인다)
+#   릴리스 노트: web/src/releases/notes/<판>.md와 앞 판들의 것(합쳐 10개까지). 없으면 만들지 않는다. 글을 직접 주려면 $NOTES
 # 패키지 이름에서 아키텍처와 OS를 읽는다: *.el10.<arch>.rpm → rhel:10, *_<amd64|arm64|all>.deb → debian:13·ubuntu:24.
 # 필요한 것: bash, openssl 3, python3.
 set -euo pipefail
@@ -24,14 +24,26 @@ mkdir -p "$out"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-NOTES="${NOTES:-}" python3 -I - "$version" "$work/manifest.json" "$@" <<'PY'
+python3 -I - "$version" "$work/manifest.json" "$(dirname "$0")/../web/src/releases/notes" "$@" <<'PY'
 import datetime, hashlib, json, os, re, sys
-version, dest, files = sys.argv[1], sys.argv[2], sys.argv[3:]
+version, dest, notes_dir, files = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+~-]*")
 if not NAME.fullmatch(version) or len(version) > 64:
     sys.exit(f"update-bundle.sh: bad version {version!r}")
 if len(files) > 16:
     sys.exit("update-bundle.sh: a bundle holds at most 16 packages")
+notes = os.environ.get("NOTES")
+if not notes:
+    number = lambda v: tuple(int(n) for n in v.split("."))
+    known = [f[:-3] for f in os.listdir(notes_dir) if re.fullmatch(r"\d+(\.\d+)*\.md", f)]
+    if version not in known:
+        sys.exit(f"update-bundle.sh: write the release notes first: web/src/releases/notes/{version}.md (or give NOTES)")
+    upto = sorted((v for v in known if number(v) <= number(version)), key=number, reverse=True)[:10]
+    texts = []
+    for v in upto:
+        with open(os.path.join(notes_dir, v + ".md"), encoding="utf-8") as f:
+            texts.append(f.read())
+    notes = "\n".join(texts)
 packages, seen, total = [], set(), 0
 for path in files:
     name = os.path.basename(path)
@@ -59,7 +71,7 @@ if total > 2 << 30:
     sys.exit("update-bundle.sh: the packages are larger than 2 GiB")
 created = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 with open(dest, "w", encoding="utf-8") as f:
-    json.dump({"format": 1, "version": version, "created_at": created, "notes": os.environ["NOTES"], "packages": packages},
+    json.dump({"format": 1, "version": version, "created_at": created, "notes": notes, "packages": packages},
               f, ensure_ascii=False)
 PY
 {

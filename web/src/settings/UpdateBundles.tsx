@@ -12,6 +12,8 @@ import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/i18n/errors";
 import { compareVersions } from "@/lib/version";
 import { formatBytes } from "@/lib/format";
+import type { ReleaseNote } from "@/releases/notes";
+import { ReleaseNotesButton, ReleaseSummary, useReleaseNotes } from "@/releases/ReleaseNotes";
 import { Pill } from "@/settings/parts";
 import { stateHint } from "@/stateHints/stateHint";
 import { runUpload, sendFile } from "@/storage/upload";
@@ -155,6 +157,8 @@ export function BundleList({
   const items = bundles.data?.items ?? [];
   const running = useRunningVersions();
   const use = bundleUse(items, running, bundles.data?.rollback_floor ?? "");
+  const notes = useReleaseNotes(items.map((b) => b.notes));
+  const newest = running.at(-1)?.version;
   if (items.length === 0 && running.length === 0) {
     return null;
   }
@@ -184,14 +188,20 @@ export function BundleList({
         </p>
       )}
       {running.length > 0 && (
-        <p className="text-[13px]" data-testid="running-versions">
-          {t("settingsUi.bundles.running")}{" "}
-          {running.length === 1 ? (
-            <span className="font-medium">{running[0]!.version}</span>
-          ) : (
-            running.map((r) => `${r.version} (${r.nodes.join(", ")})`).join(" · ")
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[13px]" data-testid="running-versions">
+            {t("settingsUi.bundles.running")}{" "}
+            {running.length === 1 ? (
+              <span className="font-medium">{running[0]!.version}</span>
+            ) : (
+              running.map((r) => `${r.version} (${r.nodes.join(", ")})`).join(" · ")
+            )}
+          </p>
+          {/* 지금 버전의 파일이 목록에 있으면 그 줄에 버튼이 있다. */}
+          {newest !== undefined && ![...use.values()].includes("current") && (
+            <ReleaseNotesButton version={newest} running={newest} notes={notes} />
           )}
-        </p>
+        </div>
       )}
       {bundles.data && running.length > 0 && !canGoBack && (
         <p className="text-xs text-muted-foreground">{t("settingsUi.bundles.noRollback")}</p>
@@ -217,6 +227,7 @@ export function BundleList({
                 {formatBytes(b.size)} · {new Date(b.uploaded_at * 1000).toLocaleString()}
               </span>
               <span className="flex-1" />
+              <ReleaseNotesButton version={b.version} running={newest} notes={notes} />
               {write && b.nodes.some((n) => n.state === "failed" || n.state === "pending") && (
                 <Button type="button" variant="outline" size="sm" onClick={() => void prepare(b)}>
                   {t("settingsUi.bundles.prepare")}
@@ -233,9 +244,7 @@ export function BundleList({
                 </Button>
               )}
             </div>
-            {b.notes && (
-              <p className="text-xs whitespace-pre-line text-muted-foreground">{b.notes}</p>
-            )}
+            <BundleNotes bundle={b} notes={notes} />
             <ul className="flex flex-col gap-1 text-xs">
               {b.nodes.map((n) => (
                 <NodeLine key={n.node} node={n} />
@@ -263,6 +272,15 @@ export function BundleList({
       )}
     </div>
   );
+}
+
+/** 한 문장 요약. 꼴이 다른 노트(직접 만든 파일)는 글 그대로. */
+function BundleNotes({ bundle: b, notes }: { bundle: Bundle; notes: ReleaseNote[] }) {
+  const note = notes.find((n) => n.version === b.version);
+  if (note) {
+    return <ReleaseSummary note={note} />;
+  }
+  return b.notes && <p className="text-xs whitespace-pre-line text-muted-foreground">{b.notes}</p>;
 }
 
 function NodeLine({ node: n }: { node: BundleNode }) {

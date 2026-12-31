@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::diff::{Change, diff, forget_dropped, overlay, top_fields};
+use super::diff::{Change, diff, forget_dropped, get_path, overlay, top_fields};
 use super::kinds::{
     Check, Live, Planned, Update, World, adapter, check_route, folder_keys, key_of_doc, rank,
     readable, tree_of_doc, typed,
@@ -369,10 +369,33 @@ pub(crate) fn declared_of(doc: &Manifest) -> Value {
     out
 }
 
-/// 비밀 칸의 값을 바뀜 표시로 가린다(§8.2 — "비밀은 diff에 `(changed)`만").
-fn mask(kind: ManifestKind, changes: &mut [Change]) {
+/// 비밀 칸의 값을 바뀜 표시로 가린다(§8.2 — "비밀은 diff에 `(changed)`만"). 보기가 가리는 칸(webhook URL·헤더 값)은 `before`·`after`
+/// (비교한 저장 spec)를 보기처럼 줄인 값으로 바꾼다.
+fn mask(kind: ManifestKind, changes: &mut [Change], before: &Value, after: &Value) {
     let Some(a) = adapter(kind) else { return };
+    let shown = |full: &Value| {
+        let mut v = full.clone();
+        a.redact_declared(&mut v);
+        v
+    };
+    let sides = [(before, shown(before)), (after, shown(after))];
     for c in changes.iter_mut() {
+        let path: Vec<String> = c.path.split('.').map(str::to_string).collect();
+        let mut hidden = false;
+        for (value, (full, shown)) in [&mut c.old, &mut c.new].into_iter().zip(&sides) {
+            let (Some(v), false) = (value.as_mut(), *full == shown) else {
+                continue;
+            };
+            // 경로로 닿지 못하면(점이 든 헤더 이름) 무엇인지 모르므로 가린다.
+            let at = get_path(full, &path).and_then(|_| get_path(shown, &path));
+            if at != Some(&*v) {
+                *v = at.cloned().unwrap_or_else(|| json!("(changed)"));
+                hidden = true;
+            }
+        }
+        if hidden && c.old == c.new {
+            c.new = Some(json!("(changed)"));
+        }
         for secret in a.secret_paths() {
             if c.path == *secret {
                 for v in [&mut c.old, &mut c.new].into_iter().flatten() {
@@ -894,7 +917,7 @@ async fn plan_doc(
             step.note = a.audit_note(&check);
             problems.extend(a.precheck(check).await?);
             let mut changes = diff(&json!({}), &normalized);
-            mask(kind, &mut changes);
+            mask(kind, &mut changes, &json!({}), &normalized);
             view.diff = changes;
             if kind == ManifestKind::Volume
                 && let Ok(spec) = typed::<VolumeSpec>(&store)
@@ -1008,7 +1031,10 @@ async fn plan_doc(
             if kind == ManifestKind::Vm {
                 view.restart = super::kinds::vm_needs_restart(&state.cluster, live.id, &desired);
             }
-            mask(kind, &mut changes);
+            let current = a
+                .normalize(&live.spec)
+                .unwrap_or_else(|_| live.spec.clone());
+            mask(kind, &mut changes, &current, &desired);
             view.diff = changes;
             step.action = StepAction::Update;
         }

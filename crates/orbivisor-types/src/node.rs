@@ -1117,6 +1117,7 @@ pub const FEATURES: &[&str] = &[
     VM_FT,
     UPGRADE_ROLLBACK,
     OS_PATCHING,
+    ROLE_MENUS,
     SAN_CONNECT,
     LB_METRICS,
     LB_PROXY,
@@ -1597,6 +1598,9 @@ pub const VM_FT: &str = "vm-ft";
 /// OS 보안 패치(계획 199): Task `node-os-patch-check`·`node-os-patch`, 업그레이드의 `packages: os`와 `start_at`. 옛 노드는 풀지
 /// 못하므로 모든 노드가 알릴 때만 만든다.
 pub const OS_PATCHING: &str = "os-patching";
+
+/// 역할별 메뉴: 설정 `hidden_menus`. 옛 노드는 이 칸을 버리므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const ROLE_MENUS: &str = "role-menus";
 
 /// 업그레이드 롤백(계획 179): Task `node-rollback-check`, 묶음 `status.nodes[].rollback`, 업그레이드의 `rollback`. 옛 노드는 그
 /// Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 만든다.

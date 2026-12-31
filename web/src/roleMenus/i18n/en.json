@@ -1,0 +1,19 @@
+{
+  "roleMenus": {
+    "intro": "Choose the menus each role sees on the left. This hides menus only; permissions do not change.",
+    "table": "Menus shown per role",
+    "menu": "Menu",
+    "shown": "{{count}} of {{total}} shown",
+    "cell": "Show {{menu}} to {{role}}",
+    "always": "Always",
+    "alwaysDashboard": "This page opens after sign-in, so it cannot be hidden.",
+    "alwaysAdmin": "This menu holds this setting, so it cannot be hidden from admins.",
+    "noAccess": "No access",
+    "noAccessHint": "The {{role}} role has no permission to see this menu, so it is already not shown. To show it, grant the permission on the advanced access page.",
+    "reset": "Show all",
+    "saved": "Menus per role saved",
+    "unsaved": "You have changes that are not saved.",
+    "upgrading": "You can change this after every node runs this version.",
+    "note": "A hidden menu still opens by its address or from links on other pages. To block access, change the role or the permissions of the user. This setting does not apply to users who only have folder permissions."
+  }
+}

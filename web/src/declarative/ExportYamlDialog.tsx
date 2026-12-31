@@ -18,7 +18,7 @@ import { toYaml } from "@/declarative/toYaml";
 
 /**
  * "YAML로 내보내기"(계획 73 §13 웹): 서버의 매니페스트(`GET /manifests…` — 비밀은 `secretRef`)를 웹의 작은 쓰개(`toYaml`)로
- * 바꿔 보이고 복사·내려받기를 준다. `orbivisorctl apply -f`가 그대로 읽는다. 웹은 YAML을 적용하지 않는다(편집기는 §16).
+ * 바꿔 보이고 복사·내려받기를 준다. "YAML 적용"(`ApplyYamlDialog`)과 `orbivisorctl apply -f`가 그대로 읽는다.
  */
 export function ExportYamlDialog({
   title,

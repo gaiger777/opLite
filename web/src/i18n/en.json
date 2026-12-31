@@ -382,6 +382,7 @@
     "permissions": "Permissions",
     "advancedAccess": "Advanced access",
     "customRoles": "Custom roles",
+    "roleMenus": "Menus per role",
     "roles": "Roles",
     "groups": "Groups",
     "security": "Sign-in & two-factor",
@@ -445,8 +446,7 @@
       "folders": "Workspaces",
       "usage": "Usage",
       "kubernetes": "Kubernetes",
-      "activity": "Activity",
-      "learn": "Learn the cloud"
+      "activity": "Activity"
     },
     "pageTabs": "{{item}} pages",
     "pageViews": "Views of this page",
@@ -513,8 +513,7 @@
     "settingsStateBackup": "State backup",
     "settingsResources": "Resources & CPU",
     "settingsHardening": "Lockdown, trust & audit",
-    "imagesKeywords": "OS image, qcow2, cloud image, ISO, installer, catalog, image library",
-    "learnKeywords": "learn, tutorial, beginner, guide, help, getting started"
+    "imagesKeywords": "OS image, qcow2, cloud image, ISO, installer, catalog, image library"
   },
   "header": {
     "language": "Language",
@@ -527,9 +526,8 @@
     "density": "Density",
     "densityComfortable": "Comfortable",
     "densityCompact": "Compact",
-    "guides": "Explanations",
-    "guidesOn": "Show",
-    "guidesOff": "Hide (I know my way)"
+    "guidesHide": "Hide explanations",
+    "guidesShow": "Show explanations"
   },
   "roles": {
     "admin": "Administrator",
@@ -5313,6 +5311,7 @@
     "image": "OS image upload"
   },
   "palette": {
+    "manualKeywords": "manual, help, guide, learn, tutorial, beginner, getting started, documentation",
     "open": "Search or run a command",
     "title": "Command palette",
     "placeholder": "Search or run a command…",

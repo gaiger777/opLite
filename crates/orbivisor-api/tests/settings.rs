@@ -817,3 +817,77 @@ async fn lockdown_is_checked_confirmed_and_audited() {
         ]
     );
 }
+
+/// 역할별 메뉴: 역할마다 숨길 항목을 고르고(차례·겹침 정리), 숨길 수 없는 것과 꼴이 틀린 것은 400, 모두 보이면 칸이 빠진다. 관리자만
+/// 바꾸고, `role-menus`를 모르는 노드가 있으면 409다.
+#[tokio::test]
+async fn hidden_menus_are_checked_admin_only_and_wait_for_the_feature() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    for bad in [
+        json!({ "viewer": ["dashboard"] }),
+        json!({ "admin": ["users"] }),
+        json!({ "operator": ["net/work"] }),
+        json!({ "operator": [""] }),
+        json!({ "auditor": ["a".repeat(41)] }),
+        json!({ "viewer": (0..65).map(|i| format!("m{i}")).collect::<Vec<_>>() }),
+        json!({ "none": ["networks"] }),
+        json!(["networks"]),
+    ] {
+        let got = admin
+            .patch("/settings", json!({ "hidden_menus": bad }), None)
+            .await;
+        assert_error(&got, StatusCode::BAD_REQUEST, "invalid_request");
+    }
+    let (status, got) = admin
+        .patch(
+            "/settings",
+            json!({ "hidden_menus": { "viewer": ["storage", "network", "securityGroups", "storage"], "operator": ["users"] } }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(
+        got["spec"]["hidden_menus"],
+        json!({ "viewer": ["network", "securityGroups", "storage"], "operator": ["users"] })
+    );
+    // 그 역할의 사용자가 읽고, 바꾸지는 못한다.
+    let viewer = env.user("viewer", "viewer").await;
+    let (status, seen) = viewer.get("/settings").await;
+    assert_eq!(status, StatusCode::OK, "{seen}");
+    assert_eq!(seen["spec"]["hidden_menus"], got["spec"]["hidden_menus"]);
+    let got = viewer
+        .patch("/settings", json!({ "hidden_menus": {} }), None)
+        .await;
+    assert_eq!(got.0, StatusCode::FORBIDDEN, "{}", got.1);
+    // 숨긴 것이 없으면 칸이 빠진다(옛 모양).
+    let (status, got) = admin
+        .patch("/settings", json!({ "hidden_menus": {} }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert!(got["spec"].get("hidden_menus").is_none(), "{got}");
+
+    let mut old: orbivisor_types::node::Node = Resource::new(
+        "old",
+        NodeSpec {
+            folder: None,
+            sdn: None,
+            host_resources: None,
+            address: "10.0.0.9:8006".into(),
+            maintenance: false,
+            witness: true,
+            roles: None,
+            gpu: None,
+        },
+    );
+    old.status.version = Some(orbivisor_types::version::BUILD.into());
+    env.cluster.create(&old).await.unwrap();
+    let got = admin
+        .patch(
+            "/settings",
+            json!({ "hidden_menus": { "viewer": ["network"] } }),
+            None,
+        )
+        .await;
+    assert_error(&got, StatusCode::CONFLICT, "cluster_upgrading");
+}

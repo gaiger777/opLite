@@ -128,12 +128,6 @@ export const GROUPS: NavGroup[] = [
         ],
         badge: "failedTasks",
       },
-      // 학습 경로(계획 198): 메뉴 화면의 그림과 설명을 배우는 차례로
-      one("learn", "nav.item.learn", {
-        to: "/learn",
-        help: "learn",
-        keywords: "nav.learnKeywords",
-      }),
     ],
   },
   {
@@ -519,6 +513,8 @@ export const GROUPS: NavGroup[] = [
             admin: true,
           },
           { to: "/settings/roles", help: "roles", key: "nav.customRoles", admin: true },
+          // 역할마다 왼쪽 메뉴에 보일 항목(사용자 2026-12-31)
+          { to: "/settings/menus", help: "roleMenus", key: "nav.roleMenus", admin: true },
         ],
       },
     ],
@@ -574,6 +570,8 @@ export const LEGACY_REDIRECTS: LegacyRedirect[] = [
   { from: "/vmware-sources", to: "/migrations/sources" },
   // 큰 인프라 맵은 홈의 넓은 서랍이 되었다(`?map=1`, `?focus=`는 그대로 잇는다).
   { from: "/cluster/map", to: "/?map=1" },
+  // 클라우드 배우기는 위쪽의 도움말이 되었다.
+  { from: "/learn", to: "/" },
   // 클러스터 화면(멤버·CA)은 노드 목록(멤버 열·"노드 추가")과 설정 › 인증서(CA)로 나뉘었다(계획 85-4).
   { from: "/cluster", to: "/nodes" },
   // 종류별 폴더 보기는 통합 폴더 화면이 되었다(계획 83). 상세 `/vm-folders/:id`는 `FolderRedirect`가 넘긴다.
@@ -624,6 +622,8 @@ export type Gate = Pick<Permissions, "has" | "reads" | "anywhere" | "foldersAllo
   seesNodes?(): boolean;
   /** 그것이 클러스터에 있는지(`NavPage.present` — 사이드바·화면 탭만). 없으면 따지지 않는다. */
   present?(what: NonNullable<NavPage["present"]>): boolean;
+  /** 관리자가 내 역할에서 숨긴 항목인지(역할별 메뉴 — 사이드바·팔레트만). 권한이 아니므로 주소로는 열린다. */
+  hides?(item: string): boolean;
 };
 
 /** 감사 로그를 읽는지: `audit.read`(감사자), 또는 그 권한이 생기기 전의 `cluster.admin` 역할(서버도 같다 — 계획 151) */
@@ -663,6 +663,7 @@ export function visibleItems(group: NavGroup, gate: Gate) {
   return group.items.filter(
     (item) =>
       !item.hidden &&
+      !gate.hides?.(item.id) &&
       itemVisible(item, gate) &&
       !(item.feature !== undefined && gate.lacks?.(item.feature)) &&
       !(item.vmLabel !== undefined && gate.labelled?.(item.vmLabel) === false),

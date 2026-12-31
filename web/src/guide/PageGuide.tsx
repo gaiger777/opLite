@@ -1,11 +1,12 @@
-import { BookOpen, Check, Circle, GraduationCap, X } from "lucide-react";
+import { BookOpen, Check, Circle, CircleHelp, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { toast } from "sonner";
 
 import { useList } from "@/api/live";
 import { usePermissions } from "@/auth/usePermissions";
-import { placeInPath, unitId } from "@/guide/path";
+import { openManual } from "@/guide/manualEntry";
+import { chapterOf } from "@/guide/path";
 import { GUIDE_STEPS, type GuideStep, guideId } from "@/guide/steps";
 import { Diagram } from "@/help/Diagram";
 import type { DiagramId } from "@/help/diagramIds";
@@ -121,7 +122,7 @@ export function PageGuide({ nav, help, onClose }: { nav: string; help: string; o
   const { setGuides } = useGuides();
   const docked = useHelpDocked();
   const diagram = useTopicDiagram(help);
-  const place = placeInPath(nav);
+  const chapter = chapterOf(nav);
   useRegisterGuideDiagram(docked ? undefined : diagram);
   if (docked) return null;
   return (
@@ -136,18 +137,18 @@ export function PageGuide({ nav, help, onClose }: { nav: string; help: string; o
           <BookOpen aria-hidden className="size-3.5" />
           {t("pageGuide.title")}
         </h2>
-        {place && (
-          <Link
-            to={`/learn?unit=${unitId(nav)}`}
-            className="flex items-center gap-1 text-xs text-brand underline-offset-4 hover:underline"
+        {chapter && (
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            className="flex items-center gap-1 rounded text-xs text-brand underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => openManual(nav)}
           >
-            <GraduationCap aria-hidden className="size-3.5" />
-            {t("pageGuide.learn.place", {
-              chapter: t(`pageGuide.learn.chapter.${place.chapter.id}.title`),
-              n: place.n,
-              total: place.chapter.units.length,
+            <CircleHelp aria-hidden className="size-3.5" />
+            {t("pageGuide.manual.place", {
+              chapter: t(`pageGuide.manual.chapter.${chapter.id}.title`),
             })}
-          </Link>
+          </button>
         )}
         <span className="ml-auto flex items-center gap-3">
           <button

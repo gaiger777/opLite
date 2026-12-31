@@ -407,19 +407,6 @@ export const appRoutes: RouteObject[] = [
                 lazy: page(() => import("@/placement/PlacementPage"), "PlacementPage"),
               },
               { path: "tasks", lazy: page(() => import("@/tasks/TasksPage"), "TasksPage") },
-              // 학습 경로(계획 198): 도움말·안내 문구(첫 화면 묶음 밖)를 더한 뒤 그린다
-              {
-                path: "learn",
-                lazy: async () => {
-                  const [m, g, h] = await Promise.all([
-                    import("@/guide/LearnPage"),
-                    import("@/guide/strings"),
-                    import("@/help/strings"),
-                  ]);
-                  await Promise.all([g.loadPageGuideStrings(), h.loadHelpStrings()]);
-                  return { Component: m.LearnPage };
-                },
-              },
               // 활동 시간줄(계획 110-8): 감사·설정 기록 문구(첫 화면 묶음 밖)를 더한 뒤 그린다
               {
                 path: "activity",
@@ -568,6 +555,10 @@ export const appRoutes: RouteObject[] = [
               {
                 path: "settings/roles",
                 lazy: page(() => import("@/permissions/SettingsPermissionsPage"), "RolesPage"),
+              },
+              {
+                path: "settings/menus",
+                lazy: page(() => import("@/roleMenus/RoleMenusPage"), "RoleMenusPage"),
               },
               {
                 path: "settings/groups",

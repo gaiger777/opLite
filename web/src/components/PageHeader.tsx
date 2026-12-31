@@ -91,8 +91,7 @@ type Props = Common &
          */
         nav: string;
         title?: never;
-        /** `false`면 안내를 두지 않는다(그 화면이 곧 안내인 학습 경로) */
-        guide?: false;
+        guide?: never;
       }
   );
 
@@ -127,7 +126,7 @@ export function PageHeader({
   const { t } = useTranslation();
   const key = nav === undefined ? undefined : navTitleKey(nav);
   const title = given ?? (key ? t(key) : "");
-  const guideOf = givenGuide === false ? undefined : (givenGuide ?? nav);
+  const guideOf = givenGuide ?? nav;
   const help = givenHelp ?? (guideOf === undefined ? undefined : navOf(guideOf)?.page?.help);
   const [closed, close] = useIntroClosed(help);
   const [guideClosed, setGuideClosed] = useGuideClosed(guideOf);

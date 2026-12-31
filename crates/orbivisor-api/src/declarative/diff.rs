@@ -173,18 +173,43 @@ pub fn forget_dropped(merged: &mut Value, prev: &Value, now: &Value) {
     }
 }
 
-/// 내보내기 `minimal`(§8.4): 객체 안의 `null`·`false`·빈 목록·빈 객체 칸을 지운다(서버 기본값과 같은 것 대부분).
-pub fn strip_empty(v: &mut Value) {
-    if let Value::Object(m) = v {
-        for child in m.values_mut() {
-            strip_empty(child);
+fn is_empty(v: &Value) -> bool {
+    match v {
+        Value::Null | Value::Bool(false) => true,
+        Value::Array(a) => a.is_empty(),
+        Value::Object(o) => o.is_empty(),
+        _ => false,
+    }
+}
+
+/// 내보내기 `minimal`(§8.4): 객체 안의 `null`·`false`·빈 목록·빈 객체 칸 가운데 없어도 뜻이 같은 것을 지운다. `same`은 지운 spec이
+/// 같은 설정인지다 — 기본값이 참인 칸의 `false`(라우터 `snat`)나 "기본 설정으로 켬"인 빈 객체(VM `guest_agent`)는 남는다.
+pub fn strip_empty(v: &mut Value, same: impl Fn(&Value) -> bool) {
+    fn all(v: &mut Value) {
+        if let Value::Object(m) = v {
+            m.values_mut().for_each(all);
+            m.retain(|_, c| !is_empty(c));
         }
-        m.retain(|_, c| match c {
-            Value::Null | Value::Bool(false) => false,
-            Value::Array(a) => !a.is_empty(),
-            Value::Object(o) => !o.is_empty(),
-            _ => true,
-        });
+    }
+    // 거의 늘 한 번에 끝난다. 아니면 칸을 하나씩 지워 본다(안쪽부터 — 비게 된 부모도 본다).
+    let mut bare = v.clone();
+    all(&mut bare);
+    if same(&bare) {
+        *v = bare;
+        return;
+    }
+    let mut kept = Vec::new();
+    while let Some(path) = leaf_paths(v)
+        .into_iter()
+        .find(|p| !kept.contains(p) && get_path(v, p).is_some_and(is_empty))
+    {
+        let mut without = v.clone();
+        remove_path(&mut without, &path);
+        if same(&without) {
+            *v = without;
+        } else {
+            kept.push(path);
+        }
     }
 }
 
@@ -282,8 +307,16 @@ mod tests {
     fn minimal_drops_empty_values() {
         let mut v =
             json!({ "a": null, "b": false, "c": [], "d": {}, "e": { "f": [] }, "g": 0, "h": true });
-        strip_empty(&mut v);
+        let full = v.clone();
+        strip_empty(&mut v, |_| true);
         assert_eq!(v, json!({ "g": 0, "h": true }));
+
+        // 없으면 뜻이 바뀌는 칸은 남고, 나머지는 그래도 지운다.
+        let mut v = full;
+        strip_empty(&mut v, |v| {
+            v.get("b") == Some(&json!(false)) && v.get("e").is_some()
+        });
+        assert_eq!(v, json!({ "b": false, "e": {}, "g": 0, "h": true }));
     }
 
     fn json_leaf() -> impl Strategy<Value = Value> {

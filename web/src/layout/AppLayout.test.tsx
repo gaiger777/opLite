@@ -73,12 +73,11 @@ it("has four task groups in a scrolling menu and administration fixed below it",
   expect(admin).toHaveClass("max-h-[45svh]");
   expect(scroll.contains(group(nav, "Administration"))).toBe(false);
   expect(admin.contains(group(nav, "Administration"))).toBe(true);
-  // 개요는 대시보드·경보·활동(계획 110-8)과 학습 경로(계획 198)
+  // 개요는 대시보드·경보·활동(계획 110-8)
   expect(links(group(nav, "Overview"))).toEqual([
     ["Dashboard", "/"],
     ["Alerts", "/alerts"],
     ["Activity", "/activity"],
-    ["Learn the cloud", "/learn"],
   ]);
   expect(within(nav).getByRole("link", { name: "Dashboard" })).toHaveAttribute(
     "aria-current",
@@ -125,7 +124,7 @@ it("lists every group's items for admins", async () => {
   ]);
   expect(names("Protection")).toEqual(["Backups", "Replication & DR", "Security patches"]);
   // 기록은 개요의 "활동"(탭: 시간줄 · 작업 · 변경 기록 · 코드로 관리 · 감사 로그 — 계획 110-8)
-  expect(names("Overview")).toEqual(["Dashboard", "Alerts", "Activity", "Learn the cloud"]);
+  expect(names("Overview")).toEqual(["Dashboard", "Alerts", "Activity"]);
   expect(names("Administration")).toEqual(["Fleet", "Settings", "Users & permissions"]);
   // 내 토큰·2단계 인증은 사이드바에 없다(사용자 메뉴).
   expect(within(nav).queryByRole("link", { name: /API tokens|two-step/i })).toBeNull();
@@ -582,12 +581,12 @@ it("hides every intro band and empty-state picture at once from the account menu
   const user = userEvent.setup();
   shell();
   await user.click(await screen.findByRole("button", { name: "Account (admin)" }));
-  const group = screen.getByRole("group", { name: "Explanations" });
-  expect(within(group).getByRole("menuitemradio", { name: "Show" })).toBeChecked();
-  await user.click(within(group).getByRole("menuitemradio", { name: "Hide (I know my way)" }));
+  await user.click(screen.getByRole("menuitem", { name: "Hide explanations" }));
   expect(document.documentElement.dataset.guides).toBe("off");
   expect(localStorage.getItem("opl.guides")).toBe("off");
-  delete document.documentElement.dataset.guides;
+  await user.click(await screen.findByRole("button", { name: "Account (admin)" }));
+  await user.click(screen.getByRole("menuitem", { name: "Show explanations" }));
+  expect(document.documentElement.dataset.guides).toBeUndefined();
 });
 
 it("switches density, language and theme from the account menu", async () => {

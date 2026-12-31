@@ -6,7 +6,6 @@ import {
   BadgeCheck,
   Bell,
   Blocks,
-  BookOpen,
   Box,
   Boxes,
   Building2,
@@ -302,6 +301,15 @@ export const FLOWS = {
     [["role", Shield, "brand"]],
     [["who", Users]],
   ],
+  roleMenus: [
+    [["admin", Shield]],
+    [["setting", LayoutDashboard, "brand"]],
+    [
+      ["operator", Users],
+      ["viewer", Eye],
+      ["auditor", ClipboardCheck],
+    ],
+  ],
   tokenUse: [
     [
       ["script", SquareTerminal],
@@ -483,11 +491,6 @@ export const FLOWS = {
       ["trust", ShieldCheck, "brand"],
       ["secrets", Vault, "brand"],
     ],
-  ],
-  learnPath: [
-    [["read", BookOpen]],
-    [["try", MousePointerClick, "brand"]],
-    [["done", CircleCheck, "ok"]],
   ],
 } as const satisfies Record<string, Flow>;
 

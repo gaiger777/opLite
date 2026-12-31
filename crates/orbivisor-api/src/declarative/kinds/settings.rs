@@ -50,6 +50,7 @@ const PATCHABLE: &[&str] = &[
     "memory_reclaim",
     "storage_balance",
     "host_trust",
+    "hidden_menus",
 ];
 
 pub(crate) struct SettingsAdapter;
@@ -88,6 +89,7 @@ fn patch_body(spec: &SettingsSpec, fields: &[String]) -> Value {
                         "require_tpm_cert": h.require_tpm_cert,
                         "exec_watch_keys": h.exec_watch_keys })
             }
+            "hidden_menus" => json!(spec.hidden_menus.clone().unwrap_or_default()),
             "placement" => {
                 let p = spec.placement();
                 json!({ "policy": p.policy, "mode": p.mode, "threshold": p.threshold })
@@ -232,7 +234,13 @@ impl Adapter for SettingsAdapter {
     }
 
     fn normalize(&self, store: &Value) -> Result<Value, String> {
-        roundtrip::<SettingsSpec>(store)
+        let mut spec: SettingsSpec = typed(store)?;
+        // 저장하는 꼴로(차례·겹침, 숨긴 것이 없으면 뺌)
+        if let Some(menus) = spec.hidden_menus.take() {
+            let menus = menus.checked()?;
+            spec.hidden_menus = (menus != Default::default()).then_some(menus);
+        }
+        Ok(serde_json::to_value(spec).expect("a spec serializes"))
     }
 
     /// 선언하지 않은 구독 키·카탈로그·투표 멤버 상한·계량은 지금 값

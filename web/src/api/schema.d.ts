@@ -20866,6 +20866,16 @@ export interface components {
         HealthCheck: "quorum" | "apply_lag" | "lease" | "runtimes" | "maintenance" | "role";
         /** @enum {string} */
         HealthStatus: "ok" | "unavailable";
+        /**
+         * @description 역할마다 웹 화면의 메뉴에서 숨길 항목(웹의 메뉴 항목 id — `network`·`backups` …). **메뉴만 숨긴다**: 권한이 아니므로 API와 주소로는
+         *     그 역할의 권한만큼 그대로 볼 수 있다.
+         */
+        HiddenMenus: {
+            admin?: string[];
+            auditor?: string[];
+            operator?: string[];
+            viewer?: string[];
+        };
         /** @description 줄 하나의 전체와 비교 */
         HistoryDetail: {
             /**
@@ -34765,6 +34775,11 @@ export interface components {
                  */
                 ha_start_concurrency?: number;
                 /**
+                 * @description 역할마다 웹 화면의 메뉴에서 숨길 항목. 없으면 권한이 있는 메뉴를 모두 보이고, 쓰지 않아 옛 노드도 설정을 계속 푼다(API는
+                 *     기능 `role-menus`가 모두 있을 때만 받는다).
+                 */
+                hidden_menus?: components["schemas"]["HiddenMenus"];
+                /**
                  * @description 설정 이력 보존 한도(계획 73). 없으면 기본값(리소스당 100줄·365일·64 MiB)이고 쓰지 않아 옛 노드도 설정을 계속
                  *     푼다(API는 기능 `config-history`가 모두 있을 때만 받는다).
                  */
@@ -37157,6 +37172,11 @@ export interface components {
              */
             ha_start_concurrency?: number;
             /**
+             * @description 역할마다 웹 화면의 메뉴에서 숨길 항목. 통째로 바꾼다(빈 값이면 모두 보인다). 권한은 바뀌지 않는다. `dashboard`와 관리자의
+             *     `users`는 숨길 수 없다. 모든 노드가 기능 `role-menus`를 알아야 한다.
+             */
+            hidden_menus?: components["schemas"]["HiddenMenus"];
+            /**
              * @description 설정 이력 보존 한도(계획 73 §7.3): 리소스당 줄 수(10~1000)·나이(일, 7~3650)·전체 크기(MiB, 8~512). 준 칸만 바꾼다.
              *     모든 노드가 `config-history`를 알아야 한다.
              */
@@ -37312,6 +37332,11 @@ export interface components {
              * @description 리더가 HA 복구 때 대상 노드 하나에 한꺼번에 옮겨 켜는 VM 수(1~32). 없으면 4이고 쓰지 않는다.
              */
             ha_start_concurrency?: number;
+            /**
+             * @description 역할마다 웹 화면의 메뉴에서 숨길 항목. 없으면 권한이 있는 메뉴를 모두 보이고, 쓰지 않아 옛 노드도 설정을 계속 푼다(API는
+             *     기능 `role-menus`가 모두 있을 때만 받는다).
+             */
+            hidden_menus?: components["schemas"]["HiddenMenus"];
             /**
              * @description 설정 이력 보존 한도(계획 73). 없으면 기본값(리소스당 100줄·365일·64 MiB)이고 쓰지 않아 옛 노드도 설정을 계속
              *     푼다(API는 기능 `config-history`가 모두 있을 때만 받는다).

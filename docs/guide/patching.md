@@ -182,6 +182,8 @@ orbivisorctl cluster upgrade delete-bundle 0.2.0
 - **의존성은 받아 오지 않는다.** 새 판이 새 OS 패키지를 요구하면 준비 단계에서 그 이름을 보이고 실패한다. 먼저 노드에 깐다.
 - 이미 그 판인 노드는 건너뛴다. 앞 판으로 내려가는 것은 [되돌리기](#되돌리기)로만 한다.
 - **이전 버전의 파일을 남겨 둔다.** 현재 버전 바로 앞 버전에는 "롤백용"이 붙는다. 저절로 지우지 않으며, 지우면 그 버전으로 되돌릴 수 없다.
+- **릴리스 노트.** 파일마다 **릴리스 노트** 버튼이 있다. 새 버전이면 지금 버전 뒤에 추가·변경·수정·제거된 것을 모든 버전에 걸쳐 보이고, 이전 버전이면 롤백으로
+  되돌아가는 것을 보인다. 노트는 서명된 목록에 들어 있어 올린 뒤 업그레이드하기 전에 읽을 수 있다. 0.1.60까지의 파일에는 노트가 없으므로 지금 도는 버전에 든 노트를 보인다.
 - 업데이트 파일은 3개까지, 하나에 2 GiB까지다. 노드의 `/var/lib/orbivisor/updates`에 두고, 지우면 모든 노드에서 치운다.
   노드에 파일 크기보다 1 GiB 더 비어 있어야 한다.
 - 올리기·지우기·시작은 클러스터 관리자만 하고 감사 기록에 남는다(올리기는 목록의 SHA-256도).
@@ -194,7 +196,8 @@ orbivisorctl cluster upgrade delete-bundle 0.2.0
 
 파일을 만드는 쪽은 el10에서 `packaging/rpm/build-rpm.sh <판> <out>`, Debian에서 `packaging/deb/build-deb.sh <판> <out>`으로 패키지를 만들고(정식 빌드는
 [SBOM](security.md#sbom소프트웨어-구성-목록)도)
-`NOTES="바뀐 점" ORBIVISOR_TOOLS_KEY=<비밀 키.pem> scripts/update-bundle.sh <판> <out> <패키지>…`로 묶는다. RPM은 묶기 전에
+`ORBIVISOR_TOOLS_KEY=<비밀 키.pem> scripts/update-bundle.sh <판> <out> <패키지>…`로 묶는다. 릴리스 노트
+`web/src/releases/notes/<판>.md`를 먼저 쓴다(없으면 묶지 않는다). RPM은 묶기 전에
 [서명](security.md#rpm과-실행-파일-서명)한다. 처음 RPM으로 까는 노드는
 `dnf install ./orbivisor-<판>-1.el10.<arch>.rpm` 뒤 설정을 쓰고 `systemctl enable --now orbivisord`로 켠다.
 
