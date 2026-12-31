@@ -11,6 +11,7 @@ pub mod local;
 pub mod md5;
 pub mod mem;
 pub mod s3;
+pub mod s3_admin;
 pub mod sigv4;
 #[cfg(test)]
 mod suite;

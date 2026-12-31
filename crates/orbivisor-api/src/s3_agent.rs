@@ -15,8 +15,9 @@ use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::VipAddress;
 use orbivisor_driver::ceph::CephHost;
 use orbivisor_peer::pki::{ApiTls, ClusterCa, cert_names, needs_renewal, s3_cert, signed_api_cert};
+use orbivisor_store::backend::s3_admin::S3Admin;
 use orbivisor_types::acme::CertificateSpec;
-use orbivisor_types::ceph::{CEPH_NAME, CephSpec};
+use orbivisor_types::ceph::{CEPH_NAME, CephSpec, S3Keys};
 use orbivisor_types::cluster::ClusterSpec;
 use orbivisor_types::host::same_host;
 use orbivisor_types::lb_proxy::LbCertRef;
@@ -293,7 +294,11 @@ impl S3Gateway {
     }
 
     pub(crate) fn opened(&self, port: &OpenPort) -> Result<(), String> {
-        self.apply(|a| a.open.push(port.clone()))
+        self.apply(|a| {
+            if !a.open.contains(port) {
+                a.open.push(port.clone());
+            }
+        })
     }
 
     pub(crate) fn closed(&self, port: &OpenPort) -> Result<(), String> {
@@ -302,6 +307,18 @@ impl S3Gateway {
 
     pub fn health(&self) -> &Arc<S3Health> {
         &self.health
+    }
+
+    /// 버킷 주인의 키 `keys`로 이 노드의 게이트웨이에 있는 버킷 `bucket`에 잇는다.
+    pub(crate) fn bucket(&self, keys: &S3Keys, bucket: &str) -> Result<S3Admin, String> {
+        let ceph = self.cluster.get_by_name::<CephSpec>(CEPH_NAME);
+        let s3 = ceph.map_err(|e| e.to_string())?.and_then(|c| c.spec.s3);
+        let s3 = s3.ok_or("S3 is not enabled")?;
+        let cert = self
+            .host
+            .rgw_cert(&self.name()?)
+            .map_err(|e| e.to_string())?;
+        S3Admin::local(self.port(&s3), &s3.host, &cert, keys, bucket).map_err(|e| e.to_string())
     }
 
     fn name(&self) -> Result<String, String> {

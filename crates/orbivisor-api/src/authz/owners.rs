@@ -120,6 +120,9 @@ impl Owners {
         for s in cluster.list::<orbivisor_types::share::ShareSpec>()?.1 {
             o.routing.insert(s.id, (Kind::SharedFolder, s.spec.folder));
         }
+        for b in cluster.list::<orbivisor_types::bucket::BucketSpec>()?.1 {
+            o.routing.insert(b.id, (Kind::S3Bucket, b.spec.folder));
+        }
         for n in cluster.list::<orbivisor_types::node::NodeSpec>()?.1 {
             o.hosts.insert(n.id, (Kind::Node, n.spec.folder));
         }
@@ -420,6 +423,13 @@ impl Owners {
                     folder: None,
                 },
             )),
+            op if op.is_bucket() => Some(self.stored(Kind::S3Bucket, t).unwrap_or(
+                AuthzTarget::Object {
+                    kind: Kind::S3Bucket,
+                    id: t,
+                    folder: None,
+                },
+            )),
             // 세션 Task의 대상은 세션 id라 백업이, 되돌려 쓰기는 쓰는 VM이 주인이다(폴더 권한으로 따라갈 수 있게).
             TaskOp::FileRestoreSession { backup } => self.backup_id(*backup),
             TaskOp::FileRestoreToGuest { .. } => Some(self.vm(t)),
@@ -443,6 +453,7 @@ impl Owners {
             | Kind::NetworkMigration
             | Kind::TlsCertificate
             | Kind::SharedFolder
+            | Kind::S3Bucket
             | Kind::SecurityGroup => self.routing.get(&id).filter(|(k, _)| *k == kind)?.1,
             Kind::Node | Kind::NodeGroup => self.hosts.get(&id).filter(|(k, _)| *k == kind)?.1,
             _ => return None,
@@ -477,6 +488,7 @@ impl Owners {
                     | Kind::NetworkMigration
                     | Kind::TlsCertificate
                     | Kind::SharedFolder
+                    | Kind::S3Bucket
                     | Kind::SecurityGroup => {
                         self.routing.insert(id, (*kind, folder_of(&resource.spec)));
                     }
@@ -534,6 +546,7 @@ impl Owners {
                     | Kind::NetworkMigration
                     | Kind::TlsCertificate
                     | Kind::SharedFolder
+                    | Kind::S3Bucket
                     | Kind::SecurityGroup => {
                         self.routing.remove(&id);
                     }
@@ -584,6 +597,7 @@ impl Owners {
             | Kind::NetworkMigration
             | Kind::TlsCertificate
             | Kind::SharedFolder
+            | Kind::S3Bucket
             | Kind::Node
             | Kind::NodeGroup => AuthzTarget::Object {
                 kind,

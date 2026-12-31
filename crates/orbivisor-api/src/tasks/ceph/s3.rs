@@ -291,15 +291,27 @@ impl Run<'_> {
         written.await.map(drop)
     }
 
-    /// `ceph-s3-set`: 설정을 바꾸고 게이트웨이를 한 노드씩 맞춘다.
+    /// `ceph-s3-set`: 설정을 바꾸고 게이트웨이를 한 노드씩 맞춘다. 첫 노드에서 막히면 옛 설정으로 되돌린다: 적힌 설정이 클라이언트에게
+    /// 알려 주는 주소라서, 아무 게이트웨이도 옮기지 않았는데 새 설정이 남으면 없는 주소를 알려 준다. 뒤의 노드에서 막히면 다시 하면
+    /// 이어진다.
     pub(super) async fn set_s3(&self, s3: &CephS3) -> Result<(), String> {
         self.require_ready()?;
         self.stage("checking").await;
         s3.validate().map_err(|e| e.to_string())?;
-        self.enabled()?;
+        let old = self.enabled()?;
         self.write_s3(Some(s3)).await?;
-        for node in self.now()?.status.rgw {
-            self.on_gateway(node, TaskOp::CephRgwAdd).await?;
+        for (i, node) in self.now()?.status.rgw.into_iter().enumerate() {
+            let Err(e) = self.on_gateway(node, TaskOp::CephRgwAdd).await else {
+                continue;
+            };
+            if i == 0 && old != *s3 {
+                self.write_s3(Some(&old)).await?;
+                // 멈춘 뒤에 막혔을 수 있다. 이미 옛 설정대로면 아무것도 바꾸지 않는다.
+                if let Err(e) = self.on_gateway(node, TaskOp::CephRgwAdd).await {
+                    tracing::warn!(error = %e, "cannot put the S3 gateway back");
+                }
+            }
+            return Err(e);
         }
         self.drop_holders(&ips(s3)).await
     }

@@ -27,6 +27,7 @@ mod placement_rule;
 mod realm;
 mod remote;
 mod router;
+mod s3_bucket;
 mod secret;
 mod security_group;
 mod settings;
@@ -71,9 +72,9 @@ use crate::state::AppState;
 pub(crate) type Fut<'a, T> = Pin<Box<dyn Future<Output = Result<T, ApiError>> + Send + 'a>>;
 
 /// 적용 차례(같은 층 안의 종류 차례 — §8.1 표): 폴더·풀·네트워크 영역·네트워크·보안 그룹 → 라우터 → 노드 그룹 → GPU 풀 →
-/// HA 묶음 → 볼륨·공유 폴더 → VM → 유동 IP·올린 인증서·부하 분산기·배치 규칙 → HA 검사 → 백업 저장소·원격·백업 작업 → realm·역할·그룹·grant →
+/// HA 묶음 → 볼륨·공유 폴더·S3 버킷 → VM → 유동 IP·올린 인증서·부하 분산기·배치 규칙 → HA 검사 → 백업 저장소·원격·백업 작업 → realm·역할·그룹·grant →
 /// 알림 대상·경보 규칙 → 설정 → ACME 계정·DNS 공급자·인증서. 내보내기도 이 차례다(grant 열쇠가 앞 종류의 이름을 쓴다 — 역할·그룹이 grant보다 앞).
-pub(crate) const ORDER: [ManifestKind; 32] = [
+pub(crate) const ORDER: [ManifestKind; 33] = [
     ManifestKind::Folder,
     ManifestKind::StoragePool,
     ManifestKind::NetworkZone,
@@ -85,6 +86,7 @@ pub(crate) const ORDER: [ManifestKind; 32] = [
     ManifestKind::HaGroup,
     ManifestKind::Volume,
     ManifestKind::SharedFolder,
+    ManifestKind::S3Bucket,
     ManifestKind::Vm,
     ManifestKind::FloatingIp,
     ManifestKind::TlsCertificate,
@@ -148,6 +150,7 @@ pub(crate) fn adapter(kind: ManifestKind) -> Option<&'static dyn Adapter> {
         ManifestKind::NetworkZone => &network_zone::NetworkZoneAdapter,
         ManifestKind::TlsCertificate => &tls_certificate::TlsCertificateAdapter,
         ManifestKind::SharedFolder => &shared_folder::ShareAdapter,
+        ManifestKind::S3Bucket => &s3_bucket::BucketAdapter,
     })
 }
 
@@ -522,6 +525,7 @@ fn obj(kind: ManifestKind) -> Option<Obj> {
         ManifestKind::Network => Obj::Network,
         ManifestKind::StoragePool => Obj::StoragePool,
         ManifestKind::SharedFolder => Obj::SharedFolder,
+        ManifestKind::S3Bucket => Obj::S3Bucket,
         ManifestKind::Folder => Obj::Folder,
         ManifestKind::Router => Obj::Router,
         ManifestKind::FloatingIp => Obj::FloatingIp,

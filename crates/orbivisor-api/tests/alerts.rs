@@ -3253,6 +3253,8 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
             "default-audit-chain-broken",
             "default-audit-retention-short",
             "default-audit-write-failed",
+            "default-bucket-key-expiring",
+            "default-bucket-nearly-full",
             "default-ca-request-waiting",
             "default-capacity-runway",
             "default-ceph-fs-down",
@@ -3309,7 +3311,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(names(&rig.env).len(), 49);
+    assert_eq!(names(&rig.env).len(), 51);
     engine.shutdown().await;
 }
 
@@ -3350,6 +3352,8 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
             "default-audit-chain-broken",
             "default-audit-retention-short",
             "default-audit-write-failed",
+            "default-bucket-key-expiring",
+            "default-bucket-nearly-full",
             "default-ca-request-waiting",
             "default-ceph-fs-down",
             "default-ceph-fs-no-standby",
@@ -3441,7 +3445,7 @@ async fn hardware_defaults_wait_for_every_node() {
     };
     // 하드웨어 넷만 기다린다(이 시험의 옛 노드는 `overcommit`·`lvm-shared-identity`·`sdn-builtin`·`dpm`·`san-connect`는 안다 — 계획
     // 86·91-4·92·93·181 규칙 하나씩과 94-6 GPU 다섯·103-4 키 공급자 하나는 깔린다).
-    assert_eq!(default_rules(&rig.env).len(), 57 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 59 + host_trust_defaults());
     assert_eq!(hw(&rig.env), 0);
     assert!(
         !defaults_listed(&rig.env)
@@ -3470,10 +3474,10 @@ async fn hardware_defaults_wait_for_every_node() {
         .await
         .unwrap();
     until("the hardware defaults", || {
-        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 61 + host_trust_defaults()
+        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 63 + host_trust_defaults()
     })
     .await;
-    assert_eq!(default_rules(&rig.env).len(), 61 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 63 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3507,7 +3511,7 @@ async fn lockdown_default_waits_for_the_last_node() {
             .count()
     };
     until("the other defaults", || {
-        default_rules(&rig.env).len() == 60 + host_trust_defaults()
+        default_rules(&rig.env).len() == 62 + host_trust_defaults()
     })
     .await;
     assert_eq!(lockdown(&rig.env), 0);
@@ -3525,7 +3529,7 @@ async fn lockdown_default_waits_for_the_last_node() {
         .await
         .unwrap();
     until("the lockdown default", || lockdown(&rig.env) == 1).await;
-    assert_eq!(default_rules(&rig.env).len(), 61 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 63 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3579,7 +3583,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
             .filter(|r| r.spec.condition.is_host_trust())
             .count()
     };
-    until("the other defaults", || default_rules(&rig.env).len() == 61).await;
+    until("the other defaults", || default_rules(&rig.env).len() == 63).await;
     assert_eq!(trust(&rig.env), 0);
     let mut status = rig
         .env
@@ -3595,7 +3599,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
         .await
         .unwrap();
     until("the host trust defaults", || trust(&rig.env) == 2).await;
-    assert_eq!(default_rules(&rig.env).len(), 63);
+    assert_eq!(default_rules(&rig.env).len(), 65);
     let severity = |name: &str| {
         default_rules(&rig.env)
             .into_iter()
@@ -3972,6 +3976,8 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-backup-suspicious",
             "default-backup-verify-failed",
             "default-bond-degraded",
+            "default-bucket-key-expiring",
+            "default-bucket-nearly-full",
             "default-ca-request-waiting",
             "default-capacity-runway",
             "default-ceph-fs-down",
@@ -4051,7 +4057,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 59 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 61 + host_trust_defaults());
     assert!(
         admin
             .get("/alert-rules/default-node-joined")
@@ -4818,8 +4824,8 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     .await;
     // 용량 둘과 하드웨어 넷(계획 82), 오버커밋 하나(계획 86), host_id 겹침 하나(계획 91-4), SDN 자동 관리 하나(계획 92),
     // 깨우기 실패 하나(계획 93), 키 공급자 하나(계획 103-4), 내장 DHCP 하나(계획 107), 노드 불안정 하나(계획 117),
-    // 무중단 이중화 셋(계획 177), 노드 간 암호화 하나(계획 182), 포트 미러링 하나(계획 183), 라우터 BGP 하나(계획 184), EVPN 하나(계획 185), USB 하나(계획 187), FC 포트 하나(계획 189), CephFS 둘과 공유 폴더 둘(계획 194)
-    assert_eq!(default_rules(&rig.env).len(), 61 + host_trust_defaults());
+    // 무중단 이중화 셋(계획 177), 노드 간 암호화 하나(계획 182), 포트 미러링 하나(계획 183), 라우터 BGP 하나(계획 184), EVPN 하나(계획 185), USB 하나(계획 187), FC 포트 하나(계획 189), CephFS 둘과 공유 폴더 둘(계획 194), S3 버킷 둘(계획 195)
+    assert_eq!(default_rules(&rig.env).len(), 63 + host_trust_defaults());
     let (_, ha) = admin
         .get("/alert-rules/default-ha-capacity-insufficient")
         .await;
@@ -4842,7 +4848,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 60 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 62 + host_trust_defaults());
     assert!(!has(&rig.env, "default-capacity-runway"));
     engine.shutdown().await;
 }
@@ -6686,6 +6692,65 @@ async fn an_uploaded_s3_certificate_is_watched_on_the_gateway_node() {
     let hits = rig.hook.wait(1).await;
     let said = hits[0].json()["text"].as_str().unwrap().to_string();
     assert!(said.contains("node1"), "{said}");
+    engine.shutdown().await;
+}
+
+/// 계획 195 2부: 크기나 객체 수 제한의 90 %를 넘긴 버킷에 `bucket_nearly_full`, 7일 안에 기한이 끝나는 접근 키가 있는 버킷에
+/// `bucket_key_expiring`이 울린다. 끈 키와 교체로 물러나는 키는 보지 않는다.
+#[tokio::test]
+async fn buckets_raise_alerts() {
+    use orbivisor_types::bucket::{BucketSpec, BucketStatus};
+    const DAY: u64 = 24 * 3_600_000;
+    let rig = Rig::start().await;
+    rig.target("ops", "slack").await;
+    let cluster = &rig.env.cluster;
+    let now = u64::try_from(rig.clock.now_ms()).unwrap();
+    let key = |name: &str, days: u64, extra: &str| {
+        let mut key = json!({
+            "name": name, "uid": format!("ork-{}", uuid::Uuid::now_v7().simple()), "access_key": "AK",
+            "expires_at": now + days * DAY, "created_by": "admin", "created_at": 1,
+        });
+        if !extra.is_empty() {
+            key[extra] = json!(true);
+        }
+        key
+    };
+    for (name, objects, keys) in [
+        ("logs", 91, json!([key("app", 6, ""), key("late", 8, "")])),
+        (
+            "media",
+            90,
+            json!([key("off", 1, "disabled"), key("app-old", 1, "replaced")]),
+        ),
+    ] {
+        let spec = json!({ "quota_bytes": 100 << 20, "quota_objects": 100, "keys": keys });
+        let spec: BucketSpec = serde_json::from_value(spec).unwrap();
+        let bucket = orbivisor_types::resource::Resource::new(name, spec);
+        cluster.create(&bucket).await.unwrap();
+        let status = BucketStatus {
+            ready: true,
+            used_bytes: Some(10 << 20),
+            objects: Some(objects),
+            ..BucketStatus::default()
+        };
+        cluster
+            .update_status::<BucketSpec>(bucket.id, &status)
+            .await
+            .unwrap();
+    }
+    for kind in ["bucket_nearly_full", "bucket_key_expiring"] {
+        let spec = json!({"condition": {"kind": kind}, "severity": "warning", "targets": ["ops"]});
+        rig.rule(&kind.replace('_', "-"), spec).await;
+    }
+    let engine = rig.engine();
+    let hits = rig.hook.wait(2).await;
+    let text: String = hits.iter().map(|h| h.json()["text"].to_string()).collect();
+    assert!(
+        text.contains("logs uses 91 % of its object limit"),
+        "{text}"
+    );
+    assert!(text.contains("Access key app of bucket logs"), "{text}");
+    assert!(!text.contains("media") && !text.contains("late"), "{text}");
     engine.shutdown().await;
 }
 

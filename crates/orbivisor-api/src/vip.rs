@@ -310,8 +310,11 @@ async fn tick(
         .collect();
     let alive = fresh(&leases, now);
     let moves = plan(&owners, &alive, settling);
+    let s3 = s3_holders(&current);
+    // 주소를 넘기는 회차에도 적는다: 그때 빠뜨리면 잠깐 끊긴 게이트웨이를 끊긴 적 없는 것으로 보고 다음 회차에 되돌려준다.
+    track(able, &s3, &alive, now);
     if moves.is_empty() && pending.is_empty() && !settling {
-        spread_s3(cluster, &current, &alive, able, now).await;
+        spread_s3(cluster, &current, &s3, &alive, able, now).await;
     }
     for (vip, to) in moves {
         if pending.iter().any(|p| p.vip == vip) {
@@ -365,19 +368,22 @@ async fn tick(
     }
 }
 
-/// 몰린 S3 주소를 한 번에 하나씩 옮긴다([`spread`]). `able`은 노드마다 S3 주소를 가질 수 있게 된 때다.
-async fn spread_s3(
-    cluster: &Cluster,
-    current: &BTreeMap<String, VipHolder>,
-    alive: &BTreeMap<Uuid, BTreeSet<String>>,
-    able: &mut BTreeMap<Uuid, Instant>,
-    now: Instant,
-) {
-    let s3: BTreeMap<String, Uuid> = current
+/// S3 주소와 그 주인
+fn s3_holders(current: &BTreeMap<String, VipHolder>) -> BTreeMap<String, Uuid> {
+    current
         .iter()
         .filter(|(_, h)| h.labels.contains_key(S3_HOLDER_LABEL))
         .map(|(vip, h)| (vip.clone(), h.spec.node))
-        .collect();
+        .collect()
+}
+
+/// `able`(노드마다 S3 주소를 이어서 가질 수 있게 된 때)을 이 회차의 것으로 고친다. 한 번이라도 가질 수 없었으면 처음부터 다시 센다.
+fn track(
+    able: &mut BTreeMap<Uuid, Instant>,
+    s3: &BTreeMap<String, Uuid>,
+    alive: &BTreeMap<Uuid, BTreeSet<String>>,
+    now: Instant,
+) {
     let can = |n: &Uuid| {
         alive
             .get(n)
@@ -387,12 +393,23 @@ async fn spread_s3(
     for n in alive.keys().filter(|n| can(n)) {
         able.entry(*n).or_insert(now);
     }
+}
+
+/// 몰린 S3 주소를 한 번에 하나씩 옮긴다([`spread`]).
+async fn spread_s3(
+    cluster: &Cluster,
+    current: &BTreeMap<String, VipHolder>,
+    s3: &BTreeMap<String, Uuid>,
+    alive: &BTreeMap<Uuid, BTreeSet<String>>,
+    able: &BTreeMap<Uuid, Instant>,
+    now: Instant,
+) {
     let steady = able
         .iter()
         .filter(|(_, since)| now.saturating_duration_since(**since) >= STEADY)
         .map(|(n, _)| *n)
         .collect();
-    let Some((vip, to)) = spread(&s3, alive, &steady) else {
+    let Some((vip, to)) = spread(s3, alive, &steady) else {
         return;
     };
     let h = &current[&vip];
@@ -819,6 +836,23 @@ mod tests {
                 .iter()
                 .all(|(vip, _)| vip != A)
         );
+    }
+
+    /// 한 회차라도 답하지 않은 게이트웨이는 처음부터 다시 센다. 관리 VIP만 가질 수 있는 노드는 세지 않는다.
+    #[test]
+    fn a_gateway_that_blinked_starts_over() {
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let s3 = holders(&[(A, 1)]);
+        let both = fresh(&[(1, &[A, B]), (2, &[A]), (3, &[B])]);
+        let mut able = BTreeMap::new();
+        track(&mut able, &s3, &both, at(0));
+        track(&mut able, &s3, &both, at(30));
+        assert_eq!(able, BTreeMap::from([(n(1), at(0)), (n(2), at(0))]));
+        // 노드 1이 관리 VIP는 가질 수 있지만 게이트웨이가 멈췄다.
+        track(&mut able, &s3, &fresh(&[(1, &[B]), (2, &[A])]), at(31));
+        track(&mut able, &s3, &both, at(32));
+        assert_eq!(able, BTreeMap::from([(n(1), at(32)), (n(2), at(0))]));
     }
 
     #[test]

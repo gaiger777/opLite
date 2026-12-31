@@ -1135,6 +1135,7 @@ pub const FEATURES: &[&str] = &[
     CEPH_FS,
     SHARED_FOLDERS,
     CEPH_S3,
+    S3_BUCKETS,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1566,6 +1567,9 @@ pub const SHARED_FOLDERS: &str = "shared-folders";
 /// S3 게이트웨이(계획 195): `CephSpec.s3`, `CephStatus`의 `rgw`·`rgw_down`, Task `ceph-rgw-*`·`ceph-s3-*`, 인증서의 쓰임 `s3`.
 /// 옛 노드는 새 칸과 Task를 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const CEPH_S3: &str = "ceph-s3";
+/// S3 버킷과 접근 키(계획 195 2부): 종류 `S3Bucket`, Task `bucket-*`, 권한 `bucket.keys`, 노드 사이 `CephAdminOp`의 `s3_*`. 옛 노드는 새
+/// 종류와 Task를 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const S3_BUCKETS: &str = "s3-buckets";
 /// HA 게스트 감시의 건강 검사(계획 158): `ha.guest_watch.mode` = `app`. 옛 노드는 새 칸이 든 정책을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const GUEST_WATCH_APP: &str = "guest-watch-app";
@@ -2675,6 +2679,7 @@ mod tests {
                 "ceph-fs",
                 "shared-folders",
                 "ceph-s3",
+                "s3-buckets",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

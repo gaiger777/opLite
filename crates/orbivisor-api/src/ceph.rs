@@ -45,6 +45,7 @@ use crate::tasks::create_task;
 
 /// 다른 노드의 디스크 목록·Ceph 상태를 기다리는 시간(상태는 명령 여덟을 함께, 각 15초까지 돌린다)
 const PEER_TIMEOUT: Duration = Duration::from_secs(20);
+const S3_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// 자리(`CephStatus.pending`)를 잡은 Task가 아직 저장소에 없을 때 도는 것으로 보는 시간(API는 자리를 잡은 뒤 Task를
 /// 만든다). 그 사이에 API가 멈췄으면 이 시간 뒤 다른 요청이 자리를 넘겨받는다.
@@ -1329,10 +1330,9 @@ pub(crate) async fn run_admin(
             last = format!("node {:?} is not reachable", node.name);
             continue;
         };
-        match peers
-            .ceph_admin(NodeId(node.id), addr, op, PEER_TIMEOUT)
-            .await
-        {
+        // 객체 게이트웨이의 관리 명령은 zone을 읽고 시작해 더 걸린다.
+        let limit = if op.is_s3() { S3_TIMEOUT } else { PEER_TIMEOUT };
+        match peers.ceph_admin(NodeId(node.id), addr, op, limit).await {
             Ok(Some(reply)) => return Ok(reply),
             Ok(None) => {
                 last = format!(
@@ -1773,7 +1773,7 @@ pub(crate) async fn check_ok_to_stop(state: &AppState, node: &Node) -> Result<St
 }
 
 /// Ceph 데몬 차례 재시작 `ceph-rolling-restart` Task(202, 계획 130-3)를 mon 노드(이 노드가 mon이면 이 노드, 아니면 id가 가장
-/// 작은 온라인 mon 노드)에 만든다. `upgrade`면 노드마다 Ceph 꾸러미를 먼저 올린다. HEALTH_ERR이면 409 `ceph_not_healthy`, mon·mgr
+/// 작은 온라인 mon 노드)에 만든다. `upgrade`면 노드마다 Ceph 꾸러미를 먼저 올린다. HEALTH_ERR이면(옛 키 종류 `AUTH_INSECURE_*`만이면 빼고) 409 `ceph_not_healthy`, mon·mgr
 /// Task와 한 번에 하나(409 `ceph_busy`), 섞인 판이면 409 `cluster_upgrading`.
 #[utoipa::path(post, path = "/ceph/restart", tag = "ceph",
     request_body = CephRestartRequest,
@@ -1819,7 +1819,7 @@ pub async fn restart_ceph(
     if view.stale {
         return Err(status_unreachable(&view.error.unwrap_or_default()));
     }
-    if view.report.health.status == "HEALTH_ERR" {
+    if view.report.health.stops_restart() {
         return Err(ApiError::conflict(
             "ceph_not_healthy",
             "Ceph is in HEALTH_ERR; fix it before restarting the daemons (ceph health detail)",

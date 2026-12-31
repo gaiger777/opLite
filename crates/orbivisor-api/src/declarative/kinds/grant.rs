@@ -40,7 +40,7 @@ use crate::state::AppState;
 pub(crate) struct GrantAdapter;
 
 /// 객체 대상이 될 수 있는 종류(경로 앞머리 `vm/`·`network/`…)
-const OBJECT_KINDS: [Kind; 8] = [
+const OBJECT_KINDS: [Kind; 9] = [
     Kind::Vm,
     Kind::Network,
     Kind::StoragePool,
@@ -49,6 +49,7 @@ const OBJECT_KINDS: [Kind; 8] = [
     Kind::LoadBalancer,
     Kind::NetworkMigration,
     Kind::SharedFolder,
+    Kind::S3Bucket,
 ];
 
 fn tree_of(name: &str) -> Option<FolderKind> {

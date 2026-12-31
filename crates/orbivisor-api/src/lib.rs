@@ -25,6 +25,8 @@ mod backups;
 pub mod balance;
 mod balancer;
 mod bubble;
+mod bucket_keeper;
+mod buckets;
 pub mod ca_requests;
 pub mod ca_rotation;
 mod ceph;
@@ -253,6 +255,7 @@ pub use audit_anchor::{AuditAnchorKeeper, AuditAnchorKeeperConfig};
 pub use auth::{Action, Authorizer, Principal, RoleAuthorizer, hash_password, random_hex};
 pub use backup_jobs::{BackupJobScheduler, BackupJobSchedulerConfig};
 pub use balancer::{Balancer, BalancerConfig};
+pub use bucket_keeper::{BUCKET_KEEPER_INTERVAL, BucketKeeper};
 pub use ceph::CephPeerSource;
 pub use ceph_agent::CephAgent;
 pub use cluster_upgrades::{UpgradeManager, UpgradeManagerConfig};
@@ -731,6 +734,19 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         ))
         .routes(routes!(load_balancers::metrics::get_load_balancer_metrics))
         .routes(routes!(load_balancers::metrics::list_load_balancer_rates))
+        .routes(routes!(buckets::list_buckets, buckets::create_bucket))
+        .routes(routes!(
+            buckets::get_bucket,
+            buckets::patch_bucket,
+            buckets::delete_bucket
+        ))
+        .routes(routes!(buckets::get_bucket_connection))
+        .routes(routes!(buckets::create_bucket_key))
+        .routes(routes!(
+            buckets::patch_bucket_key,
+            buckets::delete_bucket_key
+        ))
+        .routes(routes!(buckets::rotate_bucket_key))
         .routes(routes!(shares::list_shares, shares::create_share))
         .routes(routes!(
             shares::get_share,

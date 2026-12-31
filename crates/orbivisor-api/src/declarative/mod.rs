@@ -729,6 +729,7 @@ impl Modify for ManifestSchemas {
                 ManifestKind::NetworkZone => "NetworkZoneSpec",
                 ManifestKind::TlsCertificate => "TlsCertificateSpec",
                 ManifestKind::SharedFolder => "ShareSpec",
+                ManifestKind::S3Bucket => "BucketSpec",
             };
             let mut object = ObjectBuilder::new()
                 .property(

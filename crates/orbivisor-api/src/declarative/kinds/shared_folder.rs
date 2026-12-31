@@ -7,6 +7,7 @@ use std::sync::Arc;
 use axum::extract::{Path, State};
 use orbivisor_cluster::Cluster;
 use orbivisor_types::authz::Privilege;
+use orbivisor_types::folder::FolderKind;
 use orbivisor_types::manifest::{ManifestKind, ManifestState};
 use orbivisor_types::resource::Kind;
 use orbivisor_types::share::ShareSpec;
@@ -16,7 +17,7 @@ use uuid::Uuid;
 
 use super::{
     Adapter, Check, Done, Fut, Live, Update, World, bad, lives_of, problem, refs_of, roundtrip,
-    typed, write_labels_as,
+    typed, with, write_labels_as,
 };
 use crate::audit::AuditNote;
 use crate::auth::Principal;
@@ -29,23 +30,31 @@ use crate::state::AppState;
 pub(crate) struct ShareAdapter;
 
 impl Adapter for ShareAdapter {
-    fn lives(&self, cluster: &Cluster) -> Result<Vec<Live>, ApiError> {
-        lives_of::<ShareSpec>(cluster, ManifestKind::SharedFolder)
+    fn tree(&self) -> Option<FolderKind> {
+        Some(FolderKind::Storage)
     }
 
-    fn to_manifest(&self, spec: &Value, _world: &World) -> Value {
-        spec.clone()
+    fn lives(&self, cluster: &Cluster) -> Result<Vec<Live>, ApiError> {
+        lives_of::<ShareSpec>(cluster, ManifestKind::SharedFolder)
     }
 
     fn to_store(
         &self,
         spec: &Value,
         _name: &str,
-        _folder: Option<Uuid>,
+        folder: Option<Uuid>,
         _state: Option<ManifestState>,
         _world: &World,
     ) -> Result<Value, String> {
-        Ok(spec.clone())
+        // 0.1.61까지는 폴더를 이름이 아니라 `spec.folder`의 id로 내보냈다. 그 문서도 계속 받는다.
+        let Some(folder) = folder else {
+            return Ok(spec.clone());
+        };
+        Ok(with(
+            spec,
+            "folder",
+            Some(Value::String(folder.to_string())),
+        ))
     }
 
     fn normalize(&self, store: &Value) -> Result<Value, String> {

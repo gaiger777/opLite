@@ -493,6 +493,7 @@ pub async fn patch_folder(
         )?;
     }
     crate::shares::check_folder(&state.cluster, folder.id, &spec)?;
+    crate::buckets::check_folder(&state.cluster, folder.id, &spec)?;
     spec.validate(folder.id)
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
     state
@@ -761,6 +762,11 @@ async fn move_one(
         Kind::SharedFolder => {
             move_resource!(orbivisor_types::share::ShareSpec, |_: &_, spec: &_| {
                 crate::shares::check_limit(&state.cluster, spec)
+            })
+        }
+        Kind::S3Bucket => {
+            move_resource!(orbivisor_types::bucket::BucketSpec, |_: &_, spec: &_| {
+                crate::buckets::check_limit(&state.cluster, spec)
             })
         }
         // 계획 102-3: 보안 그룹. 옛 노드는 그 `folder` 칸을 풀지 못한다.

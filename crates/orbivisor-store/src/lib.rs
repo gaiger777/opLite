@@ -7,6 +7,8 @@ pub mod backend;
 pub mod bloom;
 pub mod crypto;
 #[cfg(any(test, feature = "fake-s3"))]
+pub mod fake_gateway;
+#[cfg(any(test, feature = "fake-s3"))]
 pub mod fake_s3;
 pub mod format;
 pub mod gc;

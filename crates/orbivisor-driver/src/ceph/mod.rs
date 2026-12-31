@@ -14,6 +14,7 @@ pub mod maintenance;
 pub mod policy;
 pub mod rgw;
 pub mod runner;
+mod s3_users;
 pub mod subvolume;
 
 pub use conf::{

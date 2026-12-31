@@ -13,6 +13,7 @@ NFS, LVM-thin, ZFS, Ceph 자동 구성과 RBD, 공유 LVM(iSCSI). 처음 보는 
 - [Ceph RBD 풀](#ceph-rbd-풀)
 - [CephFS](#cephfs계획-194-기능-ceph-fs)
 - [VM 공유 폴더](#vm-공유-폴더계획-194-기능-shared-folders)
+- [S3 버킷](#s3-버킷계획-195-기능-ceph-s3s3-buckets)
 - [공유 LVM(iSCSI·NVMe/TCP) 풀](#공유-lvmiscsinvmetcp-풀)
 
 ## 스토리지 풀과 NFS
@@ -900,6 +901,77 @@ orbivisorctl share snapshot create docs before-cleanup
 0~65535는 노드의 2000000000번부터로 옮겨지므로, 게스트의 root가 만든 파일도 노드의 root 것이 아니고 장치 파일은 만들 수 없다. QEMU는 그 소켓 경로에
 닿지 않는다. CephFS와 NFS는 파일마다 SELinux 라벨을 두지 않으므로 폴더 사이의 벽은 SELinux가 아니라 이 이름공간이다. 마이그레이션 때 다시 열지 못한
 파일의 이름은 그 노드의 저널에 남는다.
+
+## S3 버킷(계획 195, 기능 `ceph-s3`·`s3-buckets`)
+
+Orbivisor가 관리하는 Ceph 위에 **S3 호환 저장소**를 연다. 프로그램이 HTTPS와 접근 키만으로 파일(객체)을 넣고 꺼낸다. 버킷마다 크기 제한, 버전 관리,
+객체 잠금, 자동 삭제를 정하고, 프로그램마다 접근 키를 따로 준다.
+
+```bash
+# 1. 관리자: S3를 켠다. 객체 풀과 게이트웨이(여유 메모리가 많은 노드 둘)를 만든다. VM은 계속 돈다.
+orbivisorctl ceph s3 enable --host s3.example.com --address 10.0.0.50/24 --address 10.0.0.51/24
+orbivisorctl ceph s3 status                                    # 게이트웨이마다의 상태, 주소마다 답하는 노드, 인증서
+# 2. 버킷과 키
+orbivisorctl bucket create photos --quota 500G --versioning --old-versions-days 30
+orbivisorctl bucket key create photos web --out web.credentials        # 비밀은 이때 한 번뿐. --out이 없으면 화면에 한 번
+orbivisorctl bucket key create photos thumbs --access read-only --source 10.0.0.0/24 --expires-in 90
+orbivisorctl bucket connection photos --ca-file orbivisor-ca.pem       # 클라이언트에 적을 주소·리전·CA
+# 3. 쓰는 쪽
+AWS_SHARED_CREDENTIALS_FILE=web.credentials AWS_CA_BUNDLE=orbivisor-ca.pem \
+  aws --endpoint-url https://s3.example.com s3 cp photo.jpg s3://photos/
+```
+
+웹은 Ceph 화면의 **S3 게이트웨이**와 **스토리지 › 버킷**이다. 버킷 화면이 `aws`·`rclone`·환경 변수로 붙여 넣을 설정을 보인다.
+
+**이름과 주소.** DNS에 `s3.example.com`과 `*.s3.example.com`을 S3 주소로 적는다(뒤의 것은 `버킷.s3.example.com`으로 부르는 클라이언트에 필요하다).
+S3 주소는 게이트웨이가 답하는 노드에만 붙고, 답하지 않으면 몇 초 안에 다른 노드로 간다. 주소를 게이트웨이 수만큼 두면 부하가 나뉜다. 앞에 부하
+분산기를 두었으면 주소를 비운다. 인증서를 주지 않으면 클러스터 CA가 내고 저절로 갱신하므로, 클라이언트에 CA 인증서를 깔아야 한다. 올린 인증서와 ACME
+인증서도 쓸 수 있다(`--certificate`).
+
+**접근 키**
+
+- 키 하나는 **버킷 하나**에만 닿는다. 권한은 읽기·쓰기, 읽기 전용, 쓰기 전용 가운데 하나고, 만료와 허용 주소(CIDR 8개까지)를 둘 수 있다. 한 버킷에
+  50개까지다.
+- **비밀 키는 만들거나 교체한 직후 한 번만 보인다.** Orbivisor는 비밀을 저장하지 않는다. 잃으면 교체한다.
+- **교체.** `bucket key rotate photos web`은 새 비밀을 주고, 옛 키는 `web-old`로 24시간(`--overlap`, 0~168) 더 듣다가 저절로 없어진다. 그 안에 프로그램의
+  설정을 바꾼다.
+- 만료·허용 주소·비활성화는 게이트웨이가 스스로 지킨다. Orbivisor가 멈춰 있어도 만료된 키는 거절된다. 만료 7일 전에 경보
+  `default-bucket-key-expiring`이 울린다.
+- **접근 키를 추가할 수 있는 사람은 그 버킷의 내용을 읽을 수 있다.** 키의 권한은 `bucket.keys`, 버킷 만들기·수정·지우기는 `storage.allocate`(버킷이 든
+  스토리지 폴더), S3 켜기·끄기는 클러스터 관리자다.
+- 읽기·쓰기 키는 **옛 버전도 지울 수 있다**. 덮어쓰기와 삭제에서 되돌릴 자료를 지키려면 객체 잠금을 켜거나, 올리는 프로그램에 쓰기 전용 키를 준다.
+- 한 버킷의 읽기 권한이 있는 키는 다른 키가 올린 객체도 읽는다. 객체 ACL로 넘겨주는 것과 익명 접근은 모두 막는다.
+
+**데이터 보호**
+
+- **버전 관리**는 덮어쓰거나 지운 객체의 앞 버전을 남긴다. 앞 버전도 사용량에 든다. `--old-versions-days`로 오래된 것을 지운다.
+- **객체 잠금**(`--lock-days`)은 새 객체를 그 기간 동안 **아무도** 지우거나 바꾸지 못하게 한다. 관리자도 못 푼다. 버킷을 만들 때만 켤 수 있고 끌 수 없다.
+  기간을 바꾸면 그 뒤에 올린 객체부터 듣는다. 이런 버킷은 비어 있을 때만 지울 수 있다(**409** `bucket_locked`). 노드의 root가 Ceph의 풀째로 지우는 것은 막지
+  못한다.
+- **자동 삭제**는 하루에 한 번 돈다. 끝나지 않은 나눠 올리기는 늘 7일 뒤 지운다.
+- **이 클러스터의 백업을 이 클러스터의 버킷에 두지 않는다.** VM 디스크와 같은 Ceph라 Ceph를 잃으면 함께 잃는다. **다른 클러스터**의
+  [백업 저장소](backup.md)로는 알맞다.
+
+**크기 제한은 조금 넘을 수 있다.** 게이트웨이는 다른 게이트웨이로 방금 들어온 양을 바로 알지 못한다. 시험에서 게이트웨이 둘에 번갈아 쓰면 40 MiB 제한이
+76 MiB에서 멈췄다. 제한에 가까우면(90 %) 경보 `default-bucket-nearly-full`이 울린다. 사용량은 5분마다 읽는다.
+
+**손으로 바꾼 것은 되돌린다.** 답하는 게이트웨이 노드 하나가 10분마다 버킷의 정책·제한·버전 관리·자동 삭제가 Orbivisor에 적힌 것과 같은지 보고, 다르면
+되돌리고 감사에 `bucket.put-back`으로 남긴다.
+
+**보안에서 알아 둘 것**
+
+- 게이트웨이 하나를 빼앗기면 **모든 버킷**의 내용이 읽힌다. 같은 데몬이 모든 버킷을 맡기 때문이다. VM 디스크와 공유 폴더에는 닿지 못한다(게이트웨이의 키는 객체
+  풀에만 듣고, S3를 켤 때 VM의 RBD 키도 RBD 풀마다로 좁힌다. 그 전부터 켜져 있던 VM은 실시간 마이그레이션하거나 껐다 켜야 좁아진다).
+- 게이트웨이의 기록(`/var/log/ceph/ceph-client.rgw.*.log`)에는 요청마다 주소·키·경로가 남는다. **미리 서명한 주소(presigned URL)는 서명까지 남아** 만료 전에는
+  기록을 읽는 사람이 쓸 수 있다. 이런 주소의 유효 시간은 짧게 둔다. 기록은 노드의 root와 `ceph` 사용자만 읽는다.
+- HTTPS만 듣고(TLS 1.2 이상) Ceph의 관리 API와 Swift는 끈다. 방화벽은 S3 주소가 있는 인터페이스의 존에만 연다.
+- 허용 주소는 게이트웨이에 닿은 주소로 본다. 앞에 프록시나 부하 분산기를 두면 그 주소로 보인다(`X-Forwarded-For`는 믿지 않는다).
+
+**게이트웨이 돌보기.** `orbivisorctl ceph rgw add node3`·`ceph rgw remove node3`으로 더하고 뺀다. 하나만 남거나 주소를 맡을 노드가 없어지면 `--force`가 있어야
+한다. 유지보수로 비우는 노드의 주소는 먼저 다른 노드로 옮긴다. 설정을 바꾸면(`ceph s3 set`) 한 노드씩 다시 켜고, 첫 노드에서 실패하면(예: 새 포트를 다른
+프로그램이 쓴다) 옛 설정으로 되돌린다. 답하는 게이트웨이가 없으면 `default-s3-down`, 하나가 답하지 않으면 `default-s3-gateway-down`이 울린다.
+
+**하지 않는 것.** 공개(익명) 버킷과 정적 웹 사이트, 버킷 정책·CORS·이벤트 알림을 사용자가 정하기, STS·IAM 역할, Swift, 사이트 사이 복제.
 
 ## 공유 LVM(iSCSI·NVMe/TCP) 풀
 

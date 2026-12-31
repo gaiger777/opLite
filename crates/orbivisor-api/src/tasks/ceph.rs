@@ -1068,7 +1068,7 @@ impl Run<'_> {
         self.require_ready()?;
         self.stage("checking").await;
         let (_, _, health) = self.host.pg_clean().await.map_err(|e| e.to_string())?;
-        if health == "HEALTH_ERR" {
+        if health.stops_restart() {
             return Err("Ceph is in HEALTH_ERR; fix it before restarting the daemons".into());
         }
         let (_, nodes) = self

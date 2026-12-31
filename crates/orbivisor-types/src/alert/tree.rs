@@ -290,6 +290,7 @@ fn leaf_subjects(t: &TermRef<'_>) -> &'static [SubjectKind] {
             SubjectKind::Remote => &[SubjectKind::Remote],
             SubjectKind::Realm => &[SubjectKind::Realm],
             SubjectKind::SharedFolder => &[SubjectKind::SharedFolder],
+            SubjectKind::S3Bucket => &[SubjectKind::S3Bucket],
         },
     }
 }

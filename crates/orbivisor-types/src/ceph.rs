@@ -587,6 +587,20 @@ pub struct CephHealth {
     pub checks: Vec<CephHealthCheck>,
 }
 
+impl CephHealth {
+    /// 데몬을 차례로 다시 켜면 안 되는 상태인지: `HEALTH_ERR`이고, 그 까닭이 옛 키 종류(`AUTH_INSECURE_*`)만은 아니다. 그 검사는
+    /// 옛 Ceph를 19.2.9로 올린 뒤에 남는 설정 이야기라 데이터와 상관없는데, 막으면 업그레이드를 이어 갈 수 없다.
+    pub fn stops_restart(&self) -> bool {
+        let mut errors = self
+            .checks
+            .iter()
+            .filter(|c| c.severity == "HEALTH_ERR" && !c.muted)
+            .peekable();
+        self.status == "HEALTH_ERR"
+            && (errors.peek().is_none() || errors.any(|c| !c.code.starts_with("AUTH_INSECURE_")))
+    }
+}
+
 /// health 검사 하나(예: `TOO_FEW_OSDS`)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -1248,6 +1262,59 @@ pub enum CephAdminOp {
     MdsOkToStop { name: String },
     /// S3 버킷이 없는지 — 있으면 `ok: false`와 까닭(계획 195, 기능 `ceph-s3`)
     S3Empty,
+    /// 게이트웨이 사용자를 만든다(계획 195 2부 — 아래 모두 기능 `s3-buckets`). 키는 게이트웨이가 만들고 [`CephAdminReply::keys`]로 온다.
+    S3UserCreate { uid: String },
+    /// 게이트웨이 사용자의 키. 없는 사용자면 `ok: false`
+    S3UserKey { uid: String },
+    /// 게이트웨이 사용자를 켜거나 끈다. 없는 사용자를 끄는 것은 된 것으로 본다.
+    S3UserEnable { uid: String, on: bool },
+    /// 게이트웨이 사용자를 지운다. 없으면 된 것으로 본다.
+    S3UserRemove { uid: String },
+    /// 버킷의 크기(바이트)와 객체 수 제한. 둘 다 없으면 끈다.
+    S3BucketQuota {
+        bucket: String,
+        bytes: Option<u64>,
+        objects: Option<u64>,
+    },
+    /// Orbivisor가 만든 버킷들의 사용량([`CephAdminReply::buckets`])
+    S3Buckets,
+}
+
+impl CephAdminOp {
+    /// 객체 게이트웨이(계획 195)의 관리 명령인지
+    pub fn is_s3(&self) -> bool {
+        matches!(
+            self,
+            Self::S3Empty
+                | Self::S3UserCreate { .. }
+                | Self::S3UserKey { .. }
+                | Self::S3UserEnable { .. }
+                | Self::S3UserRemove { .. }
+                | Self::S3BucketQuota { .. }
+                | Self::S3Buckets
+        )
+    }
+}
+
+/// 게이트웨이 사용자의 키. 노드 사이 RPC의 답과 메모리에만 있다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3Keys {
+    pub access_key: String,
+    pub secret_key: crate::secret::Secret,
+}
+
+/// Ceph가 아는 버킷 하나
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3BucketUsage {
+    pub name: String,
+    /// 옛 버전과 끝나지 않은 나눠 올리기까지 센 크기
+    pub bytes: u64,
+    pub objects: u64,
+    /// 켜진 제한
+    #[serde(default)]
+    pub quota_bytes: Option<u64>,
+    #[serde(default)]
+    pub quota_objects: Option<u64>,
 }
 
 /// `POST /ceph/restart`의 본문(계획 130-3)
@@ -1280,6 +1347,10 @@ pub struct CephAdminReply {
     pub ok: bool,
     #[serde(default)]
     pub detail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keys: Option<S3Keys>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buckets: Vec<S3BucketUsage>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -1290,6 +1361,31 @@ fn is_false(b: &bool) -> bool {
 mod tests {
     use super::*;
     use crate::node::{InterfaceKind, NodeInterface, NodeSpec, NodeStatus};
+
+    /// 옛 키 종류의 검사만 남은 HEALTH_ERR은 차례 재시작을 막지 않는다. 다른 오류가 하나라도 있거나 까닭을 모르면 막는다.
+    #[test]
+    fn old_key_types_alone_do_not_stop_a_restart() {
+        let health = |status: &str, checks: &[(&str, &str, bool)]| CephHealth {
+            status: status.into(),
+            checks: checks
+                .iter()
+                .map(|(code, severity, muted)| CephHealthCheck {
+                    code: (*code).into(),
+                    severity: (*severity).into(),
+                    muted: *muted,
+                    ..Default::default()
+                })
+                .collect(),
+        };
+        let old = ("AUTH_INSECURE_SERVICE_TICKETS", "HEALTH_ERR", false);
+        let warning = ("OSD_NEARFULL", "HEALTH_WARN", false);
+        let full = ("OSD_FULL", "HEALTH_ERR", false);
+        assert!(!health("HEALTH_ERR", &[old, warning]).stops_restart());
+        assert!(health("HEALTH_ERR", &[old, full]).stops_restart());
+        assert!(health("HEALTH_ERR", &[full]).stops_restart());
+        assert!(health("HEALTH_ERR", &[]).stops_restart());
+        assert!(!health("HEALTH_WARN", &[warning]).stops_restart());
+    }
 
     /// Ceph 문서의 키 예
     const DOC_KEY: &str = "AQBHCbtT6APDHhAA5W00cBchwkQjh3dkKsyPjw==";

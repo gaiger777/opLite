@@ -69,10 +69,12 @@ pub enum ManifestKind {
     TlsCertificate,
     /// 공유 폴더(계획 194)
     SharedFolder,
+    /// S3 버킷(계획 195 — 접근 키는 비밀을 한 번만 돌려주므로 싣지 않는다)
+    S3Bucket,
 }
 
 impl ManifestKind {
-    pub const ALL: [ManifestKind; 32] = [
+    pub const ALL: [ManifestKind; 33] = [
         Self::Vm,
         Self::Volume,
         Self::Network,
@@ -105,6 +107,7 @@ impl ManifestKind {
         Self::NetworkZone,
         Self::TlsCertificate,
         Self::SharedFolder,
+        Self::S3Bucket,
     ];
 
     /// 저장소 종류
@@ -142,6 +145,7 @@ impl ManifestKind {
             Self::NetworkZone => Kind::NetworkZone,
             Self::TlsCertificate => Kind::TlsCertificate,
             Self::SharedFolder => Kind::SharedFolder,
+            Self::S3Bucket => Kind::S3Bucket,
         }
     }
 
@@ -185,6 +189,7 @@ impl ManifestKind {
             Self::NetworkZone => "NetworkZone",
             Self::TlsCertificate => "TlsCertificate",
             Self::SharedFolder => "SharedFolder",
+            Self::S3Bucket => "S3Bucket",
         }
     }
 
@@ -192,7 +197,7 @@ impl ManifestKind {
     pub fn holds_data(self) -> bool {
         matches!(
             self,
-            Self::Vm | Self::Volume | Self::SharedFolder | Self::BackupStore
+            Self::Vm | Self::Volume | Self::SharedFolder | Self::S3Bucket | Self::BackupStore
         )
     }
 }
@@ -456,7 +461,7 @@ mod tests {
             .into_iter()
             .map(ManifestKind::kind)
             .collect();
-        assert_eq!(kinds.len(), 32);
+        assert_eq!(kinds.len(), 33);
         for m in ManifestKind::ALL {
             assert_eq!(ManifestKind::from_kind(m.kind()), Some(m));
             assert_eq!(serde_json::to_value(m).unwrap(), m.as_str());

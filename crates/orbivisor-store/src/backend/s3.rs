@@ -5,6 +5,7 @@
 //! `DeleteObjectVersion`은 쓰지 않는다). 5xx·`SlowDown`·429·연결 오류·시간 넘김은 지수 대기(0.2초부터 30초까지)로 60초 동안
 //! 다시 하고, 4xx는 곧바로 실패한다.
 
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -15,9 +16,11 @@ use hyper::client::conn::http1::SendRequest;
 use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::TokioIo;
 use orbivisor_types::backup_store::S3Target;
-use rustls::{ClientConfig, RootCertStore};
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::WebPkiSupportedAlgorithms;
+use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
 use rustls_pki_types::pem::PemObject;
-use rustls_pki_types::{CertificateDer, ServerName};
+use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::Semaphore;
@@ -141,11 +144,76 @@ fn tls_config(ca_pem: Option<&str>) -> Result<Arc<ClientConfig>, StoreError> {
     Ok(Arc::new(config))
 }
 
+/// 서버의 끝 인증서가 이것과 꼭 같아야 한다.
+#[derive(Debug)]
+struct PinnedCert {
+    cert: CertificateDer<'static>,
+    algorithms: WebPkiSupportedAlgorithms,
+}
+
+impl ServerCertVerifier for PinnedCert {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        if *end_entity == self.cert {
+            return Ok(ServerCertVerified::assertion());
+        }
+        Err(rustls::Error::InvalidCertificate(
+            rustls::CertificateError::ApplicationVerificationFailure,
+        ))
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.algorithms)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.algorithms.supported_schemes()
+    }
+}
+
+fn pinned_config(cert_pem: &str) -> Result<Arc<ClientConfig>, StoreError> {
+    let cert = CertificateDer::from_pem_slice(cert_pem.as_bytes())
+        .map_err(|e| StoreError::Invalid(format!("invalid certificate: {e}")))?;
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let pinned = PinnedCert {
+        cert,
+        algorithms: provider.signature_verification_algorithms,
+    };
+    let mut config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| StoreError::Invalid(e.to_string()))?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(pinned))
+        .with_no_client_auth();
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(Arc::new(config))
+}
+
 /// 요청 하나의 결과
-struct Reply {
-    status: StatusCode,
+pub(super) struct Reply {
+    pub status: StatusCode,
     headers: hyper::HeaderMap,
-    body: Bytes,
+    pub body: Bytes,
 }
 
 /// 다시 할 만한 실패인가
@@ -166,6 +234,9 @@ pub struct S3Backend {
     streams: Semaphore,
     max_streams: usize,
     retry_budget: Duration,
+    request_timeout: Duration,
+    /// 이름 대신 이 주소에 잇는다(이 노드의 게이트웨이).
+    connect_to: Option<IpAddr>,
 }
 
 impl std::fmt::Debug for S3Backend {
@@ -182,10 +253,19 @@ impl S3Backend {
     pub fn new(target: &S3Target, max_streams: u8) -> Result<S3Backend, StoreError> {
         let endpoint = parse_endpoint(target)?;
         let tls = if endpoint.https {
-            Some(TlsConnector::from(tls_config(target.ca_pem.as_deref())?))
+            Some(tls_config(target.ca_pem.as_deref())?)
         } else {
             None
         };
+        Self::build(target, endpoint, tls, max_streams)
+    }
+
+    fn build(
+        target: &S3Target,
+        endpoint: Endpoint,
+        tls: Option<Arc<ClientConfig>>,
+        max_streams: u8,
+    ) -> Result<S3Backend, StoreError> {
         let n = max_streams.clamp(1, orbivisor_types::backup_store::MAX_STREAMS) as usize;
         Ok(S3Backend {
             endpoint,
@@ -194,12 +274,29 @@ impl S3Backend {
             prefix: store_prefix(target),
             access_key_id: target.access_key_id.clone(),
             secret_access_key: target.secret_access_key.clone(),
-            tls,
+            tls: tls.map(TlsConnector::from),
             idle: Mutex::new(Vec::new()),
             streams: Semaphore::new(n),
             max_streams: n,
             retry_budget: RETRY_BUDGET,
+            request_timeout: REQUEST_TIMEOUT,
+            connect_to: None,
         })
+    }
+
+    /// 이 노드의 게이트웨이: `target`의 이름이 아니라 127.0.0.1에 잇고, 인증서가 `cert_pem`의 첫 인증서와 꼭 같은지 본다. 요청 하나를
+    /// `limit`까지 기다린다.
+    pub(super) fn local(
+        target: &S3Target,
+        cert_pem: &str,
+        limit: Duration,
+    ) -> Result<S3Backend, StoreError> {
+        let tls = Some(pinned_config(cert_pem)?);
+        let mut s3 = Self::build(target, parse_endpoint(target)?, tls, 1)?;
+        s3.request_timeout = limit;
+        s3.retry_budget = limit;
+        s3.connect_to = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
+        Ok(s3)
     }
 
     /// 다시 하기 시간(시험은 짧게)
@@ -213,7 +310,11 @@ impl S3Backend {
     }
 
     async fn connect(&self) -> Result<SendRequest<Body>, Attempt> {
-        let addr = (self.endpoint.host.as_str(), self.endpoint.port);
+        let host = match self.connect_to {
+            Some(ip) => ip.to_string(),
+            None => self.endpoint.host.clone(),
+        };
+        let addr = (host, self.endpoint.port);
         let tcp = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(addr))
             .await
             .map_err(|_| Attempt::Retry("timed out connecting".into()))?
@@ -325,7 +426,7 @@ impl S3Backend {
         {
             req = req.header(k.as_str(), v.as_str());
         }
-        if method == Method::PUT {
+        if method == Method::PUT || method == Method::POST {
             req = req.header("content-length", body.len());
             // 객체 잠금 기본 보존이 있는 버킷은 올리기에 `Content-MD5`(또는 체크섬)를 요구한다(리뷰 1 I5). 복사는 본문이 없다.
             if !extra.iter().any(|(k, _)| k == "x-amz-copy-source") {
@@ -371,7 +472,7 @@ impl S3Backend {
                 body,
             })
         };
-        let reply = tokio::time::timeout(REQUEST_TIMEOUT, exchange)
+        let reply = tokio::time::timeout(self.request_timeout, exchange)
             .await
             .map_err(|_| Attempt::Retry("timed out".into()))??;
         let s = reply.status;
@@ -385,7 +486,7 @@ impl S3Backend {
     }
 
     /// 다시 하기를 포함해 보낸다. 2xx가 아닌 4xx도 그대로 돌려준다(연산마다 뜻이 다르다).
-    async fn request(
+    pub(super) async fn request(
         &self,
         method: Method,
         path: &str,
@@ -475,7 +576,7 @@ fn body_is_error(b: &[u8]) -> bool {
     std::str::from_utf8(head).is_ok_and(|s| s.contains("<Error>"))
 }
 
-fn error_code(b: &[u8]) -> Option<String> {
+pub(super) fn error_code(b: &[u8]) -> Option<String> {
     let s = std::str::from_utf8(b).ok()?;
     let doc = roxmltree::Document::parse(s).ok()?;
     let root = doc.root_element();
@@ -484,7 +585,7 @@ fn error_code(b: &[u8]) -> Option<String> {
 }
 
 /// 오류 응답의 `Code: Message`(XML이 아니면 상태 이름)
-fn error_text(r: &Reply) -> String {
+pub(super) fn error_text(r: &Reply) -> String {
     let parsed = std::str::from_utf8(&r.body)
         .ok()
         .and_then(|s| roxmltree::Document::parse(s).ok())
@@ -516,7 +617,7 @@ fn child_node<'a, 'i>(
         .find(|n| n.is_element() && n.tag_name().name() == name)
 }
 
-fn child_text(node: roxmltree::Node<'_, '_>, name: &str) -> Option<String> {
+pub(crate) fn child_text(node: roxmltree::Node<'_, '_>, name: &str) -> Option<String> {
     node.children()
         .find(|n| n.is_element() && n.tag_name().name() == name)
         .map(|n| n.text().unwrap_or("").to_string())

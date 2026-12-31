@@ -133,7 +133,9 @@ fn fields(kind: Kind) -> &'static [Field] {
         | Kind::UserPrefs
         | Kind::CaRequest
         | Kind::ScimGroup
-        | Kind::SharedFolder => &[],
+        | Kind::SharedFolder
+        // 비밀 키는 만들 때 한 번 보이고 저장하지 않는다.
+        | Kind::S3Bucket => &[],
     }
 }
 

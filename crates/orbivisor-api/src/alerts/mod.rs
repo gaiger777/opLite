@@ -208,6 +208,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_ceph_s3() {
         require_feature(&state.cluster, orbivisor_types::node::CEPH_S3)?;
     }
+    // 버킷 조건(계획 195 2부)도 옛 노드가 풀지 못한다.
+    if spec.condition.is_bucket() {
+        require_feature(&state.cluster, orbivisor_types::node::S3_BUCKETS)?;
+    }
     // 공유 폴더 조건(계획 194 2부)도 옛 노드가 풀지 못한다.
     if spec.condition.is_share() {
         require_feature(&state.cluster, orbivisor_types::node::SHARED_FOLDERS)?;
@@ -1108,6 +1112,19 @@ pub(crate) fn subject_owner(
                 folder: p.spec.folder,
             })
         }
+        SubjectKind::S3Bucket => id
+            .and_then(|id| {
+                state
+                    .cluster
+                    .get::<orbivisor_types::bucket::BucketSpec>(id)
+                    .ok()
+                    .flatten()
+            })
+            .map(|b| AuthzTarget::Object {
+                kind: orbivisor_types::resource::Kind::S3Bucket,
+                id: b.id,
+                folder: b.spec.folder,
+            }),
         SubjectKind::SharedFolder => id
             .and_then(|id| {
                 state

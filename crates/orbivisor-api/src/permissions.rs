@@ -412,6 +412,13 @@ pub(crate) async fn drop_orphans(cluster: &Cluster) -> usize {
         );
         objects.extend(
             cluster
+                .list::<orbivisor_types::bucket::BucketSpec>()?
+                .1
+                .iter()
+                .map(|b| (Kind::S3Bucket, b.id)),
+        );
+        objects.extend(
+            cluster
                 .list::<orbivisor_types::security_group::SecurityGroupSpec>()?
                 .1
                 .iter()
@@ -651,6 +658,10 @@ fn grant_target(state: &AppState, target: &GrantTarget) -> Result<Option<AuthzTa
                     .cluster
                     .get::<orbivisor_types::share::ShareSpec>(id)?
                     .map(|s| s.spec.folder),
+                Kind::S3Bucket => state
+                    .cluster
+                    .get::<orbivisor_types::bucket::BucketSpec>(id)?
+                    .map(|b| b.spec.folder),
                 Kind::NetworkMigration => state
                     .cluster
                     .get::<orbivisor_types::network_migration::NetworkMigrationSpec>(id)?
@@ -775,6 +786,10 @@ fn parse_grant_target(s: &str) -> Result<GrantTarget, ApiError> {
         },
         "shared-folder" => GrantTarget::Object {
             kind: Kind::SharedFolder,
+            id,
+        },
+        "s3-bucket" => GrantTarget::Object {
+            kind: Kind::S3Bucket,
             id,
         },
         _ => return Err(ApiError::bad_request(format!("bad target {s:?}"))),
@@ -1331,6 +1346,7 @@ fn object_target(
         "network-migration" => crate::authz_routes::Obj::NetworkMigration,
         "tls-certificate" => crate::authz_routes::Obj::TlsCertificate,
         "shared-folder" => crate::authz_routes::Obj::SharedFolder,
+        "s3-bucket" => crate::authz_routes::Obj::S3Bucket,
         "node" => crate::authz_routes::Obj::Node,
         "node-group" => crate::authz_routes::Obj::NodeGroup,
         "security-group" => crate::authz_routes::Obj::SecurityGroup,

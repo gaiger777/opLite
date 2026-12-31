@@ -325,6 +325,7 @@ struct Services {
     /// 리더가 이미 있는 네트워크의 영역을 만든다(계획 107).
     zones: orbivisor_api::ZoneKeeper,
     shares: orbivisor_api::ShareKeeper,
+    buckets: orbivisor_api::BucketKeeper,
     wire_keeper: orbivisor_api::WireKeeper,
     ip_transitions: orbivisor_api::IpTransitionKeeper,
     /// 리더가 노드 그룹 멤버·GPU 풀 상태를 셈한다(계획 94).
@@ -452,6 +453,7 @@ impl Services {
         self.sdn_auto.shutdown().await;
         self.zones.shutdown().await;
         self.shares.shutdown().await;
+        self.buckets.shutdown().await;
         self.wire_keeper.shutdown().await;
         self.ip_transitions.shutdown().await;
         self.gpu_status.shutdown().await;
@@ -1977,6 +1979,7 @@ impl Member {
         });
         let ceph = on(&rt.work, || CephAgent::spawn(cluster.clone(), node, ceph));
         let s3_health = s3.health().clone();
+        let bucket_gateway = s3.clone();
         let s3 = on(&rt.core, || S3Agent::spawn(s3));
         let sdn = on(&rt.work, || {
             SdnAgent::spawn(cluster.clone(), ovn, sdn_report, config.sdn.refresh())
@@ -2032,6 +2035,14 @@ impl Member {
                 state.clone(),
                 storage.clone(),
                 orbivisor_api::SHARE_KEEPER_INTERVAL,
+            )
+        });
+        // S3 버킷: 게이트웨이 한 곳이 쓰는 크기를 읽고 손으로 바꾼 것을 스펙대로 되돌린다(계획 195 2부).
+        let buckets = on(&rt.work, || {
+            orbivisor_api::BucketKeeper::spawn(
+                state.clone(),
+                bucket_gateway,
+                orbivisor_api::BUCKET_KEEPER_INTERVAL,
             )
         });
         // 노드 간 암호화: 모든 노드가 단계를 마치면 리더가 다음 단계로 옮긴다(계획 182 §4).
@@ -2213,6 +2224,7 @@ impl Member {
                 sdn_auto,
                 zones,
                 shares,
+                buckets,
                 wire_keeper,
                 ip_transitions,
                 gpu_status,

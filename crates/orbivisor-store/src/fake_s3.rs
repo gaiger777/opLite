@@ -27,6 +27,7 @@ use orbivisor_types::backup_store::{BucketVersioning, ObjectLockMode, S3Target};
 
 use crate::backend::md5;
 use crate::backend::mem::MemBackend;
+use crate::backend::s3_admin::{percent_decode, xml_escape};
 use crate::backend::sigv4::{self, SignInput};
 use crate::backend::{Backend, parse_version_token, version_token};
 
@@ -194,7 +195,7 @@ impl FakeS3 {
     }
 }
 
-fn s3_error(status: StatusCode, code: &str, msg: &str) -> Response {
+pub(crate) fn s3_error(status: StatusCode, code: &str, msg: &str) -> Response {
     let body = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>{code}</Code><Message>{}</Message></Error>",
         xml_escape(msg)
@@ -202,31 +203,7 @@ fn s3_error(status: StatusCode, code: &str, msg: &str) -> Response {
     (status, [("content-type", "application/xml")], body).into_response()
 }
 
-fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-}
-
-fn percent_decode(s: &str) -> Option<String> {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' {
-            let h = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
-            out.push(u8::from_str_radix(h, 16).ok()?);
-            i += 3;
-        } else {
-            out.push(b[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
-}
-
-fn parse_query(q: &str) -> Option<Vec<(String, String)>> {
+pub(crate) fn parse_query(q: &str) -> Option<Vec<(String, String)>> {
     q.split('&')
         .filter(|p| !p.is_empty())
         .map(|p| {
@@ -269,8 +246,8 @@ fn iso8601(unix: u64) -> String {
 }
 
 /// SigV4 확인. 틀리면 403 응답.
-fn check_signature(
-    sh: &Shared,
+pub(crate) fn check_signature(
+    (access_key_id, secret): (&str, &str),
     method: &Method,
     path: &str,
     query: &[(String, String)],
@@ -282,7 +259,7 @@ fn check_signature(
     let auth = h("authorization")
         .and_then(sigv4::parse_authorization)
         .ok_or_else(|| deny("AccessDenied", "missing or malformed authorization"))?;
-    if auth.access_key_id != sh.access_key_id {
+    if auth.access_key_id != access_key_id {
         return Err(deny("InvalidAccessKeyId", "unknown access key"));
     }
     let payload_hash = h("x-amz-content-sha256")
@@ -314,7 +291,7 @@ fn check_signature(
             region: &auth.region,
             service: &auth.service,
         },
-        &sh.secret,
+        secret,
     );
     if sig != auth.signature || !amz_date.starts_with(&auth.date) {
         return Err(deny("SignatureDoesNotMatch", "signature does not match"));
@@ -357,7 +334,14 @@ async fn handle(State(sh): State<Arc<Shared>>, req: Request) -> Response {
     let Some(query) = parse_query(parts.uri.query().unwrap_or("")) else {
         return s3_error(StatusCode::BAD_REQUEST, "InvalidArgument", "query");
     };
-    if let Err(r) = check_signature(&sh, &parts.method, &path, &query, &parts.headers, &body) {
+    if let Err(r) = check_signature(
+        (&sh.access_key_id, &sh.secret),
+        &parts.method,
+        &path,
+        &query,
+        &parts.headers,
+        &body,
+    ) {
         return *r;
     }
     let Some(decoded) = percent_decode(&path) else {

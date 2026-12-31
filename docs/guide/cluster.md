@@ -1921,6 +1921,8 @@ Severity: warning
 | `default-share-failed` | `share_failed`(켜진 VM의 공유 폴더를 잇는 서비스가 끝남 — VM을 껐다 켜야 돌아옴) | critical | 0 |
 | `default-s3-down` | `s3_down`(응답하는 [S3 게이트웨이](storage.md)가 없음 — 모든 버킷이 멈춤. 꺼진 노드의 게이트웨이도 응답하지 않는 것으로 보고, S3 주소가 있으면 유지 보수 중인 노드의 것도 그렇게 본다. S3를 켜지 않았으면 울리지 않음) | critical | 60초 |
 | `default-s3-gateway-down` | `s3_gateway_down`(응답하지 않는 S3 게이트웨이가 있는 노드 — 유지 보수 중인 노드는 울리지 않음) | warning | 300초 |
+| `default-bucket-nearly-full` | `bucket_nearly_full`([버킷](storage.md)이 크기나 객체 수 제한의 90 %를 넘음 — 꽉 차면 올릴 수 없음. 제한이 있는 버킷이 없으면 울리지 않음) | warning | 0 |
+| `default-bucket-key-expiring` | `bucket_key_expiring`(버킷의 [접근 키](storage.md)가 7일 안에 만료됨 — 끈 키와 교체로 물러나는 키는 울리지 않음) | warning | 0 |
 | `default-realm-credential-expiring` | `realm_credential_expiring`(영역의 SAML 서명 인증서나 SCIM 토큰이 모두 30일 안에 만료됨 — [접근과 보안](access.md#ssosaml과-프로비저닝scim-계획-193-기능-saml-scim), 그런 영역이 없으면 울리지 않음) | warning | 0 |
 | `default-vm-memory-refault` | `vm_metric`(`mem_refault` > 10 MiB/초 — [되찾은 메모리](capacity.md#메모리-회수)를 VM이 계속 다시 읽음) | warning | 300초 |
 | `default-node-memory-low` | `node_metric`(`mem_percent` > 93 — 메모리 회수로도 여유가 모자람) | critical | 60초 |

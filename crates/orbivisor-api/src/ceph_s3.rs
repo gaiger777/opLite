@@ -12,6 +12,7 @@ use axum::http::StatusCode;
 use orbivisor_cluster::Cluster;
 use orbivisor_driver::{VipAddress, on_link};
 use orbivisor_types::acme::{CertificateInstall, CertificateSpec};
+use orbivisor_types::bucket::BucketSpec;
 use orbivisor_types::ceph::{
     CEPH_NAME, CephAdminOp, CephCluster, CephNodeRequest, CephPoolPolicy, CephRemoveQuery,
     CephSpec, node_has_ip,
@@ -639,6 +640,17 @@ pub async fn set_s3(
 
 /// 버킷이 있으면 409 `ceph_s3_buckets`, 물을 수 없으면 503 `ceph_unreachable`
 async fn refuse_buckets(state: &AppState, ceph: &CephCluster) -> Result<(), ApiError> {
+    // 만들지 못한 버킷은 Ceph에 없고 Raft에만 있다. S3를 끄면 지울 길이 없어진다.
+    let (_, buckets) = state.cluster.list::<BucketSpec>()?;
+    if !buckets.is_empty() {
+        return Err(ApiError::conflict(
+            "ceph_s3_buckets",
+            format!(
+                "there are still {} S3 buckets; delete them first",
+                buckets.len()
+            ),
+        ));
+    }
     let (host, peers) = (state.ceph.as_deref(), state.peers.as_deref());
     let op = CephAdminOp::S3Empty;
     let reply = run_admin(&state.cluster, state.node, host, peers, ceph, &op).await;

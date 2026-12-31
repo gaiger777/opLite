@@ -146,11 +146,13 @@ pub enum Kind {
     ScimGroup,
     /// VM에 붙이는 공유 폴더(계획 194)
     SharedFolder,
+    /// S3 버킷과 접근 키(계획 195)
+    S3Bucket,
 }
 
 impl Kind {
     /// 모든 종류(선언 순서). 종류마다 도는 시험과 권한 표가 쓴다.
-    pub const ALL: [Kind; 73] = [
+    pub const ALL: [Kind; 74] = [
         Kind::Vm,
         Kind::StoragePool,
         Kind::Volume,
@@ -224,6 +226,7 @@ impl Kind {
         Kind::TlsCertificate,
         Kind::ScimGroup,
         Kind::SharedFolder,
+        Kind::S3Bucket,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -300,6 +303,7 @@ impl Kind {
             Kind::TlsCertificate => "tls-certificate",
             Kind::ScimGroup => "scim-group",
             Kind::SharedFolder => "shared-folder",
+            Kind::S3Bucket => "s3-bucket",
             Kind::StateBackup => "state-backup",
         }
     }
@@ -350,6 +354,7 @@ impl Kind {
             | Kind::RecoveryPlan
             | Kind::PortMirror
             | Kind::SharedFolder
+            | Kind::S3Bucket
             | Kind::User => true,
             Kind::Node
             | Kind::Task
@@ -542,7 +547,7 @@ mod tests {
         assert_eq!(set.len(), Kind::ALL.len());
         assert_eq!(
             Kind::ALL.last().map(|k| k.as_str()),
-            Some("shared-folder"),
+            Some("s3-bucket"),
             "새 종류는 ALL 끝에도 더한다"
         );
         assert_eq!(Kind::parse("apply-set"), Some(Kind::ApplySet));
@@ -558,7 +563,7 @@ mod tests {
             .filter(|k| k.history_tracked())
             .map(Kind::as_str)
             .collect();
-        assert_eq!(tracked.len(), 41, "{tracked:?}");
+        assert_eq!(tracked.len(), 42, "{tracked:?}");
         for k in [
             "task",
             "session",

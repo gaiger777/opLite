@@ -19,6 +19,7 @@ use orbivisor_cluster::types::RawResource;
 use orbivisor_cluster::watch::{Watch, WatchEvent};
 use orbivisor_types::authz::Privilege;
 use orbivisor_types::authz_eval::{AuthzTarget, object_target};
+use orbivisor_types::bucket::{BucketSpec, BucketStatus};
 use orbivisor_types::fleet::{
     FleetInventory, INVENTORY_MAX_BYTES, INVENTORY_MAX_ROWS, InventoryKind, InventoryRow,
 };
@@ -44,7 +45,7 @@ use crate::error::{ApiError, Json, Query};
 use crate::state::AppState;
 
 /// 인벤토리에 드는 종류(폴더에 들고 화면이 옮기는 것)
-pub(crate) const MEMBER_KINDS: [Kind; 10] = [
+pub(crate) const MEMBER_KINDS: [Kind; 11] = [
     Kind::Vm,
     Kind::Network,
     Kind::Router,
@@ -57,6 +58,8 @@ pub(crate) const MEMBER_KINDS: [Kind; 10] = [
     Kind::SecurityGroup,
     // 계획 194 2부
     Kind::SharedFolder,
+    // 계획 195 2부
+    Kind::S3Bucket,
 ];
 
 /// 공용 자리(계획 102-4): 어느 폴더에도 들지 않은(보는 사람에게 — 볼 수 없는 폴더에 든 것 포함) 모든 종류의 자원
@@ -327,6 +330,15 @@ fn entry_of(kind: Kind, raw: &RawResource) -> Option<Entry> {
             let (spec, status): (ShareSpec, ShareStatus) = typed(raw)?;
             let summary = InventorySummary {
                 kind: Some(spec.pool),
+                used_bytes: status.used_bytes,
+                capacity_bytes: spec.quota_bytes,
+                ..InventorySummary::default()
+            };
+            (spec.folder, summary)
+        }
+        Kind::S3Bucket => {
+            let (spec, status): (BucketSpec, BucketStatus) = typed(raw)?;
+            let summary = InventorySummary {
                 used_bytes: status.used_bytes,
                 capacity_bytes: spec.quota_bytes,
                 ..InventorySummary::default()
@@ -712,6 +724,9 @@ pub struct InventoryCounts {
     #[serde(default, skip_serializing_if = "is_zero")]
     #[schema(default)]
     pub shared_folder: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[schema(default)]
+    pub s3_bucket: u64,
     /// 하위 폴더(`direct`는 자식, `subtree`는 자손 전부)
     #[serde(default, skip_serializing_if = "is_zero")]
     #[schema(default)]
@@ -735,6 +750,7 @@ impl InventoryCounts {
             Kind::NodeGroup => &mut self.node_group,
             Kind::SecurityGroup => &mut self.security_group,
             Kind::SharedFolder => &mut self.shared_folder,
+            Kind::S3Bucket => &mut self.s3_bucket,
             _ => &mut self.storage_pool,
         };
         *slot += 1;
@@ -752,6 +768,7 @@ impl InventoryCounts {
         self.node_group += o.node_group;
         self.security_group += o.security_group;
         self.shared_folder += o.shared_folder;
+        self.s3_bucket += o.s3_bucket;
         self.folder += o.folder;
     }
 

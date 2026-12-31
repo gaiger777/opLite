@@ -153,6 +153,9 @@ privileges! {
     /// VM에 공유 폴더 붙이기(계획 194 — 공유 폴더의 스토리지 폴더에 걸림, 폴더 상속). 만들기·바꾸기·지우기는 볼륨처럼 `storage.allocate`다.
     /// operator에 있다. 떼기는 `vm.config`다.
     ShareUse = "share.use",
+    /// S3 버킷의 접근 키 만들기·교체·끄기·지우기(계획 195 — 버킷의 스토리지 폴더에 걸림, 폴더 상속). 키를 만들 수 있으면 버킷의 내용을 읽을 수
+    /// 있다. 버킷 만들기·바꾸기·지우기는 볼륨처럼 `storage.allocate`다. operator에 있다.
+    BucketKeys = "bucket.keys",
 }
 
 impl Privilege {
@@ -321,6 +324,7 @@ pub fn builtin_privileges(role: Role) -> PrivSet {
                     NetworkFlows,
                     GpuUse,
                     ShareUse,
+                    BucketKeys,
                 ]
                 .into_iter()
                 .collect()
@@ -389,6 +393,7 @@ pub fn kind_privilege(action: Action, kind: Kind) -> Privilege {
             | Kind::SecurityGroup
             | Kind::StoragePool
             | Kind::SharedFolder
+            | Kind::S3Bucket
             | Kind::BackupStore
             | Kind::Task
             | Kind::Folder
@@ -402,7 +407,9 @@ pub fn kind_privilege(action: Action, kind: Kind) -> Privilege {
         Action::Write => match kind {
             Kind::Vm => VmConfig,
             Kind::VmImport => VmCreate,
-            Kind::Volume | Kind::VolumeSnapshot | Kind::SharedFolder => StorageAllocate,
+            Kind::Volume | Kind::VolumeSnapshot | Kind::SharedFolder | Kind::S3Bucket => {
+                StorageAllocate
+            }
             Kind::Backup => BackupCreate,
             // 계획 108: 복구 시험 만들기·지우기는 백업 복원과 같다.
             Kind::RecoveryCheck => BackupRestore,
@@ -424,7 +431,9 @@ pub fn kind_privilege(action: Action, kind: Kind) -> Privilege {
         Action::Operate => match kind {
             Kind::Vm => VmPower,
             Kind::VmImport => VmCreate,
-            Kind::Volume | Kind::VolumeSnapshot | Kind::SharedFolder => StorageAllocate,
+            Kind::Volume | Kind::VolumeSnapshot | Kind::SharedFolder | Kind::S3Bucket => {
+                StorageAllocate
+            }
             Kind::Backup | Kind::RecoveryCheck => BackupRestore,
             Kind::BackupJob => BackupJob,
             Kind::BackupStore => StorageConfig,
@@ -735,7 +744,7 @@ mod tests {
 
     #[test]
     fn privilege_names_round_trip() {
-        assert_eq!(Privilege::ALL.len(), 41);
+        assert_eq!(Privilege::ALL.len(), 42);
         // 계획 69·72·78: 새 권한은 목록 끝(비트 순서 유지)
         assert_eq!(Privilege::ALL[26], Privilege::BackupFileRestore);
         assert_eq!(Privilege::BackupFileRestore.as_str(), "backup.file_restore");
@@ -766,6 +775,9 @@ mod tests {
         // 계획 194
         assert_eq!(Privilege::ALL[40], Privilege::ShareUse);
         assert_eq!(Privilege::ShareUse.as_str(), "share.use");
+        // 계획 195
+        assert_eq!(Privilege::ALL[41], Privilege::BucketKeys);
+        assert_eq!(Privilege::BucketKeys.as_str(), "bucket.keys");
         assert!(Privilege::ALL.len() <= 64);
         for (i, p) in Privilege::ALL.iter().enumerate() {
             assert_eq!(*p as usize, i);
@@ -951,13 +963,14 @@ mod tests {
                 Action::Read => !account,
                 // 계획 88: 볼륨 스냅샷은 볼륨처럼 `storage.allocate`(새 종류 — 옛 규칙에 없던 것)
                 // 계획 108: 복구 시험은 백업 복원처럼 `backup.restore`(새 종류)
-                // 계획 194: 공유 폴더는 볼륨처럼 `storage.allocate`(새 종류)
+                // 계획 194·195: 공유 폴더와 S3 버킷은 볼륨처럼 `storage.allocate`(새 종류)
                 Action::Write | Action::Operate => matches!(
                     kind,
                     Kind::Vm
                         | Kind::Volume
                         | Kind::VolumeSnapshot
                         | Kind::SharedFolder
+                        | Kind::S3Bucket
                         | Kind::Backup
                         | Kind::RecoveryCheck
                         | Kind::BackupJob

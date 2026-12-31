@@ -171,9 +171,10 @@ impl FolderUsage {
     }
 
     /// VM이 아닌 리소스 하나의 몫(상태 머신이 보는 JSON): 네트워크 쪽은 [`FolderUsage::of_network_member`](부하 분산기의 바깥 VIP는
-    /// 스펙의 `external`이 있는지로 본다), 공유 폴더(계획 194)는 크기 제한이 디스크 몫이다.
+    /// 스펙의 `external`이 있는지로 본다), 공유 폴더(계획 194)와 S3 버킷(계획 195)은 크기 제한이 디스크 몫이다.
     pub fn of_member_value(kind: crate::resource::Kind, spec: &Value) -> FolderUsage {
-        if kind == crate::resource::Kind::SharedFolder {
+        use crate::resource::Kind;
+        if matches!(kind, Kind::SharedFolder | Kind::S3Bucket) {
             return FolderUsage {
                 disk_bytes: spec["quota_bytes"].as_u64().unwrap_or(0),
                 ..FolderUsage::default()

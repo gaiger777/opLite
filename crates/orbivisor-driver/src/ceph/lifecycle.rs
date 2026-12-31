@@ -18,7 +18,11 @@ fn not_yet(status: i32) -> bool {
 impl CephHost {
     /// mon 노드에서 관리 일 `op`를 한다(admin 키링). 안전 확인이 "아직"이면 `ok: false`와 Ceph의 까닭이다.
     pub async fn admin(&self, op: &CephAdminOp) -> Result<CephAdminReply, CephError> {
-        let ok = |detail: String| CephAdminReply { ok: true, detail };
+        let ok = |detail: String| CephAdminReply {
+            ok: true,
+            detail,
+            ..Default::default()
+        };
         match op {
             CephAdminOp::OsdOut { id } => {
                 let id = id.to_string();
@@ -69,7 +73,31 @@ impl CephHost {
                 n => CephAdminReply {
                     ok: false,
                     detail: format!("there are still {n} S3 buckets; delete them first"),
+                    ..Default::default()
                 },
+            }),
+            CephAdminOp::S3UserCreate { uid } => self.create_s3_user(uid).await,
+            CephAdminOp::S3UserKey { uid } => self.s3_user_key(uid).await,
+            CephAdminOp::S3UserEnable { uid, on } => {
+                self.enable_s3_user(uid, *on).await?;
+                Ok(ok(String::new()))
+            }
+            CephAdminOp::S3UserRemove { uid } => {
+                self.remove_s3_user(uid).await?;
+                Ok(ok(String::new()))
+            }
+            CephAdminOp::S3BucketQuota {
+                bucket,
+                bytes,
+                objects,
+            } => {
+                self.set_s3_quota(bucket, *bytes, *objects).await?;
+                Ok(ok(String::new()))
+            }
+            CephAdminOp::S3Buckets => Ok(CephAdminReply {
+                ok: true,
+                buckets: self.s3_usage().await?,
+                ..Default::default()
             }),
         }
     }
@@ -92,6 +120,7 @@ impl CephHost {
             return Ok(CephAdminReply {
                 ok: true,
                 detail: first(&out.stdout),
+                ..Default::default()
             });
         }
         let err = first(&out.stderr);
@@ -101,7 +130,11 @@ impl CephHost {
                 .filter(|(head, _)| head.starts_with("Error E"))
                 .map_or(err.as_str(), |(_, rest)| rest)
                 .to_string();
-            return Ok(CephAdminReply { ok: false, detail });
+            return Ok(CephAdminReply {
+                ok: false,
+                detail,
+                ..Default::default()
+            });
         }
         Err(CephError::Command(format!(
             "ceph {}: {}",
@@ -329,7 +362,8 @@ mod tests {
             r,
             CephAdminReply {
                 ok: false,
-                detail: "OSD(s) 3 have 12 pgs currently mapped to them.".into()
+                detail: "OSD(s) 3 have 12 pgs currently mapped to them.".into(),
+                ..Default::default()
             }
         );
         assert_eq!(

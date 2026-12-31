@@ -375,6 +375,28 @@ async fn shared_folders_are_declared() {
     let (status, list) = s.admin.get("/manifests?kinds=SharedFolder").await;
     assert_eq!(status, StatusCode::OK, "{list}");
     assert!(list.to_string().contains("\"pool\":\"nas\""), "{list}");
+
+    // 폴더는 다른 종류처럼 이름으로 오간다. 0.1.61까지 내보낸 `spec.folder`의 id도 받는다.
+    let folder = s.folder("team", "storage", Value::Null).await;
+    let mut inside = doc("nas");
+    inside["documents"][0]["metadata"] = json!({ "name": "plans", "folder": "/team" });
+    let (status, started) = s.admin.post("/apply", inside.clone()).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{started}");
+    let task = s.admin.wait_task(&started["task"]).await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let (_, plans) = s.admin.get("/shares/plans").await;
+    assert_eq!(plans["spec"]["folder"], folder, "{plans}");
+    let (_, list) = s.admin.get("/manifests?kinds=SharedFolder").await;
+    let text = list.to_string();
+    assert!(text.contains("\"folder\":\"/team\""), "{text}");
+    assert!(!text.contains(folder.as_str().unwrap()), "{text}");
+    let mut old = doc("nas");
+    old["documents"][0]["metadata"] = json!({ "name": "plans" });
+    old["documents"][0]["spec"]["folder"] = folder;
+    for body in [inside, old] {
+        let same = plan(body).await;
+        assert_eq!(same["unchanged"], 1, "{same}");
+    }
 }
 
 /// 울타리 토큰(Kubernetes)은 자기 레이블이 있는 공유 폴더만 붙인다.

@@ -20,7 +20,7 @@ use orbivisor_cluster::types::RawResource;
 use orbivisor_types::authz::Privilege;
 
 /// 구독할 수 있는 종류. 사용자와 토큰은 해시를 담고 있어 내보내지 않는다.
-const WATCHABLE: [Kind; 45] = [
+const WATCHABLE: [Kind; 46] = [
     Kind::Vm,
     Kind::Volume,
     Kind::StoragePool,
@@ -54,6 +54,8 @@ const WATCHABLE: [Kind; 45] = [
     Kind::TlsCertificate,
     // 계획 194 2부: 공유 폴더(볼 수 있는 것만). 파일 시스템 안의 경로는 이벤트에서 뺀다.
     Kind::SharedFolder,
+    // 계획 195 2부: S3 버킷(볼 수 있는 것만). 접근 키의 비밀은 저장하지 않으므로 뺄 것이 없다.
+    Kind::S3Bucket,
     // 계획 68: 백업 저장소(루트 — system.read). S3 비밀 키·주 키는 이벤트에서 뺀다.
     Kind::BackupStore,
     // 계획 72: 저장한 vCenter·ESXi 연결(루트 — cluster.read). 비밀번호는 이벤트에서 뺀다.

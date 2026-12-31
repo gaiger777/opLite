@@ -318,7 +318,7 @@ pub(crate) struct QuotaCheck {
     after: QuotaTree,
     /// 할당량 있는 조상이 있는 폴더(쓰기 전이나 뒤). 그 밖의 리소스는 세지 않는다.
     relevant: HashSet<Uuid>,
-    /// 셀 종류: VM·공유 폴더 쓰기와 볼륨 늘리기는 VM과 공유 폴더, 네트워크 폴더 리소스(네트워크·라우터·유동 IP·부하 분산기) 쓰기는 그 넷, 폴더
+    /// 셀 종류: VM·공유 폴더·S3 버킷 쓰기와 볼륨 늘리기는 그 셋, 네트워크 폴더 리소스(네트워크·라우터·유동 IP·부하 분산기) 쓰기는 그 넷, 폴더
     /// 옮기기는 모두
     members: &'static [Kind],
     /// 쓰는 리소스(훑기에서 빼고 전·후 몫을 따로 더한다)
@@ -377,13 +377,14 @@ const NETWORK_MEMBERS: &[Kind] = &[
     Kind::LoadBalancer,
 ];
 
-/// 디스크 몫을 쓰는 대상: VM(붙은 볼륨)과 공유 폴더(크기 제한, 계획 194)
-const DISK_MEMBERS: &[Kind] = &[Kind::Vm, Kind::SharedFolder];
+/// 디스크 몫을 쓰는 대상: VM(붙은 볼륨)과 공유 폴더(크기 제한, 계획 194), S3 버킷(크기 제한, 계획 195)
+const DISK_MEMBERS: &[Kind] = &[Kind::Vm, Kind::SharedFolder, Kind::S3Bucket];
 
 /// 폴더 옮기기가 세는 모든 대상
 const ALL_MEMBERS: &[Kind] = &[
     Kind::Vm,
     Kind::SharedFolder,
+    Kind::S3Bucket,
     Kind::Network,
     Kind::Router,
     Kind::FloatingIp,
@@ -404,7 +405,7 @@ pub(crate) fn quota_check(
 ) -> Result<Option<QuotaCheck>, StoreError> {
     if !matches!(
         kind,
-        Kind::Vm | Kind::Volume | Kind::SharedFolder | Kind::Folder
+        Kind::Vm | Kind::Volume | Kind::SharedFolder | Kind::S3Bucket | Kind::Folder
     ) && !NETWORK_MEMBERS.contains(&kind)
     {
         return Ok(None);
@@ -472,7 +473,8 @@ pub(crate) fn quota_check(
         | Kind::Router
         | Kind::FloatingIp
         | Kind::LoadBalancer
-        | Kind::SharedFolder => {
+        | Kind::SharedFolder
+        | Kind::S3Bucket => {
             // 몫은 거의 늘 같아(부하 분산기는 바깥 VIP를 붙일 때만 유동 IP가 는다 — 계획 67) 만들기, 몫이 느는 바꾸기와
             // 할당량 있는 조상이 늘어나는 옮기기만 본다(계획 66).
             let (to, from) = (folder_of(spec), old.and_then(folder_of));
@@ -488,7 +490,7 @@ pub(crate) fn quota_check(
                 }
                 check.old_this = Some((from, was));
             }
-            if kind != Kind::SharedFolder {
+            if !DISK_MEMBERS.contains(&kind) {
                 check.members = NETWORK_MEMBERS;
             }
             check.this = Some(id);
@@ -1319,9 +1321,18 @@ mod tests {
         assert!(exceeded(sm.update(Kind::Volume, id(20), volume(105))).is_some());
     }
 
-    /// 계획 194: 공유 폴더의 크기 제한은 VM의 디스크와 한 몫에서 센다. 제한이 없는 공유 폴더는 0이다.
+    /// 계획 194·195: 공유 폴더와 S3 버킷의 크기 제한은 VM의 디스크와 한 몫에서 센다. 제한이 없으면 0이다.
     #[test]
     fn disk_quota_counts_shared_folder_limits_with_vm_disks() {
+        disk_quota_counts(Kind::SharedFolder);
+    }
+
+    #[test]
+    fn disk_quota_counts_bucket_limits_with_vm_disks() {
+        disk_quota_counts(Kind::S3Bucket);
+    }
+
+    fn disk_quota_counts(kind: Kind) {
         let share = |folder: Uuid, bytes: Option<u64>| match bytes {
             Some(b) => json!({"folder": folder, "pool": "files", "quota_bytes": b}),
             None => json!({"folder": folder, "pool": "files"}),
@@ -1338,40 +1349,30 @@ mod tests {
             .unwrap();
         let over = |used| Some((id(1), QuotaDimension::DiskBytes, 100, used));
         assert_eq!(
-            exceeded(sm.create(Kind::SharedFolder, id(30), share(id(1), Some(41)))),
+            exceeded(sm.create(kind, id(30), share(id(1), Some(41)))),
             over(101)
         );
-        assert_eq!(
-            sm.create(Kind::SharedFolder, id(30), share(id(1), Some(40))),
-            Ok(())
-        );
-        assert_eq!(
-            sm.create(Kind::SharedFolder, id(31), share(id(1), None)),
-            Ok(())
-        );
-        // VM 쪽 쓰기도 공유 폴더를 센다.
+        assert_eq!(sm.create(kind, id(30), share(id(1), Some(40))), Ok(()));
+        assert_eq!(sm.create(kind, id(31), share(id(1), None)), Ok(()));
+        // VM 쪽 쓰기도 이것을 센다.
         assert_eq!(
             exceeded(sm.update(Kind::Volume, id(20), volume(61))),
             over(101)
         );
         assert_eq!(
-            exceeded(sm.update(Kind::SharedFolder, id(30), share(id(1), Some(50)))),
+            exceeded(sm.update(kind, id(30), share(id(1), Some(50)))),
             over(110)
         );
-        assert_eq!(
-            sm.update(Kind::SharedFolder, id(30), share(id(1), Some(30))),
-            Ok(())
-        );
+        assert_eq!(sm.update(kind, id(30), share(id(1), Some(30))), Ok(()));
         assert_eq!(sm.update(Kind::Volume, id(20), volume(70)), Ok(()));
-        // 공유 폴더가 든 폴더는 지우지 못한다.
+        // 이것이 든 폴더는 지우지 못한다.
         sm.create(
             Kind::Folder,
             id(2),
             json!({"name": "other", "kind": "storage"}),
         )
         .unwrap();
-        sm.update(Kind::SharedFolder, id(31), share(id(2), None))
-            .unwrap();
+        sm.update(kind, id(31), share(id(2), None)).unwrap();
         assert_eq!(
             sm.delete(Kind::Folder, id(2)),
             Err(Rejection::FolderNotEmpty { id: id(2) })

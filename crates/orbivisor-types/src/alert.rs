@@ -44,6 +44,10 @@ pub const FT_FAILOVER_WINDOW_MS: i64 = 3_600_000;
 pub const FT_FAILED_STARTS: u32 = 3;
 /// `share_nearly_full`이 울리는, 크기 제한에서 쓴 %
 pub const SHARE_FULL_PERCENT: f64 = 90.0;
+/// `bucket_nearly_full`이 울리는, 크기나 객체 수 제한에서 쓴 %
+pub const BUCKET_FULL_PERCENT: f64 = 90.0;
+/// `bucket_key_expiring`이 울리기 시작하는, 접근 키의 기한까지 남은 시간(7일)
+pub const BUCKET_KEY_WINDOW_MS: u64 = 7 * 24 * 3_600_000;
 /// 규칙의 `nodes`·`vms` 목록 상한
 pub const MAX_RULE_SUBJECTS: usize = 256;
 /// `TaskFailed.ops` 상한
@@ -697,6 +701,12 @@ pub enum AlertCondition {
     /// 켜진 VM의 공유 폴더 서비스가 끝나 그 폴더를 쓸 수 없음(계획 194 2부, 리더가 VM 상태 `failed_shares`로 평가, 대상 VM). 껐다 켜면
     /// 풀린다. 값 글은 폴더들
     ShareFailed,
+    /// 버킷이 크기나 객체 수 제한의 [`BUCKET_FULL_PERCENT`] % 넘게 참(계획 195 2부 — 기능 `s3-buckets`, 리더가 버킷 상태로 평가, 대상
+    /// 버킷). 꽉 차면 올릴 수 없다. 값은 쓴 %
+    BucketNearlyFull,
+    /// 버킷의 살아 있는 접근 키의 기한이 [`BUCKET_KEY_WINDOW_MS`] 안임(계획 195 2부, 리더, 대상 버킷). 교체로 물러나는 키는 보지 않는다.
+    /// 값 글은 키 이름들
+    BucketKeyExpiring,
     /// 답하는 S3 게이트웨이가 하나도 없음(계획 195 — 기능 `ceph-s3`, 리더가 Ceph 상태 `rgw`·`rgw_down`과 노드의 온라인으로 평가,
     /// 대상 클러스터): 모든 버킷을 쓸 수 없다. 값 글은 까닭
     S3Down,
@@ -1008,6 +1018,8 @@ impl AlertCondition {
             Self::CephFsDown => "ceph_fs_down",
             Self::CephFsNoStandby => "ceph_fs_no_standby",
             Self::ShareNearlyFull => "share_nearly_full",
+            Self::BucketNearlyFull => "bucket_nearly_full",
+            Self::BucketKeyExpiring => "bucket_key_expiring",
             Self::S3Down => "s3_down",
             Self::S3GatewayDown => "s3_gateway_down",
             Self::ShareFailed => "share_failed",
@@ -1474,6 +1486,16 @@ impl AlertCondition {
         matches!(self, Self::ShareNearlyFull | Self::ShareFailed)
     }
 
+    /// 계획 195 2부 조건(기능 `s3-buckets`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_bucket(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_bucket());
+        }
+        matches!(self, Self::BucketNearlyFull | Self::BucketKeyExpiring)
+    }
+
     /// 계획 195 조건(기능 `ceph-s3`)인지. 트리면 잎 가운데 하나라도
     pub fn is_ceph_s3(&self) -> bool {
         if self.is_tree() {
@@ -1579,6 +1601,8 @@ impl AlertCondition {
             | Self::CephFsNoStandby
             | Self::ShareNearlyFull
             | Self::ShareFailed
+            | Self::BucketNearlyFull
+            | Self::BucketKeyExpiring
             | Self::S3Down
             | Self::S3GatewayDown => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
@@ -1671,6 +1695,7 @@ impl AlertCondition {
             | Self::UsbDisconnected
             | Self::ShareFailed => SubjectKind::Vm,
             Self::ShareNearlyFull => SubjectKind::SharedFolder,
+            Self::BucketNearlyFull | Self::BucketKeyExpiring => SubjectKind::S3Bucket,
             Self::PoolUsage { .. }
             | Self::PoolLockHostConflict
             | Self::PoolPathDown
@@ -1757,6 +1782,8 @@ impl AlertCondition {
                     | AlertCondition::CephFsDown
                     | AlertCondition::CephFsNoStandby
                     | AlertCondition::ShareNearlyFull
+                    | AlertCondition::BucketNearlyFull
+                    | AlertCondition::BucketKeyExpiring
                     | AlertCondition::S3Down
             )
             || (self.is_sdn() && self.subject_kind() != SubjectKind::Node)
@@ -2124,6 +2151,8 @@ pub enum SubjectKind {
     Realm,
     /// 공유 폴더(계획 194 2부 `share_nearly_full`)
     SharedFolder,
+    /// S3 버킷(계획 195 2부 `bucket_nearly_full`·`bucket_key_expiring`)
+    S3Bucket,
 }
 
 impl SubjectKind {
@@ -2149,6 +2178,7 @@ impl SubjectKind {
             Self::Remote => "remote",
             Self::Realm => "realm",
             Self::SharedFolder => "shared_folder",
+            Self::S3Bucket => "s3_bucket",
         }
     }
 }
@@ -3527,6 +3557,15 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-s3-gateway-down",
             rule(AlertCondition::S3GatewayDown, Severity::Warning, 300),
         ),
+        // 계획 195 2부: 버킷이 제한의 90 %를 넘음, 접근 키의 기한이 7일 안(기능 `s3-buckets`)
+        (
+            "default-bucket-nearly-full",
+            rule(AlertCondition::BucketNearlyFull, Severity::Warning, 0),
+        ),
+        (
+            "default-bucket-key-expiring",
+            rule(AlertCondition::BucketKeyExpiring, Severity::Warning, 0),
+        ),
         // 계획 194 2부: 공유 폴더가 크기 제한의 90 %를 넘음, 켜진 VM의 공유 폴더 서비스가 끝남(기능 `shared-folders`)
         (
             "default-share-nearly-full",
@@ -3686,6 +3725,26 @@ mod tests {
                 .find(|(n, _)| *n == name)
                 .unwrap();
             assert_eq!((spec.severity, spec.for_secs), (severity, secs));
+        }
+    }
+
+    /// 계획 195 2부: 버킷 조건은 리더가 보고 기능 `s3-buckets`다. 노드 거르기를 받지 않는다.
+    #[test]
+    fn bucket_conditions() {
+        for (kind, name) in [
+            ("bucket_nearly_full", "default-bucket-nearly-full"),
+            ("bucket_key_expiring", "default-bucket-key-expiring"),
+        ] {
+            let c: AlertCondition = serde_json::from_value(json!({ "kind": kind })).unwrap();
+            assert_eq!(c.kind(), kind);
+            assert_eq!(c.evaluator(), Evaluator::Leader);
+            assert_eq!(c.subject_kind(), SubjectKind::S3Bucket);
+            assert!(c.is_bucket() && !c.is_ceph_s3() && !c.is_event() && c.forbids_nodes());
+            let (_, spec) = default_safety_rules()
+                .into_iter()
+                .find(|(n, _)| *n == name)
+                .unwrap();
+            assert_eq!((spec.severity, spec.for_secs), (Severity::Warning, 0));
         }
     }
 
@@ -4302,7 +4361,7 @@ mod tests {
             }
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 63);
+        assert_eq!(rules.len(), 65);
         assert_eq!(
             rules
                 .iter()
@@ -4340,6 +4399,7 @@ mod tests {
             || s.condition.is_ceph_fs()
             || s.condition.is_ceph_s3()
             || s.condition.is_share()
+            || s.condition.is_bucket()
             || s.condition.is_memory_reclaim()
             || *n == "default-node-memory-low"
             || PLAN79_DEFAULT_RULES.contains(n)

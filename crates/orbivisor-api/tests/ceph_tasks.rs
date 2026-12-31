@@ -2522,7 +2522,7 @@ async fn a_disable_that_stopped_near_the_end_can_be_repeated() {
     assert!(holders(&c).is_empty());
 }
 
-/// 새 포트를 다른 프로그램이 쓰면 게이트웨이를 멈추지 않는다. 설정은 이미 새 포트지만 이 노드는 옛 포트로 답한다고 본다.
+/// 새 포트를 다른 프로그램이 쓰면 게이트웨이를 멈추지 않고, 클라이언트에게 알려 주는 설정도 옛 포트로 되돌린다.
 #[tokio::test]
 async fn a_taken_port_leaves_the_gateway_running() {
     let c = Ceph::start().await;
@@ -2553,6 +2553,15 @@ async fn a_taken_port_leaves_the_gateway_running() {
     // 가짜 `ceph`는 키링을 쓰지 않는다.
     let keyring = "var/lib/ceph/radosgw/ceph-rgw.node1/keyring";
     std::fs::write(h.path(keyring), "k").unwrap();
+    // 진짜 `ceph`처럼 적은 설정을 그대로 답한다.
+    let set_config = format!("{C}config set client.rgw.node1 ");
+    for call in h.fake.calls() {
+        let written = call.strip_prefix(&set_config);
+        if let Some((key, value)) = written.and_then(|w| w.split_once(' ')) {
+            let get = format!("{C}config get client.rgw.node1 {key}");
+            h.fake.reply(&get, CmdOutput::ok(value));
+        }
+    }
     let listener = CmdOutput::ok("LISTEN 0 128 *:9443 *:*\n");
     h.fake.reply("ss -Hltn sport = :9443", listener);
     let task = c.run(set(9443), id).await;
@@ -2563,6 +2572,7 @@ async fn a_taken_port_leaves_the_gateway_running() {
     assert_eq!(h.count("systemctl stop ceph-radosgw"), 0);
     let record = || h.read("pki/s3-gateway.json");
     assert!(record().contains(r#""port":443,"#), "{}", record());
+    assert_eq!(ceph_spec(&c).s3, Some(s3()));
 
     // 빈 포트로 옮기면 옛 포트를 닫는다.
     let task = c.run(set(8443), id).await;

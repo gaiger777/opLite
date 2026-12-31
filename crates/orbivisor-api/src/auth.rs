@@ -104,7 +104,7 @@ impl Authorizer for RoleAuthorizer {
             Role::Admin => true,
             Role::Operator => match action {
                 Action::Read => !account,
-                // 계획 88: 볼륨 스냅샷은 볼륨처럼(`storage.allocate`), 계획 194: 공유 폴더도 볼륨처럼, 계획 108: 복구 시험은 백업 복원처럼(`backup.restore`)
+                // 계획 88: 볼륨 스냅샷은 볼륨처럼(`storage.allocate`), 계획 194·195: 공유 폴더와 S3 버킷도 볼륨처럼, 계획 108: 복구 시험은 백업 복원처럼(`backup.restore`)
                 Action::Write | Action::Operate => {
                     matches!(
                         kind,
@@ -112,6 +112,7 @@ impl Authorizer for RoleAuthorizer {
                             | Kind::Volume
                             | Kind::VolumeSnapshot
                             | Kind::SharedFolder
+                            | Kind::S3Bucket
                             | Kind::Backup
                             | Kind::RecoveryCheck
                             | Kind::BackupJob
@@ -1079,6 +1080,7 @@ pub(crate) fn folder_kind(kind: Kind) -> bool {
             | Kind::SecurityGroup
             | Kind::StoragePool
             | Kind::SharedFolder
+            | Kind::S3Bucket
             | Kind::Task
             | Kind::Folder
             | Kind::VmExport

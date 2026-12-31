@@ -375,13 +375,14 @@ fn leader_leaf(
     let c = t.condition;
     use super::engine::{
         advisory_findings, audit_chain_findings, audit_retention_findings, audit_write_findings,
-        bgp_findings, ceph_fs_findings, dhcp_findings, drift_findings, evpn_findings,
-        fc_port_findings, ft_findings, joined_findings, key_provider_findings, lock_host_findings,
-        lockdown_findings, mirror_findings, os_patch_findings, path_down_findings, realm_findings,
-        recovery_check_findings, remote_token_findings, renew_findings, reuse_findings,
-        rpo_findings, s3_findings, secrets_locked_findings, share_failed_findings,
-        share_full_findings, source_returned, store_findings, suspicion_findings, token_findings,
-        usb_findings, verify_findings, wake_failed_findings, wire_findings,
+        bgp_findings, bucket_full_findings, bucket_key_findings, ceph_fs_findings, dhcp_findings,
+        drift_findings, evpn_findings, fc_port_findings, ft_findings, joined_findings,
+        key_provider_findings, lock_host_findings, lockdown_findings, mirror_findings,
+        os_patch_findings, path_down_findings, realm_findings, recovery_check_findings,
+        remote_token_findings, renew_findings, reuse_findings, rpo_findings, s3_findings,
+        secrets_locked_findings, share_failed_findings, share_full_findings, source_returned,
+        store_findings, suspicion_findings, token_findings, usb_findings, verify_findings,
+        wake_failed_findings, wire_findings,
     };
     let applies = |n: &&Node| spec.applies_to_node(&n.name);
     Some(match c {
@@ -433,6 +434,8 @@ fn leader_leaf(
         AlertCondition::S3Down | AlertCondition::S3GatewayDown => {
             from_bools(s3_findings(w.cluster, spec, c, w.nodes)?)
         }
+        AlertCondition::BucketNearlyFull => from_bools(bucket_full_findings(w.cluster)?),
+        AlertCondition::BucketKeyExpiring => from_bools(bucket_key_findings(w.cluster, now)?),
         AlertCondition::ShareNearlyFull => from_bools(share_full_findings(w.cluster)?),
         AlertCondition::ShareFailed => from_bools(share_failed_findings(w.cluster, spec)?),
         AlertCondition::FtUnprotected

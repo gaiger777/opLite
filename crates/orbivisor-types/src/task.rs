@@ -472,6 +472,18 @@ pub enum TaskOp {
     ShareSnapshotDelete {
         name: String,
     },
+    /// S3 버킷을 만들고 설정을 맞춘다(계획 195 2부, 기능 `s3-buckets`). 대상은 `S3Bucket`이고 답하는 게이트웨이 노드에서 돈다. 도중에 끊겼으면
+    /// 다시 해서 잇는다.
+    BucketCreate,
+    /// 버킷의 설정과 접근 키를 스펙대로 맞춘다. 대상은 `S3Bucket`이다.
+    BucketApply,
+    /// 버킷과 그 키의 게이트웨이 사용자를 지운다. 대상은 `S3Bucket`이다(만들 때 상태에 `deleting`을 적었다). `purge`가 아니거나 객체 잠금이 켜진
+    /// 버킷이면 비어 있을 때만 지운다.
+    BucketDelete {
+        #[serde(default, skip_serializing_if = "is_false")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        purge: bool,
+    },
     /// 템플릿(대상 VM)을 보통 VM으로 되돌린다(계획 58): 디스크마다 기반 스냅샷을 풀고 마지막에 `template: false`를
     /// 쓴다. VM의 노드에서 돈다.
     VmUntemplate,
@@ -910,6 +922,14 @@ impl TaskOp {
                 | TaskOp::ShareDelete
                 | TaskOp::ShareSnapshotCreate { .. }
                 | TaskOp::ShareSnapshotDelete { .. }
+        )
+    }
+
+    /// S3 버킷(계획 195 2부, `node::S3_BUCKETS`)의 Task인지
+    pub fn is_bucket(&self) -> bool {
+        matches!(
+            self,
+            TaskOp::BucketCreate | TaskOp::BucketApply | TaskOp::BucketDelete { .. }
         )
     }
 

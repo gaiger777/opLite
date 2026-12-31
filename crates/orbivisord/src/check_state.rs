@@ -269,6 +269,7 @@ fn object(kind: Kind, v: &Value) -> Result<Value> {
         Kind::CaRequest => one::<types::ca::CaRequestSpec>(v),
         Kind::ScimGroup => one::<types::auth::ScimGroupSpec>(v),
         Kind::SharedFolder => one::<types::share::ShareSpec>(v),
+        Kind::S3Bucket => one::<types::bucket::BucketSpec>(v),
     }
 }
 

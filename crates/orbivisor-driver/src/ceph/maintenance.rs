@@ -6,7 +6,7 @@ use super::install::rpm_name;
 use super::json::{CephVersion, parse_monmap, parse_status, parse_version, parse_volume_list};
 use super::runner::Cmd;
 use crate::distro::Distro;
-use orbivisor_types::ceph::CephDaemon;
+use orbivisor_types::ceph::{CephDaemon, CephHealth};
 use uuid::Uuid;
 
 /// CRUSH 호스트·mon 이름으로 받는 글자(Ceph 이름과 노드 이름 규칙 — 명령 인자로만 쓰지만 이상한 이름은 거절한다)
@@ -33,7 +33,7 @@ impl CephHost {
     }
 
     /// `ceph status`의 (모든 PG 수, active+clean인 PG 수 — 스크럽 중인 것도)와 health
-    pub async fn pg_clean(&self) -> Result<(u64, u64, String), CephError> {
+    pub async fn pg_clean(&self) -> Result<(u64, u64, CephHealth), CephError> {
         let out = self.ceph_json(&["status"]).await?;
         let s = parse_status(&out).map_err(CephError::Command)?;
         let clean = s
@@ -44,7 +44,7 @@ impl CephHost {
             .filter(|(state, _)| state == "active+clean" || state.starts_with("active+clean+"))
             .map(|(_, n)| n)
             .sum();
-        Ok((s.pgs.total, clean, s.health.status))
+        Ok((s.pgs.total, clean, s.health))
     }
 
     /// monmap의 mon이 모두 정족수에 들었는지(`ceph quorum_status`)
@@ -229,7 +229,7 @@ mod tests {
         fake.reply("ceph --connect-timeout 10 status", CmdOutput::ok(STATUS));
         let (total, clean, health) = host.pg_clean().await.unwrap();
         assert!(clean <= total && total > 0, "{total} {clean}");
-        assert_eq!(health, "HEALTH_WARN");
+        assert_eq!(health.status, "HEALTH_WARN");
     }
 
     /// 꾸러미 올리기: Ceph 꾸러미만. RHEL은 `dnf upgrade`, Debian은 `apt-get install --only-upgrade`

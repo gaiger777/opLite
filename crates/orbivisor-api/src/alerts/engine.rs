@@ -1438,6 +1438,17 @@ impl Engine {
                         None => continue,
                     }
                 }
+                // S3 버킷(계획 195 2부): 버킷의 상태와 접근 키의 기한
+                AlertCondition::BucketNearlyFull => match bucket_full_findings(self.cluster()) {
+                    Some(f) => self.subject_rule(now, &rule, f, "The bucket was deleted."),
+                    None => continue,
+                },
+                AlertCondition::BucketKeyExpiring => {
+                    match bucket_key_findings(self.cluster(), now) {
+                        Some(f) => self.subject_rule(now, &rule, f, "The bucket was deleted."),
+                        None => continue,
+                    }
+                }
                 // 공유 폴더(계획 194 2부): 폴더의 상태와 VM 상태 `failed_shares`
                 AlertCondition::ShareNearlyFull => match share_full_findings(self.cluster()) {
                     Some(f) => self.subject_rule(now, &rule, f, "The shared folder was deleted."),
@@ -1662,6 +1673,7 @@ impl Engine {
         let ceph_fs = all_have(nodes, orbivisor_types::node::CEPH_FS);
         let ceph_s3 = all_have(nodes, orbivisor_types::node::CEPH_S3);
         let shares = all_have(nodes, orbivisor_types::node::SHARED_FOLDERS);
+        let buckets = all_have(nodes, orbivisor_types::node::S3_BUCKETS);
         let reclaim = all_have(nodes, orbivisor_types::node::MEMORY_RECLAIM);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
@@ -1694,6 +1706,7 @@ impl Engine {
                 && (ceph_fs || !spec.condition.is_ceph_fs())
                 && (ceph_s3 || !spec.condition.is_ceph_s3())
                 && (shares || !spec.condition.is_share())
+                && (buckets || !spec.condition.is_bucket())
                 && (reclaim || !spec.condition.is_memory_reclaim())
                 && (vm_ft || !spec.condition.is_ft())
         };
@@ -4121,6 +4134,78 @@ pub(super) fn usb_findings(
         };
         (subject, !lost.is_empty(), detail)
     });
+    Some(found.collect())
+}
+
+fn bucket_subject(bucket: &orbivisor_types::bucket::S3Bucket) -> AlertSubject {
+    AlertSubject {
+        kind: SubjectKind::S3Bucket,
+        id: bucket.id,
+        name: bucket.name.clone(),
+        node: None,
+        port: None,
+        component: None,
+    }
+}
+
+/// 제한이 있는 버킷마다 거의 찼는지(계획 195 2부): 크기와 객체 수 가운데 더 찬 쪽으로 본다. 읽지 못하면 None
+pub(super) fn bucket_full_findings(
+    cluster: &Cluster,
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::alert::BUCKET_FULL_PERCENT;
+    let (_, buckets) = cluster.list::<orbivisor_types::bucket::BucketSpec>().ok()?;
+    let share = |used: Option<u64>, limit: Option<u64>| {
+        Some(used? as f64 * 100.0 / limit.filter(|l| *l > 0)? as f64)
+    };
+    let found = buckets.iter().filter_map(|b| {
+        let bytes = share(b.status.used_bytes, b.spec.quota_bytes).map(|p| (p, "size"));
+        let objects = share(b.status.objects, b.spec.quota_objects).map(|p| (p, "object"));
+        let (percent, what) = bytes
+            .into_iter()
+            .chain(objects)
+            .max_by(|a, b| a.0.total_cmp(&b.0))?;
+        let full = percent > BUCKET_FULL_PERCENT;
+        let detail = full.then(|| {
+            format!(
+                "Bucket {} uses {percent:.0} % of its {what} limit; uploads fail once it is full.",
+                b.name
+            )
+        });
+        Some((bucket_subject(b), full, detail))
+    });
+    Some(found.collect())
+}
+
+/// 접근 키가 있는 버킷마다 곧 기한이 끝나는 키가 있는지(계획 195 2부). 이미 끝난 키, 끈 키, 교체로 물러나는 키는 보지 않는다. 읽지
+/// 못하면 None
+pub(super) fn bucket_key_findings(
+    cluster: &Cluster,
+    now: i64,
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::alert::BUCKET_KEY_WINDOW_MS;
+    let (_, buckets) = cluster.list::<orbivisor_types::bucket::BucketSpec>().ok()?;
+    let now = u64::try_from(now).unwrap_or_default();
+    let found = buckets
+        .iter()
+        .filter(|b| !b.spec.keys.is_empty())
+        .map(|b| {
+            let soon: Vec<&str> = b
+                .spec
+                .keys
+                .iter()
+                .filter(|k| k.live(now) && !k.replaced)
+                .filter(|k| k.expires_at.is_some_and(|t| t <= now + BUCKET_KEY_WINDOW_MS))
+                .map(|k| k.name.as_str())
+                .collect();
+            let detail = (!soon.is_empty()).then(|| {
+                format!(
+                    "Access key {} of bucket {} expires within 7 days; rotate it or extend it before then.",
+                    soon.join(", "),
+                    b.name
+                )
+            });
+            (bucket_subject(b), detail.is_some(), detail)
+        });
     Some(found.collect())
 }
 

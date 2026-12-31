@@ -15,6 +15,7 @@ use orbivisor_cluster::Cluster;
 use orbivisor_types::authz::Privilege;
 use orbivisor_types::authz_eval::AuthzTarget;
 use orbivisor_types::backup::BackupSpec;
+use orbivisor_types::bucket::BucketSpec;
 use orbivisor_types::floating_ip::FloatingIpSpec;
 use orbivisor_types::folder::FolderSpec;
 use orbivisor_types::load_balancer::LoadBalancerSpec;
@@ -54,6 +55,8 @@ pub(crate) enum Obj {
     TlsCertificate,
     /// 공유 폴더(계획 194 2부 — 스토리지 폴더)
     SharedFolder,
+    /// S3 버킷(계획 195 2부 — 스토리지 폴더)
+    S3Bucket,
     /// VM 내보내기(계획 72) — 내보낸 VM이 주인
     Export,
     /// 볼륨 스냅샷(계획 88) — 그 볼륨의 풀이 주인
@@ -563,6 +566,33 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         "DELETE",
         "/shares/{key}/snapshots/{name}",
         Object(SharedFolder, StorageAllocate),
+    ),
+    // S3 버킷(계획 195 2부): 스토리지 폴더의 객체. 접근 키를 만들 수 있으면 내용을 읽을 수 있으므로 권한이 따로다.
+    ("GET", "/buckets", List),
+    ("POST", "/buckets", Handler),
+    ("GET", "/buckets/{key}", Read(S3Bucket)),
+    ("GET", "/buckets/{key}/connection", Read(S3Bucket)),
+    ("PATCH", "/buckets/{key}", Object(S3Bucket, StorageAllocate)),
+    (
+        "DELETE",
+        "/buckets/{key}",
+        Object(S3Bucket, StorageAllocate),
+    ),
+    ("POST", "/buckets/{key}/keys", Object(S3Bucket, BucketKeys)),
+    (
+        "PATCH",
+        "/buckets/{key}/keys/{name}",
+        Object(S3Bucket, BucketKeys),
+    ),
+    (
+        "DELETE",
+        "/buckets/{key}/keys/{name}",
+        Object(S3Bucket, BucketKeys),
+    ),
+    (
+        "POST",
+        "/buckets/{key}/keys/{name}/rotate",
+        Object(S3Bucket, BucketKeys),
     ),
     // 단순 → SDN 옮기기(계획 67): 원본 네트워크 폴더의 객체. 만들기와 걸음은 원본의 `network.config`·대상의
     // `network.assign`·VM마다 `vm.config`(핸들러), 걸음·지우기는 그 객체의 `network.config`도
@@ -1391,6 +1421,10 @@ pub(crate) fn resolve(cluster: &Cluster, obj: Obj, key: &str) -> Result<Option<F
         SharedFolder => get::<ShareSpec>(cluster, key)?.map(|s| Found {
             owned: object(crate::authz::AuthzObject::authz_target(&s)),
             missing: missing::<ShareSpec>(key),
+        }),
+        S3Bucket => get::<BucketSpec>(cluster, key)?.map(|b| Found {
+            owned: object(crate::authz::AuthzObject::authz_target(&b)),
+            missing: missing::<BucketSpec>(key),
         }),
         NetworkMigration => get::<NetworkMigrationSpec>(cluster, key)?.map(|m| Found {
             owned: object(crate::authz::AuthzObject::authz_target(&m)),

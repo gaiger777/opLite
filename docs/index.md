@@ -267,6 +267,7 @@
 - [계획 192: 자동 스토리지 균형](superpowers/specs/2026-12-30-plan192-storage-balance-design.md) — [스토리지](guide/storage.md#스토리지-균형계획-192-기능-storage-balance)
 - [계획 193: SAML 로그인과 SCIM 프로비저닝](superpowers/specs/2026-12-30-plan193-saml-scim-design.md) — [접근과 보안](guide/access.md#ssosaml과-프로비저닝scim-계획-193-기능-saml-scim)
 - [계획 194: CephFS와 VM 공유 폴더](superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md) — [1부](superpowers/plans/2026-12-30-plan194-cephfs-1.md), [2부](superpowers/plans/2026-12-30-plan194-shares-2.md), [CephFS](guide/storage.md#cephfs계획-194-기능-ceph-fs), [공유 폴더](guide/storage.md#vm-공유-폴더계획-194-기능-shared-folders)
+- [계획 195: S3 버킷 — Ceph 위의 S3 호환 저장소](superpowers/specs/2026-12-30-plan195-s3-design.md) — [1부](superpowers/plans/2026-12-30-plan195-s3-1-gateway.md), [2부](superpowers/plans/2026-12-30-plan195-s3-2-buckets.md), [S3 버킷](guide/storage.md#s3-버킷계획-195-기능-ceph-s3s3-buckets)
 - [계획 197: 위트니스만 가진 기록이 있을 때 리더 자리 잇기](superpowers/specs/2026-12-30-plan197-witness-handover-design.md) — [고가용성](guide/ha.md)
 - [계획 198: 화면에서 배우기 — 모든 메뉴의 그림과 설명, 학습 경로](superpowers/specs/2026-12-30-plan198-learn-by-screen-design.md) — [웹 화면](guide/web-ui.md#메뉴-지도-계획-116)
 - [계획 199: 보안 패치 — 호스트 OS와 게스트 OS, 폐쇄망](superpowers/specs/2026-12-30-plan199-os-patching-design.md) — [패치와 업그레이드](guide/patching.md#os-보안-패치호스트와-게스트-계획-199-기능-os-patching)

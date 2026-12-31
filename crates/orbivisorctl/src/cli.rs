@@ -165,6 +165,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: crate::share::ShareCmd,
     },
+    /// S3 버킷과 접근 키: 생성, 제한, 버전 관리, 객체 잠금, 자동 삭제, 키 교체. S3는 `ceph s3 enable`로 활성화한다.
+    Bucket {
+        #[command(subcommand)]
+        cmd: crate::bucket::BucketCmd,
+    },
     /// 설치 매체(ISO 이미지): 업로드, URL에서 다운로드, 목록과 사용 중인 VM, 삭제. VM에는 `vm cdrom`으로 연결한다.
     Iso {
         #[command(subcommand)]
@@ -9764,6 +9769,7 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         }
         Cmd::SecurityGroup { cmd } => security_group(&client, cmd, json_out, out).await?,
         Cmd::Share { cmd } => crate::share::share(&client, cmd, json_out, out).await?,
+        Cmd::Bucket { cmd } => crate::bucket::bucket(&client, cmd, json_out, out).await?,
         Cmd::Volume { cmd } => match cmd {
             VolumeCmd::List => {
                 let list = client.get("/volumes").await?;

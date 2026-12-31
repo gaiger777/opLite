@@ -107,7 +107,7 @@ fn frontends(cert: &str, port: u16) -> String {
 }
 
 impl CephHost {
-    async fn radosgw_admin(&self, args: &[&str]) -> Result<Vec<u8>, CephError> {
+    pub(super) async fn radosgw_admin(&self, args: &[&str]) -> Result<Vec<u8>, CephError> {
         let cmd = Cmd::new("radosgw-admin", args).timeout(Duration::from_secs(60));
         Ok(self.run_ok(&cmd).await?.stdout)
     }
@@ -255,6 +255,20 @@ impl CephHost {
         self.chown(&next, false).await?;
         std::fs::rename(&next, &file).map_err(|e| io_at(&file, e))?;
         Ok(true)
+    }
+
+    /// 게이트웨이 `name`이 내보이는 인증서(PEM). 같은 파일의 개인 키는 돌려주지 않는다.
+    pub fn rgw_cert(&self, name: &str) -> Result<String, CephError> {
+        const END: &str = "-----END CERTIFICATE-----";
+        check_name(name)?;
+        let text = read_optional(&self.rgw_dir(name).join(CERT_FILE))?.unwrap_or_default();
+        let cert = text.find("-----BEGIN CERTIFICATE-----").and_then(|start| {
+            let end = start + text[start..].find(END)? + END.len();
+            Some(text[start..end].to_string())
+        });
+        cert.ok_or_else(|| {
+            CephError::Command("the S3 gateway on this node has no certificate yet".into())
+        })
     }
 
     /// 게이트웨이 `name`의 설정. 다시 켜야 듣는다.

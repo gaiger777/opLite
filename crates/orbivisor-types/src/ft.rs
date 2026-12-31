@@ -474,6 +474,9 @@ pub fn ft_allows(op: &TaskOp) -> FtRule {
         | TaskOp::ShareDelete
         | TaskOp::ShareSnapshotCreate { .. }
         | TaskOp::ShareSnapshotDelete { .. }
+        | TaskOp::BucketCreate
+        | TaskOp::BucketApply
+        | TaskOp::BucketDelete { .. }
         | TaskOp::CpuBaseline { .. }
         | TaskOp::SdnInit { .. }
         | TaskOp::SdnCentralAdd

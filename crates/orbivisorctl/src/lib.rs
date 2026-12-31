@@ -6,6 +6,7 @@ mod alerts;
 mod ask;
 mod audit_verify;
 mod backup_store;
+mod bucket;
 mod ca;
 mod ca_rotate;
 mod ceph;

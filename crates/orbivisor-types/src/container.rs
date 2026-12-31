@@ -291,6 +291,9 @@ pub fn container_allows(op: &TaskOp) -> bool {
         | TaskOp::ShareDelete
         | TaskOp::ShareSnapshotCreate { .. }
         | TaskOp::ShareSnapshotDelete { .. }
+        | TaskOp::BucketCreate
+        | TaskOp::BucketApply
+        | TaskOp::BucketDelete { .. }
         | TaskOp::CpuBaseline { .. }
         | TaskOp::SdnInit { .. }
         | TaskOp::SdnCentralAdd
