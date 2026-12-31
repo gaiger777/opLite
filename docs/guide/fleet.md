@@ -23,9 +23,10 @@
 - **기능.** 한 화면·찾기는 노드 기능 `fleet-view`, 옮기기는 `fleet-migrate`다. 허브 쪽 끝점(`/fleet`·찾기·중계 WebSocket)과 옮기기는 그 클러스터의 모든 노드가
   기능을 알릴 때만 받는다(아니면 **409** `cluster_upgrading`). 원격이 `fleet-view`를 모르는 옛 판이면 허브는 그 원격을 `limited`로 보이고 숫자 몇 개와 VM·노드 줄만 모은다
   (화면에 "이 클러스터를 올리면 건강·경보·찾기가 온전해집니다").
-- **보기·찾기·옮기기 목록**: 허브의 `cluster.read`(viewer 이상). 볼 수 없는 VM은 빠진다.
-- **원격 등록·고치기·지우기, 중계로 바꾸는 요청**: 허브 admin.
-- **원격 콘솔**: 허브의 **루트** `vm.console`(원격 VM은 허브에 객체가 없어 폴더 grant는 세지 않는다) + 원격 쪽 토큰 주인의 `vm.console`. operator 내장 역할은 루트 `vm.console`을 가진다.
+- **보기·찾기, 원격 화면(중계의 읽기·쓰기)**: 허브 admin만(0.1.62 — 메뉴도 관리자에게만 보인다).
+- **옮기기 목록**: 볼 수 없는 VM은 빠진다.
+- **원격 등록·고치기·지우기**: 허브 admin.
+- **원격 콘솔**: 허브 admin + 원격 쪽 토큰 주인의 `vm.console`. 열어 둔 동안에도 2초마다 다시 확인해 admin이 아니게 되면 닫는다.
 - **옮기기**: 원본 VM의 **`vm.fleet_move`**. VM 디스크 전체와 소유가 클러스터 밖으로 나가므로 operator에 넣지 않았다 — 내장 admin만 가지고, 그 밖에는 grant로 준다.
   `--force-cpu`는 admin. 받는 쪽은 원격 토큰 주인에게 대상 폴더의 `vm.fleet_move`·`vm.create`, 대상 풀의 `storage.allocate`, 대상 네트워크의 `network.assign`이 있어야 한다.
 - **감사**: 원본 `vm.fleet_migrate.start`·`.out`·`.rollback`·`.in_doubt`·`.resolve`, 대상(토큰 주인 + 허브 사용자 이름은 detail) `vm.fleet_migrate.in`·`.commit`·`.abort`,
@@ -91,7 +92,7 @@ orbivisorctl fleet search label:team=pay --cluster dc2 --state running --limit 5
 
 - **들어가는 화면**: 홈(대시보드), VM 목록·상세(개요·모니터·디스크·스냅샷·백업·작업), 노드 목록·상세, 풀, 네트워크 목록, 작업(Task), 경보, 콘솔.
 - **원격 웹으로 넘기는 화면**: 설정·사용자·영역·토큰·감사·폴더 권한·SDN 편집기·흐름·제안·선언형·AI 도우미·마법사.
-- 단추는 원격의 기능과 토큰 주인의 권한으로 정하고, 허브에서 admin이 아니면 쓰기 단추를 숨긴다. 중계 WebSocket(watch·콘솔)은 허브 노드마다 원격 하나에 32개까지다.
+- 단추는 원격의 기능과 토큰 주인의 권한으로 정한다. 중계 WebSocket(watch·콘솔)은 허브 노드마다 원격 하나에 32개까지다.
 
 ## 라이브로 옮기기
 

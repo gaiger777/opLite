@@ -53,7 +53,7 @@ orbivisorctl advisories findings                                     # 노드·�
 
 ## OS 보안 패치(호스트와 게스트, 계획 199, 기능 `os-patching`)
 
-웹 **보호 › 보안 패치**(`/patches`)나 `orbivisorctl patch …`로 노드(호스트 OS)와 VM(게스트 OS)의 보안 업데이트를 찾고 설치한다. dnf(Rocky·Alma·RHEL·
+웹 **관리 › 보안 패치**(`/patches`, 관리자만)나 `orbivisorctl patch …`로 노드(호스트 OS)와 VM(게스트 OS)의 보안 업데이트를 찾고 설치한다. dnf(Rocky·Alma·RHEL·
 Oracle)와 apt(Debian·Ubuntu)를 쓰는 Linux만 된다. dnf5를 쓰는 Fedora는 공지의 꼴이 달라 아직 지원하지 않는다("확인 실패"로 보인다). Windows 게스트는 Windows Update나 WSUS로 패치한다.
 
 ### 확인
@@ -104,7 +104,7 @@ VM마다 스냅샷 → 설치 → 다시 확인 → 재부팅(고르고 필요�
 - 스냅샷이 남아 있는 동안 로컬 디스크를 쓰는 VM은 라이브 마이그레이션할 수 없다. 이어서 노드를 패치할 계획이면 보관 기간을 짧게 하거나 스냅샷을 먼저 지운다.
 - 설치하는 동안 노드의 orbivisord나 게스트의 에이전트가 다시 시작해도 게스트의 설치는 끝까지 돈다. Task는 실패로 끝나고, 게스트가 끝낸 뒤에 패치 디스크를
   뗀다. 다시 확인해서 남은 공지를 본다.
-- 권한: 그 VM의 `vm.config`와 `vm.power`(스냅샷을 만들면 `vm.snapshot`). 패치 파일은 볼 수 있는 저장소의 ISO만 고를 수 있다(볼 수 없으면 없는 것과 같은
+- 권한: 관리자만(루트 `cluster.admin`, 0.1.62) 확인하고 설치한다. 패치 파일은 볼 수 있는 저장소의 ISO만 고를 수 있다(볼 수 없으면 없는 것과 같은
   404). 게스트 관리자는 에이전트 정책으로 막을 수 있다
   ([게스트 도구](guest-tools.md#orbivisor-게스트-에이전트)).
 

@@ -1662,16 +1662,8 @@ orbivisorctl remote remove dr
   먼저 적음) 모은 것 대신 저장된 원격을 돌려준다(등록·바꾸기의 응답도 같다).
 - **중계.** `/api/v1/remotes/{key}/api/{*path}`(모든 메서드)는 그 원격의 `/api/v1/{path}`로 메서드·쿼리·본문을 저장한
   토큰(`Authorization: Bearer`)으로 보내고, 상태와 본문을 그대로 흘려 돌려준다(본문 한도 없음 — 업로드·내려받기도 된다).
-  - 권한: 아래 허용 목록의 경로를 `GET`·`HEAD`로 읽는 것은 원격을 읽을 수 있는 누구나(viewer 이상), 그 밖은 메서드와
-    관계없이 이 클러스터의 admin이다. 그다음 원격이 토큰 주인의 역할로 다시 확인한다. 원격 토큰이 읽을 수 있더라도 사용자·
-    토큰·인증 영역·감사 로그·텔레메트리처럼 계정과 보안에 관한 것과 원격의 원격(`remotes` — 중계 사슬)은 이 클러스터의
-    viewer·operator가 읽지 못하게 한다. 첫 조각은 퍼센트 인코딩을 풀어 본다(`%75sers`도 `users`).
-
-    | 경로(`{*path}`) | `GET`·`HEAD` | 그 밖의 메서드 |
-    |---|---|---|
-    | 첫 조각이 `vms`·`volumes`·`storage-pools`·`backup-stores`·`networks`·`security-groups`·`snapshots`·`backups`·`backup-jobs`·`vm-imports`·`ha-groups`·`ha-checks`·`placement-rules`·`placement`·`nodes`·`tasks`·`cluster`·`version`·`settings`·`subscription`·`license`(그 아래 조각은 빼고, 계획 119)·`alerts`·`metrics`·`folders`(`grants`·`members`·`permissions`·`access` 조각이 든 경로는 빼고)·`capacity`·`topology`·`fleet`(계획 90-3), 또는 정확히 `auth/whoami` | viewer 이상 | admin |
-    | 그 밖(`users`·`tokens`·`realms`·`audit`·`telemetry`·`remotes`·다른 `auth/*`·모르는 조각) | admin | admin |
-
+  - 권한: 읽기를 포함해 이 클러스터의 admin만이다(0.1.62 — 중계는 관리자 전용인 전체 클러스터 화면의 것이다). 그다음 원격이 토큰
+    주인의 역할로 다시 확인한다.
   - 보내는 헤더는 `Content-Type`·`Content-Length`·`If-Match`·`Accept`뿐이다(쿠키·`Origin`·원래 `Authorization` 등은 보내지
     않고 `Host`는 원격 주소). 돌려주는 헤더는 `Content-Type`·`Content-Length`·`ETag`·`Retry-After`·`Content-Disposition`뿐이고,
     원격이 보낸 HTML·SVG 따위가 이 클러스터 출처의 페이지로 실행되지 않게 `Content-Type`은 `application/json`(매개변수
@@ -1687,10 +1679,7 @@ orbivisorctl remote remove dr
   - 누가 보냈나(계획 90-3): 모든 중계 요청에 `X-Orbivisor-On-Behalf-Of: <이 클러스터>/<사용자>`(보이는 ASCII 밖은 퍼센트
     인코딩)를 붙인다. 받는 클러스터는 권한에 쓰지 않고 감사 줄 `detail` 끝에 `on-behalf-of=<값>`으로만 남긴다(주체는 여전히 토큰 주인).
   - WebSocket 중계(계획 90-3): `GET watch?kinds=…&since=…`와 `GET vms/<VM>/console`은 원격의 watch·콘솔에 WebSocket으로
-    잇는다(저장한 CA·토큰). watch는 구독 종류가 모두 `vm`·`volume`·`storage-pool`·`backup-store`·`node`·`task`·`network`·
-    `snapshot`·`security-group`·`backup`·`backup-job`·`vm-import`·`settings`·`ha-group`·`placement-rule`·`folder`·
-    `volume-snapshot`이면 viewer 이상, 그 밖(grant·역할·그룹 등)은 admin이다. 콘솔은 원격 읽기와 이 클러스터 **루트**의
-    `vm.console`(operator 이상 — 원격 VM에는 폴더 grant를 걸 자리가 없다)이 있어야 하고, 열린 뒤 2초마다 다시 보아 잃으면 닫는
+    잇는다(저장한 CA·토큰). 둘 다 이 클러스터의 admin만 열 수 있고, 열린 뒤 2초마다 다시 보아 admin이 아니게 되면 닫는
     까닭 `4403 forbidden`으로 닫는다. 콘솔 열기는 감사 `action` `remote.console`(`target` `remotes/<키>`, `detail`
     `remote=<키> vm=<VM>`, 상태는 원격이 답한 것)로 남는다. 원격이 거절하면 연결을 받은 뒤 닫는 까닭 `4000 + 상태`와 원격
     오류 `code`(예: `4403 forbidden`)로 닫고, 저장한 토큰 거절은 `4502 remote_unauthorized`, 닿지 못하면 `4502
@@ -1700,8 +1689,8 @@ orbivisorctl remote remove dr
 - **웹.** "원격 클러스터" 메뉴(모두에게): 원격마다 카드(이름, 연결됨·연결 안 됨, URL, 클러스터 이름, 버전, 노드
   online/total, VM running/total, CPU, 메모리, 닿지 않으면 오류 문구), 10초마다 다시 읽는다. admin은 추가(이름, URL을 넣고
   "CA 가져오기" — 브라우저는 다른 출처를 읽지 못하므로 노드가 받은 지문을 보인다, 지문 확인 체크, API 토큰), 고치기(토큰을
-  비우면 그대로, URL·CA가 바뀌면 다시 넣으라고 알림), 지우기, 새로고침을 한다. 카드의 이름을 누르면 그 원격의 VM 목록
-  (중계 `GET /vms`, 10초마다)이고, admin은 VM마다 시작·정지(ACPI)·강제 정지(확인 뒤)를 요청한다(orbivisorctl `remote vm
+  비우면 그대로, URL·CA가 바뀌면 다시 넣으라고 알림), 지우기, 새로고침을 한다. admin이 카드의 이름을 누르면 그 원격의 VM 목록
+  (중계 `GET /vms`, 10초마다)이고, VM마다 시작·정지(ACPI)·강제 정지(확인 뒤)를 요청한다(orbivisorctl `remote vm
   start|stop [--force]`와 같은 이름, 원격 쪽 Task는 지켜보지 않고 요청했다고만 알린다). 중계의 **401**은 이 클러스터의
   세션이 끝난 것이므로 다른 화면처럼 로그인으로 돌아간다.
 - **API.** `GET`·`POST /api/v1/remotes`, `GET`·`PUT`(`If-Match` 선택)·`DELETE /api/v1/remotes/{key}`(본문

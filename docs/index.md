@@ -272,6 +272,7 @@
 - [계획 198: 화면에서 배우기 — 모든 메뉴의 그림과 설명, 학습 경로](superpowers/specs/2026-12-30-plan198-learn-by-screen-design.md) — [웹 화면](guide/web-ui.md#메뉴-지도-계획-116)
 - [계획 199: 보안 패치 — 호스트 OS와 게스트 OS, 폐쇄망](superpowers/specs/2026-12-30-plan199-os-patching-design.md) — [패치와 업그레이드](guide/patching.md#os-보안-패치호스트와-게스트-계획-199-기능-os-patching)
 - [계획 200: 도움말 매뉴얼, 화면에서 YAML 적용, 역할별 메뉴, 릴리스 노트](superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md) — [웹 화면](guide/web-ui.md), [선언형 운영](guide/declarative.md#화면에서-적용하기), [업데이트 파일](guide/patching.md#업데이트-파일로-올리기)
+- [계획 201: 관리자 전용 메뉴, 역할·권한 한 화면, ⓘ 패널과 역할별 도움말](superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md) — [웹 화면](guide/web-ui.md), [접근과 로그인](guide/access.md#로그인과-세션)
 - 계획 177: 무중단 이중화(FT, QEMU COLO) — [설계](superpowers/specs/2026-12-27-plan177-ft-design.md), [1부](superpowers/plans/2026-12-27-plan177-ft-1.md), [2부](superpowers/plans/2026-12-27-plan177-ft-2.md), [무중단 이중화](guide/ft.md)
 - [계획 171 검토: 구성원이 넘기는 쓰기를 종류별로 제한하기(구현하지 않음)](superpowers/specs/2026-12-26-plan171-member-writes-review.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)
