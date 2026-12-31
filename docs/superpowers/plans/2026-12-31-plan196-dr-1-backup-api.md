@@ -1,6 +1,7 @@
 # 계획 196 1부: 공개 백업 API 넓히기 — 구현 계획
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **끝(2027-01-01, 0.1.64).** 시험 이름이 다른 것: 죽은 세션의 스냅샷, 7일 보존, 읽는 중인 `since`는 `unused_rbd_checkpoints_are_removed` 하나가 본다.
 
 **Goal:** 바깥 백업 제품과 복제가 서로의 체크포인트를 건드리지 않고, Ceph RBD의 VM은 껐다 켜거나 다른 노드로 옮긴 뒤에도 바뀐 구역만 읽게 한다.
 
@@ -41,7 +42,7 @@
   - `OpenBackupSession.chain: Option<String>`, `TaskOp::BackupApiSession.chain: Option<String>`(둘 다 없으면 직렬화하지 않음), `SessionView.chain: Option<String>`
   - `node::DR_REPLICATION = "dr-replication"`
 
-- [ ] 실패하는 시험(types)
+- [x] 실패하는 시험(types)
 
 ```rust
 #[test]
@@ -63,8 +64,8 @@ fn a_chain_is_part_of_the_checkpoint_name() {
 }
 ```
 
-- [ ] 실패하는 시험(api): `a_named_chain_needs_every_node`(한 노드가 `dr-replication`을 알리지 않으면 `chain`이 든 요청은 409 `cluster_upgrading`, 없는 요청은 202), 틀린 이름은 400
-- [ ] 구현하고 `cargo test -p orbivisor-types backup_api`, `cargo test -p orbivisor-api --test backup_api --test openapi`, `cargo test -p orbivisord --bins data_format` 통과. 커밋
+- [x] 실패하는 시험(api): `a_named_chain_needs_every_node`(한 노드가 `dr-replication`을 알리지 않으면 `chain`이 든 요청은 409 `cluster_upgrading`, 없는 요청은 202), 틀린 이름은 400
+- [x] 구현하고 `cargo test -p orbivisor-types backup_api`, `cargo test -p orbivisor-api --test backup_api --test openapi`, `cargo test -p orbivisord --bins data_format` 통과. 커밋
 
 ### Task 2: 사슬마다 체크포인트 하나
 
@@ -74,10 +75,10 @@ fn a_chain_is_part_of_the_checkpoint_name() {
 - Consumes: Task 1의 이름 함수, 있는 `ctx.hv.backup_bitmaps(vm)`·`drop_bitmaps(ctx, vm, &names)`(`tasks/vm_replicate.rs`)
 - Produces: commit 뒤 부르는 `async fn prune_chain(ctx, vm: Uuid, chain: Option<&str>, keep: Uuid)`: 같은 사슬의 다른 체크포인트를 모두 지운다. 실패는 경고만.
 
-- [ ] 실패하는 시험 `chains_do_not_touch_each_other`: 기본 사슬 commit(A) → `chain: "dr"` commit(B) → 기본 사슬을 `since: A`로 열면 `incremental: true`, `dr`를 `since: B`로 열어도 `incremental: true`
-- [ ] 실패하는 시험 `repeated_full_sessions_leave_one_checkpoint`: `since` 없이 세 번 commit → 디스크의 `opl-ext-` 비트맵은 마지막 하나
-- [ ] 실패하는 시험 `a_fifth_chain_is_refused`: 살아 있는 사슬이 4개일 때 새 사슬은 Task가 `this VM already has 4 backup chains (a, b, c, d); remove one first`로 실패
-- [ ] 구현, 통과, 커밋
+- [x] 실패하는 시험 `chains_do_not_touch_each_other`: 기본 사슬 commit(A) → `chain: "dr"` commit(B) → 기본 사슬을 `since: A`로 열면 `incremental: true`, `dr`를 `since: B`로 열어도 `incremental: true`
+- [x] 실패하는 시험 `repeated_full_sessions_leave_one_checkpoint`: `since` 없이 세 번 commit → 디스크의 `opl-ext-` 비트맵은 마지막 하나
+- [x] 실패하는 시험 `a_fifth_chain_is_refused`: 살아 있는 사슬이 4개일 때 새 사슬은 Task가 `this VM already has 4 backup chains (a, b, c, d); remove one first`로 실패
+- [x] 구현, 통과, 커밋
 
 ### Task 3: RBD 스냅샷 체크포인트
 
@@ -95,8 +96,8 @@ fn a_chain_is_part_of_the_checkpoint_name() {
 
 세션의 흐름: 스냅샷 `checkpoint_name(chain, task.id)`를 찍는다(켜진 VM은 `snapshot_save`, 꺼진 VM은 디스크마다 `snapshot_create`) → `since` 스냅샷이 모든 디스크에 있으면 증분 → 스냅샷에서 읽기 전용 `qemu-nbd`를 연다. commit이면 같은 사슬의 앞 스냅샷을 지우고, 아니면 이번 것을 지운다. `since` 뒤에 생긴 디스크는 스냅샷이 없으므로 그 세션은 전체가 되고 까닭은 `disk data was added after checkpoint <id>`다.
 
-- [ ] 실패하는 시험(driver, 가짜 `RbdOps`): `a_diff_keeps_discarded_extents`(입력 `[{"offset":0,"length":4194304,"exists":"true"},{"offset":4194304,"length":4194304,"exists":"false"}]` → `[(0, 8388608)]`), `a_missing_snapshot_is_an_error`, `a_reverted_image_is_compared_exactly`(기준 스냅샷 번호 5, 표시 5 → `--whole-object` 없음 / 기준 6, 표시 5 → 있음), `a_revert_marks_the_image_first`(메타를 적지 못하면 `rollback`을 부르지 않음)
-- [ ] 실패하는 시험(api, `backup_api_rbd.rs`)
+- [x] 실패하는 시험(driver, 가짜 `RbdOps`): `a_diff_keeps_discarded_extents`(입력 `[{"offset":0,"length":4194304,"exists":"true"},{"offset":4194304,"length":4194304,"exists":"false"}]` → `[(0, 8388608)]`), `a_missing_snapshot_is_an_error`, `a_reverted_image_is_compared_exactly`(기준 스냅샷 번호 5, 표시 5 → `--whole-object` 없음 / 기준 6, 표시 5 → 있음), `a_revert_marks_the_image_first`(메타를 적지 못하면 `rollback`을 부르지 않음)
+- [x] 실패하는 시험(api, `backup_api_rbd.rs`)
   - `a_checkpoint_survives_a_restart`: commit → VM 끄고 켜기 → `since`로 열면 `incremental: true`
   - `a_stopped_vm_is_incremental_too`: 꺼진 VM에서도 `checkpoint`가 있고 다음 세션이 증분
   - `a_revert_is_part_of_the_next_increment`: `since` 뒤 볼륨을 되돌려도 증분이고 바뀐 구역은 가짜가 준 것 그대로
@@ -105,8 +106,8 @@ fn a_chain_is_part_of_the_checkpoint_name() {
   - `an_encrypted_or_mixed_vm_uses_the_bitmap`: 한 디스크가 qcow2이거나 암호화면 `fleece_calls`가 1
   - `the_vm_is_not_held_while_a_session_is_open`: 세션이 `ready`인 동안 VM 스냅샷 Task가 `succeeded`
   - `abort_removes_the_snapshot`
-- [ ] 구현: RBD 세션은 VM의 Task 줄에 서지 않는다(`tasks.rs`의 줄 고르기에서 세션 id를 쓴다). 스냅샷을 찍는 순간 VM이 옮겨졌거나 꺼지면 Task가 `VM changed while the snapshot was taken; try again`으로 실패한다.
-- [ ] 통과, 커밋
+- [x] 구현: RBD 세션은 VM의 Task 줄에 서지 않는다(`tasks.rs`의 줄 고르기에서 세션 id를 쓴다). 스냅샷을 찍는 순간 VM이 옮겨졌거나 꺼지면 Task가 `VM changed while the snapshot was taken; try again`으로 실패한다.
+- [x] 통과, 커밋
 
 ### Task 4: 남은 체크포인트 치우기
 
@@ -115,8 +116,8 @@ fn a_chain_is_part_of_the_checkpoint_name() {
 **Interfaces:**
 - Produces: `sweep_checkpoints(ctx)`: `tag_sweep`마다, RBD 볼륨의 `parse_checkpoint`되는 태그 가운데 (1) 그 세션 Task가 commit으로 끝나지 않았고 지금 돌지도 않거나 (2) 만든 지 7일(`CHECKPOINT_MAX_AGE`)이 지난 것을 지운다. Task 기록이 이미 없으면(janitor가 지움) 나이로만 본다.
 
-- [ ] 실패하는 시험: `a_snapshot_of_a_dead_session_is_removed`, `a_checkpoint_is_kept_for_seven_days`(6일은 남고 8일은 지워짐), `the_checkpoint_of_an_open_session_is_kept`(8일이 지났어도 지금 읽는 `since`는 남는다)
-- [ ] 구현, 통과, 커밋
+- [x] 실패하는 시험: `a_snapshot_of_a_dead_session_is_removed`, `a_checkpoint_is_kept_for_seven_days`(6일은 남고 8일은 지워짐), `the_checkpoint_of_an_open_session_is_kept`(8일이 지났어도 지금 읽는 `since`는 남는다)
+- [x] 구현, 통과, 커밋
 
 ### Task 5: 해시와 펌웨어
 
@@ -128,16 +129,16 @@ fn a_chain_is_part_of_the_checkpoint_name() {
   - `GET /backup-data/{id}/firmware/{kind}`(`uefi-vars`|`tpm`) → 200 바이트 또는 404 `no_firmware`. 암호화된 vTPM(`spec.encryption`)은 409 `tpm_encrypted`: 상태가 이 클러스터의 키로 잠겨 있어 다른 곳에서 열 수 없다. 내용은 세션을 열 때 읽어 노드 메모리에 두고, 닫으면 지운다.
   - `DataInfo.firmware: Vec<String>`(있는 것의 이름)
 
-- [ ] 실패하는 시험: `hashes_match_the_disk`(1.5 MiB 디스크 → 조각 둘, 둘째는 512 KiB의 해시, 뒤가 빈 디스크의 0 조각), `a_hash_request_is_bounded`(300 MiB를 물으면 256개와 `next`), `firmware_goes_only_to_the_ticket`(틀린 티켓 404, 쓰기 세션 409 `write_only_session`, 답에 `cache-control: no-store`), `an_encrypted_tpm_is_refused`, `firmware_never_shows_in_debug`(`ApiSession`·`Ready`의 `Debug`)
-- [ ] 감사: 펌웨어를 읽으면 `backup-session firmware <kind>` 한 줄. 해시와 디스크 읽기는 지금처럼 남기지 않는다.
-- [ ] 구현, 통과, 커밋
+- [x] 실패하는 시험: `hashes_match_the_disk`(1.5 MiB 디스크 → 조각 둘, 둘째는 512 KiB의 해시, 뒤가 빈 디스크의 0 조각), `a_hash_request_is_bounded`(300 MiB를 물으면 256개와 `next`), `firmware_goes_only_to_the_ticket`(틀린 티켓 404, 쓰기 세션 409 `write_only_session`, 답에 `cache-control: no-store`), `an_encrypted_tpm_is_refused`, `firmware_never_shows_in_debug`(`ApiSession`·`Ready`의 `Debug`)
+- [x] 감사: 펌웨어를 읽으면 `backup-session firmware <kind>` 한 줄. 해시와 디스크 읽기는 지금처럼 남기지 않는다.
+- [x] 구현, 통과, 커밋
 
 ### Task 6: 안내서·CLI·예제와 실물 확인
 
 **Files:** Modify `docs/guide/backup-api.md`, `scripts/backup-api-client.py`, `web/src/api/schema.d.ts`(생성), `web/src/releases/notes/<버전>.md`; Create `W/deploy/p196/api.sh`(저장소 밖)
 
-- [ ] 안내서: 사슬, RBD 체크포인트(남는 때, 7일, 붙잡는 공간), 해시, 펌웨어, 줄에 서지 않는 세션. "앞 체크포인트는 지운다 — VM마다 하나"를 "사슬마다 하나"로
-- [ ] 예제 클라이언트에 `--chain`과 `--resync`(해시로 다른 조각만 받기)를 더하고 `--self-test` 통과
-- [ ] `pnpm gen:api` 차이를 커밋
+- [x] 안내서: 사슬, RBD 체크포인트(남는 때, 7일, 붙잡는 공간), 해시, 펌웨어, 줄에 서지 않는 세션. "앞 체크포인트는 지운다 — VM마다 하나"를 "사슬마다 하나"로
+- [x] 예제 클라이언트에 `--chain`과 `--resync`(해시로 다른 조각만 받기)를 더하고 `--self-test` 통과
+- [x] `pnpm gen:api` 차이를 커밋
 - [x] 진짜 Ceph(ov194): 디스크 둘인 VM(TCG)에 쓰면서 세션 20번, 사본과 스냅샷의 내용이 매번 같음 / 템플릿에서 만든(복제본) VM을 여러 번 되돌리며 같은 확인 / VM을 껐다 켠 뒤 증분 / 다른 노드로 라이브 마이그레이션한 뒤 증분 / 세션 중 `orbivisord` 강제 종료 뒤 남은 스냅샷을 다음 세션이 지움 / 8 GiB 디스크에서 바뀐 것 64 MiB를 받는 시간
-- [ ] 보안 검토(새 읽기 길 둘, 줄에 서지 않는 세션, 스냅샷이 공간을 채우는 공격), clippy, 전체 시험은 svc01·svc02. 커밋
+- [x] 보안 검토(새 읽기 길 둘, 줄에 서지 않는 세션, 스냅샷이 공간을 채우는 공격), clippy, 전체 시험은 svc01·svc02. 커밋
