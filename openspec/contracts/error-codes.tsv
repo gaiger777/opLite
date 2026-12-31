@@ -50,11 +50,14 @@ error:ca_rotation_waiting	409	1	crates/orbivisor-api/src/ca_rotation.rs
 error:cannot_delete_self	409	1	crates/orbivisor-api/src/users.rs
 error:cannot_reset_self	409	1	crates/orbivisor-api/src/two_factor.rs
 error:cdrom_local	409	2	crates/orbivisor-api/src/vms.rs
-error:ceph_busy	409	2	crates/orbivisor-api/src/ceph.rs
+error:ceph_busy	409	3	crates/orbivisor-api/src/ceph.rs
 error:ceph_crush_in_sync	409	1	crates/orbivisor-api/src/ceph_crush.rs
 error:ceph_crush_invalid	409	1	crates/orbivisor-api/src/ceph_crush.rs
-error:ceph_exists	409	7	crates/orbivisor-api/src/ceph.rs
-error:ceph_limit	409	4	crates/orbivisor-api/src/ceph.rs
+error:ceph_exists	409	8	crates/orbivisor-api/src/ceph.rs
+error:ceph_fs_exists	409	1	crates/orbivisor-api/src/ceph_fs.rs
+error:ceph_fs_policy	BAD_REQUEST	1	crates/orbivisor-api/src/ceph_fs.rs
+error:ceph_limit	409	5	crates/orbivisor-api/src/ceph.rs
+error:ceph_mds_needed	409	1	crates/orbivisor-api/src/ceph_fs.rs
 error:ceph_min_size_one	409	1	crates/orbivisor-api/src/ceph_pools.rs
 error:ceph_no_old_key	409	1	crates/orbivisor-api/src/ceph_keys.rs
 error:ceph_not_healthy	409	1	crates/orbivisor-api/src/ceph.rs
@@ -340,7 +343,7 @@ error:placement_unavailable	SERVICE_UNAVAILABLE	1	crates/orbivisor-api/src/score
 error:plan_blocked	409	1	crates/orbivisor-api/src/declarative/mod.rs
 error:plan_not_found		1	crates/orbivisor-api/src/declarative/mod.rs
 error:plan_stale	PRECONDITION_FAILED	1	crates/orbivisor-api/src/declarative/mod.rs
-error:pool_exists	409	3	crates/orbivisor-api/src/ceph.rs
+error:pool_exists	409	4	crates/orbivisor-api/src/ceph.rs
 error:pool_in_use	409	6	crates/orbivisor-api/src/backups.rs
 error:pool_not_file	BAD_REQUEST	1	crates/orbivisor-api/src/vm_exports.rs
 error:pool_not_found	409	1	crates/orbivisor-api/src/fleet_incoming.rs

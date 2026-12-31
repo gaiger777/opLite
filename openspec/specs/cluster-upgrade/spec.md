@@ -1,6 +1,6 @@
 # cluster-upgrade
 
-> 기준 main `369fe894` (2026-12-30) · 도메인 cluster · 계보 계획 118, 143, 152, 169, 171, 177, 179, 181, 193 · 안내서 `docs/guide/cluster.md#클러스터-업그레이드`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 cluster · 계보 계획 118, 143, 152, 169, 171, 177, 179, 181, 193, 194 · 안내서 `docs/guide/cluster.md#클러스터-업그레이드`
 
 ## Purpose
 
@@ -26,6 +26,12 @@ API는 `GET /cluster-upgrades`, `GET /cluster-upgrades/{key}`, `GET /cluster-upg
 
 API는 기능 `cluster-upgrade`를 알리지 않은 노드(위트니스 포함)가 하나라도 있으면 `POST /cluster-upgrades`를 사전 점검보다 먼저 409
 `cluster_upgrading`으로 거절하고, 리더는 그런 노드가 있는 동안 이미 만든 업그레이드를 나아가게 하지 않아야 한다(SHALL).
+
+#### Scenario: 순차 업그레이드 도중 새 CephFS 풀을 저장하지 않는다
+
+- **GIVEN** `ceph-fs`가 없는 이전 빌드와 기능을 알리는 새 빌드가 함께 돈다
+- **WHEN** 새 노드에 `pool create files --cephfs files`를 보낸다
+- **THEN** `cluster_upgrading`으로 실패한다. 업그레이드 자체의 진행 조건에는 이 기능을 더하지 않는다
 
 #### Scenario: 구판과 신판이 섞인 동안의 SAML 영역 생성
 
@@ -850,7 +856,7 @@ orbivisord는 cluster 디렉터리의 `last-version`이 지금 판과 다르면 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 읽기는 클러스터 읽기, 바꾸기는 클러스터 관리 권한이다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/cluster_upgrades.rs::create_and_control` | 시험 |
-| 모든 노드가 기능을 알릴 때만 시작하고 나아간다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::create_upgrade` `crates/orbivisor-api/src/cluster_upgrades/manager.rs::tick` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/cluster.rs::missing_feature` `crates/orbivisor-types/src/node.rs::CLUSTER_UPGRADE` `crates/orbivisor-api/src/ca_rotation.rs::refuse_during_rotation` `crates/orbivisor-api/src/realms.rs::require_role_features` `crates/orbivisord/tests/upgrade.rs::MIXED_CHECKED` | `crates/orbivisor-api/tests/cluster_upgrades.rs::mixed_versions_refuse_upgrades_and_migration_settings` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade` | 시험 |
+| 모든 노드가 기능을 알릴 때만 시작하고 나아간다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::create_upgrade` `crates/orbivisor-api/src/cluster_upgrades/manager.rs::tick` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/cluster.rs::missing_feature` `crates/orbivisor-types/src/node.rs::CLUSTER_UPGRADE` `crates/orbivisor-api/src/ca_rotation.rs::refuse_during_rotation` `crates/orbivisor-api/src/realms.rs::require_role_features` `crates/orbivisord/tests/upgrade.rs::MIXED_CHECKED` `crates/orbivisor-api/src/resources.rs::create_pool` | `crates/orbivisor-api/tests/cluster_upgrades.rs::mixed_versions_refuse_upgrades_and_migration_settings` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade` | 시험 |
 | 미리 보기와 시작은 같은 계획을 쓴다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::check_upgrade` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::preview_upgrade` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::create_upgrade` `crates/orbivisor-types/src/upgrade.rs::UpgradeOptions` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::bundle_checks` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::rollback_checks` | `crates/orbivisor-api/tests/cluster_upgrades.rs::precheck_and_plan` `crates/orbivisor-api/tests/cluster_upgrades.rs::create_and_control` `crates/orbivisor-api/tests/update_bundles.rs::older_and_equal_bundles_do_not_start_an_upgrade` `crates/orbivisor-api/tests/update_bundles.rs::each_rollback_check_blocks_and_names_the_record` | 시험 |
 | 투표 노드가 셋보다 적으면 알고 받아들여야 시작한다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` | `crates/orbivisor-api/tests/cluster_upgrades.rs::precheck_and_plan` | 시험 |
 | 업데이트를 확인하지 않는 노드는 apt로 올리지 않는다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` | `crates/orbivisor-api/tests/cluster_upgrades.rs::precheck_and_plan` | 시험 |
@@ -881,6 +887,8 @@ orbivisord는 cluster 디렉터리의 `last-version`이 지금 판과 다르면 
 | 판이 바뀐 노드는 사본을 남긴 뒤에만 저장소를 연다 | `crates/orbivisord/src/upgrade_copy.rs::before_open` `crates/orbivisord/src/upgrade_copy.rs::mark_opened` `crates/orbivisord/src/upgrade_copy.rs::prune` `crates/orbivisord/src/main.rs::skip_upgrade_copy` `crates/orbivisord/src/upgrade_copy.rs::copied_since` | `crates/orbivisord/src/upgrade_copy.rs::copies_when_version_changes` `crates/orbivisord/src/upgrade_copy.rs::keeps_two_newest` `crates/orbivisord/src/upgrade_copy.rs::refuses_when_copy_fails` `crates/orbivisord/src/upgrade_copy.rs::skip_flag_skips` `crates/orbivisord/src/upgrade_copy.rs::no_copy_when_same_or_first_start` `crates/orbivisord/src/upgrade_copy.rs::mark_opened_writes_version_private` `crates/orbivisord/src/upgrade_copy.rs::restarts_keep_the_copy_taken_before_the_upgrade` | 시험 |
 
 ## 확인 메모
+
+- **419a61f6 대조** — 혼용 시험은 이전 노드가 `ceph-fs`를 모르고 아직 마지막 노드를 올리기 전일 때 거절을 단언한다. 실제 Ceph 클러스터의 MDS를 재시작하는 시험은 아니다.
 
 - **369fe894 대조** — 혼용 시험의 추가 단언은 SAML 생성 CLI의 `(cluster_upgrading)`에 한정된다. 새 기능이 아닌 조합에서는 이 단언을 건너뛴다. 어느 검사에서 거절했는지는 이 단언으로 구분할 수 없다. HTTP 상태는 `crates/orbivisor-api/src/cluster.rs::upgrading`과 `crates/orbivisor-api/src/cluster.rs::lacking_feature`에서 확인했다. SCIM 토큰·영역 만료 경보의 별도 조건은 `scim-tokens`·`alert-rules`에서 다룬다.
 

@@ -1,6 +1,6 @@
 # volume-import
 
-> 기준 main `79184548` (2026-12-27) · 도메인 storage · 계보 계획 5, 57, 58, 77, 97, 175, 176 · 안내서 `docs/guide/vms.md#이미지-업로드와-머신-종류`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 storage · 계보 계획 5, 57, 58, 77, 97, 175, 176, 194 · 안내서 `docs/guide/vms.md#이미지-업로드와-머신-종류`
 
 ## Purpose
 
@@ -79,15 +79,22 @@ API는 `format`을 적지 않으면 파일 풀은 qcow2, LVM-thin·ZFS·RBD는 r
 - **WHEN** 공유 LVM 풀에 `format=qcow2`를 적는다
 - **THEN** 409 `cluster_upgrading`이고, 형식을 적지 않으면 raw로 받는다
 
-### Requirement: ISO는 디렉터리·NFS 풀에 raw로만 둔다
+### Requirement: ISO는 디렉터리·NFS·CephFS 풀에 raw로만 둔다
 
-API는 `content`가 `iso`인 올리기와 URL 받기를 모든 노드가 `install-media`를 알리고, 풀이 디렉터리나 NFS이고, 원본과 볼륨의 형식이 raw일 때만
+API는 `content`가 `iso`인 올리기와 URL 받기를 모든 노드가 `install-media`를 알리고, 풀이 디렉터리·NFS·CephFS 가운데 하나이고, 원본과 볼륨의 형식이 raw일 때만
 받아야 한다(SHALL).
 
 #### Scenario: 블록 풀
 
 - **WHEN** LVM-thin 풀에 `content=iso`로 올린다
-- **THEN** 400이고 문구는 `ISO images can be kept only in dir or nfs pools`다
+- **THEN** 400이고 문구는 `ISO images can be kept only in dir, nfs or cephfs pools`다
+
+#### Scenario: CephFS에 설치 매체 올리기
+
+- **GIVEN** 모든 노드가 `install-media`를 알리고 접속한 노드에서 CephFS 풀 `files`를 쓸 수 있다
+- **WHEN** 웹에서 ISO를 올릴 풀을 고른다
+- **THEN** 쓸 수 있는 풀 가운데 `files`가 남고 RBD는 빠진다
+- **AND** `content=iso`와 `source_format=raw`로 `files`를 지정하고 `format`을 비우면 서버가 raw로 정한다
 
 #### Scenario: raw가 아닌 형식
 
@@ -164,7 +171,7 @@ API는 `POST /uploads`가 확인을 지나면 업로드를 201로 열어 받은 
 
 ### Requirement: 형식이 같은 원본은 파일 풀에 바로 받는다
 
-API는 원본과 볼륨의 형식이 같고(raw끼리, qcow2끼리) 풀이 이 노드에서 쓸 수 있는 디렉터리·NFS 풀이면 조각을 풀 안의 임시 파일에 받고, 끝내면 변환 없이
+API는 원본과 볼륨의 형식이 같고(raw끼리, qcow2끼리) 풀이 이 노드에서 쓸 수 있는 디렉터리·NFS·CephFS 풀이면 조각을 풀 안의 임시 파일에 받고, 끝내면 변환 없이
 그 파일을 볼륨 파일로 삼아야 한다(SHALL).
 
 #### Scenario: raw를 raw 볼륨으로
@@ -178,6 +185,12 @@ API는 원본과 볼륨의 형식이 같고(raw끼리, qcow2끼리) 풀이 이 �
 - **WHEN** qcow2 이미지를 qcow2 볼륨으로 올려 끝낸다
 - **THEN** Task는 원본 검사(`qemu-img info`)와 `qemu-img check`만 하고 `qemu-img convert`는 하지 않으며, 누수만 있으면 성공한다
 - **AND** 이미지가 손상됐으면 Task는 원인 코드 `image_unsupported`로 실패하고 볼륨과 파일이 남지 않는다
+
+#### Scenario: CephFS에서 형식을 유지하는 조각 업로드
+
+- **GIVEN** 접속 노드의 풀 상태와 마운트 확인이 모두 성공한다
+- **WHEN** CephFS에 raw ISO를 raw로 받는 조각 업로드를 연다
+- **THEN** `direct`가 true이고 마운트된 풀 안에 `.raw.part`로 끝나는 파일을 쓴다
 
 #### Scenario: 형식을 바꾸는 원본
 
@@ -715,11 +728,11 @@ API는 가져오기 대상 검사나 다운로드 노드 선택에서 `pool_unav
 | 사전 확인과 올리기는 같은 확인을 쓴다 | `crates/orbivisor-api/src/volumes.rs::once_pool_checked` `crates/orbivisor-api/src/volumes.rs::check_import_target_on`, `crates/orbivisor-api/src/volumes.rs::check_import_volume` `crates/orbivisor-api/src/containers.rs::check_new_content` `crates/orbivisor-api/src/volumes.rs::download_volume` | `crates/orbivisor-api/tests/import_check.rs::check_rejects_with_the_upload_codes`, `crates/orbivisor-api/tests/uploads.rs::opening_checks_like_the_one_shot_upload` `crates/orbivisor-api/tests/containers.rs::root_volumes_are_only_for_containers` | 시험 |
 | 대상 풀의 할당 권한이 있어야 한다 | `crates/orbivisor-api/src/volumes.rs::check_import_target_on`, `crates/orbivisor-api/src/volumes.rs::download_volume`, `crates/orbivisor-api/src/uploads.rs::write_chunk` | `crates/orbivisor-api/tests/import_check.rs::check_rejects_with_the_upload_codes`, `crates/orbivisor-api/tests/uploads.rs::opening_checks_like_the_one_shot_upload` | 시험 |
 | 만들 볼륨의 형식은 풀이 담는 형식이다 | `crates/orbivisor-api/src/volumes.rs::new_volume_format`, `crates/orbivisor-api/src/volumes.rs::check_volume_format` | `crates/orbivisor-api/tests/pools.rs::lvm_thin_pools_are_node_local_and_hold_raw_volumes`, `crates/orbivisor-api/tests/pools.rs::zfs_pools_are_node_local_and_hold_raw_volumes`, `crates/orbivisor-api/tests/pools.rs::lvm_shared_pools_are_always_shared_and_hold_qcow2_or_raw_volumes` | 시험 |
-| ISO는 디렉터리·NFS 풀에 raw로만 둔다 | `crates/orbivisor-api/src/volumes.rs::check_iso`, `crates/orbivisor-api/src/volumes.rs::check_import_target_on` | `crates/orbivisor-api/tests/volumes.rs::iso_volumes_follow_the_iso_rules`, `crates/orbivisor-api/tests/downloads.rs::download_requests_are_checked` | 시험 |
+| ISO는 디렉터리·NFS·CephFS 풀에 raw로만 둔다 | `crates/orbivisor-api/src/volumes.rs::check_iso`, `crates/orbivisor-api/src/volumes.rs::check_import_target_on` `crates/orbivisor-types/src/storage.rs::pool_holds_isos` `web/src/isos/isos.ts::isoPools` `web/src/storage/pools.ts::holdsFiles` `web/src/storage/create/ImageCard.tsx::ImageCard` | `crates/orbivisor-api/tests/volumes.rs::iso_volumes_follow_the_iso_rules`, `crates/orbivisor-api/tests/downloads.rs::download_requests_are_checked` `crates/orbivisor-types/src/storage.rs::cephfs_is_a_shared_file_pool` | 시험 |
 | 받을 자리에 파일과 1 GiB가 남을 때만 받는다 | `crates/orbivisor-api/src/volumes.rs::check_space`, `crates/orbivisor-api/src/uploads.rs::create_upload`, `crates/orbivisor-api/src/uploads.rs::write_chunk` | `crates/orbivisor-api/tests/uploads.rs::open_uploads_reserve_their_space_on_the_pool`, `crates/orbivisor-api/tests/import_check.rs::check_rejects_with_the_upload_codes` | 시험 |
 | 한 번 올리기는 길이를 아는 본문을 받아 Task로 가져온다 | `crates/orbivisor-api/src/volumes.rs::import_volume`, `crates/orbivisor-api/src/volumes.rs::content_length` | `crates/orbivisor-api/tests/volumes.rs::imports_uploaded_vmdk`, `crates/orbivisor-api/tests/import_check.rs::upload_without_content_length_is_rejected_before_other_checks` | 시험 |
 | 조각 업로드는 먼저 열고 받을 자리를 정한다 | `crates/orbivisor-api/src/uploads.rs::create_upload` | `crates/orbivisor-api/tests/uploads.rs::chunks_go_in_order_resume_and_complete_into_a_converted_volume`, `crates/orbivisor-api/tests/uploads.rs::uploads_keep_the_fingerprint_and_audit_only_open_complete_discard` | 시험 |
-| 형식이 같은 원본은 파일 풀에 바로 받는다 | `crates/orbivisor-api/src/uploads.rs::direct_root`, `crates/orbivisor-api/src/uploads.rs::as_is`, `crates/orbivisor-api/src/tasks.rs::import_volume` | `crates/orbivisor-api/tests/uploads.rs::raw_uploads_write_straight_into_the_pool`, `crates/orbivisor-api/tests/uploads.rs::qcow2_uploads_write_straight_into_the_pool_and_are_checked` | 시험 |
+| 형식이 같은 원본은 파일 풀에 바로 받는다 | `crates/orbivisor-api/src/uploads.rs::direct_root`, `crates/orbivisor-api/src/uploads.rs::as_is`, `crates/orbivisor-api/src/tasks.rs::import_volume` `crates/orbivisor-driver/src/storage.rs::check_pool_root_with` `crates/orbivisor-driver/src/storage.rs::pool_root` | `crates/orbivisor-api/tests/uploads.rs::raw_uploads_write_straight_into_the_pool`, `crates/orbivisor-api/tests/uploads.rs::qcow2_uploads_write_straight_into_the_pool_and_are_checked` | 시험 |
 | 조각은 받은 데에서 이어지는 것만 받는다 | `crates/orbivisor-api/src/uploads.rs::write_chunk` | `crates/orbivisor-api/tests/uploads.rs::chunks_go_in_order_resume_and_complete_into_a_converted_volume` | 시험 |
 | 끊긴 조각은 닿은 데까지 남는다 | `crates/orbivisor-api/src/uploads.rs::write_chunk`, `crates/orbivisor-api/src/uploads.rs::received` | `crates/orbivisor-api/tests/uploads.rs::an_interrupted_chunk_keeps_what_arrived` | 시험 |
 | 업로드는 연 사람만 다룬다 | `crates/orbivisor-api/src/uploads.rs::own`, `crates/orbivisor-api/src/uploads.rs::list_uploads`, `crates/orbivisor-api/src/uploads.rs::delete_upload` | `crates/orbivisor-api/tests/uploads.rs::opening_checks_like_the_one_shot_upload` | 시험 |
@@ -746,6 +759,7 @@ API는 가져오기 대상 검사나 다운로드 노드 선택에서 `pool_unav
 ## 확인 메모
 
 - **계보**:
+  - 계획 194 1부에서 CephFS를 ISO 대상과 같은 형식의 조각을 직접 받는 풀에 포함했다.
   - 계획 5가 본문을 스트리밍하는 `POST /volumes/import`와 Task `volume-import`를 만들었다.
   - 계획 57(설계 `docs/superpowers/specs/2026-11-17-install-media-cloud-init-design.md`)이 `content=iso`와 `POST /volumes/download`, Task
     `volume-download`를 더했다. 계획 58이 SHA-512와 체크섬 파일을 더했다.
@@ -756,6 +770,7 @@ API는 가져오기 대상 검사나 다운로드 노드 선택에서 `pool_unav
   "실기 미확인"이라고 밝힌 동작은 찾지 못했다.
   - 계획 175·176의 루트 종류와 커밋 `bff4fd58`·`af573f7f`의 첫 풀 확인 대기 조건을 대조했다.
 - **문서와 코드의 차이**:
+  - `docs/guide/vms.md`의 ISO 이미지 절은 디렉터리·NFS에만 둔다고 하고 이미지 업로드 절도 두 종류만 열거한다. `check_iso`와 `direct_root`는 CephFS도 파일 풀로 처리한다.
   - `docs/guide/vms.md` 설치 매체와 cloud-init "넣지 않은 것" — 이어 받기 업로드가 없다 — 조각 업로드가 이어 받는다(같은 안내서의 뒤 절은 맞다).
   - 같은 절 — 받기는 "볼륨 쓰기 권한(operator 이상)"이 있어야 한다 — 코드는 역할 이름이 아니라 대상 풀의 `storage.allocate`를 본다.
   - `docs/guide/vms.md` 이미지 라이브러리 — URL 받기 경로를 `POST /volumes/-download`로 적었다 — 코드는 `POST /volumes/download`다.
@@ -775,6 +790,7 @@ API는 가져오기 대상 검사나 다운로드 노드 선택에서 `pool_unav
   - Task `volume-import`의 설명(`crates/orbivisor-types/src/task.rs::TaskOp`) — `source`를 변환하고 끝나면 지운다 — 풀에 바로 받은 업로드는 `source`가 곧 볼륨
     파일이라 변환하지도 지우지도 않는다(`crates/orbivisor-api/src/tasks.rs::import_volume`).
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - CephFS는 `pool_holds_isos`가 참인 것과 블록 풀 거절 문구까지 시험한다. CephFS를 웹에서 고르고 ISO 형식을 생략하거나 조각을 풀에 직접 받는 흐름은 코드로 확인했다.
   - 사전 확인과 올리기는 같은 확인을 쓴다: 예약된 이름은 `import`만 시험하고 `download`는 코드로 확인했다.
   - 대상 풀의 할당 권한이 있어야 한다: "업로드를 연 뒤 권한을 거뒀다", URL 받기의 권한.
   - 받을 자리에 파일과 1 GiB가 남을 때만 받는다: "올리는 동안 공간이 줄었다". 예약 시험은 빈 공간이 4 GiB보다 적으면 건너뛴다.

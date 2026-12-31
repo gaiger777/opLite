@@ -1,6 +1,6 @@
 # incremental-backups
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 protection · 계보 계획 40, 42, 55, 58, 59, 68, 103, 121, 177 · 안내서 `docs/guide/backup.md#백업과-복원`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 protection · 계보 계획 40, 42, 55, 58, 59, 68, 103, 121, 177, 194 · 안내서 `docs/guide/backup.md#백업과-복원`
 
 ## Purpose
 
@@ -417,7 +417,7 @@ API는 `incremental`이 `true`인 백업 요청을 기능 `incremental-backup`�
 
 ### Requirement: 깨진 비트맵은 막기 전에 지운다
 
-노드는 QEMU가 비정상으로 끝나 inconsistent로 남은 `opl-` 비트맵을 VM을 켤 때와 마이그레이션·실행 중 크기 바꾸기 앞에서 지우고, 디렉터리·NFS 풀의 꺼진 qcow2 디스크는 크기를 바꾸기 전에 `opl-` 비트맵을 모두 지워야 한다(SHALL).
+노드는 QEMU가 비정상으로 끝나 inconsistent로 남은 `opl-` 비트맵을 VM을 켤 때와 마이그레이션·실행 중 크기 바꾸기 앞에서 지우고, 디렉터리·NFS·CephFS 풀의 꺼진 qcow2 디스크는 크기를 바꾸기 전에 `opl-` 비트맵을 모두 지워야 한다(SHALL).
 
 #### Scenario: QEMU가 죽은 뒤 켰다
 
@@ -430,6 +430,12 @@ API는 `incremental`이 `true`인 백업 요청을 기능 `incremental-backup`�
 
 - **WHEN** 같은 디스크를 VM이 꺼진 채 2 GiB로 늘린다
 - **THEN** 비트맵을 지운 뒤 크기가 바뀐다
+
+#### Scenario: CephFS에서 정상 비트맵이 있는 디스크 크기를 늘린다
+
+- **GIVEN** VM이 꺼져 있고 CephFS의 qcow2 디스크에 온전한 `opl-` 비트맵과 다른 이름의 비트맵이 있다
+- **WHEN** 파일 드라이버로 크기를 늘린다
+- **THEN** 크기를 늘리기 전에 `opl-`로 시작하는 비트맵만 모두 지운다
 
 ### Requirement: 라이브 마이그레이션은 비트맵을 함께 옮긴다
 
@@ -549,7 +555,7 @@ CLI의 `backup create --incremental`은 Task가 끝난 뒤 백업을 읽어 증�
 | 실패한 백업은 앞 백업의 비트맵을 남긴다 | `crates/orbivisor-api/src/tasks/backup.rs::drop_new_bitmap` `crates/orbivisor-driver/src/qemu.rs::incremental_backup` `crates/orbivisor-driver/src/qemu/store_backup.rs::end_store_read` `crates/orbivisor-api/src/tasks/backup_store.rs::discard` | `crates/orbivisor-api/tests/backup_tasks.rs::failed_backups_keep_the_bitmap_of_the_last_good_backup` `crates/orbivisor-driver/tests/qemu_fleece.rs::fleecing_exports_the_point_in_time_with_the_parent_bitmap` | 시험 |
 | 지워지는 부모 위에는 쌓지 않는다 | `crates/orbivisor-api/src/tasks/backup.rs::parent_going` `crates/orbivisor-api/src/tasks/backup.rs::backup` `crates/orbivisor-api/src/tasks/backup_store.rs::backup` | `crates/orbivisor-api/tests/backup_tasks.rs::parents_being_deleted_are_not_built_on` | 시험 |
 | qcow2 디스크의 비트맵만 재시작 뒤에 남는다 | `crates/orbivisor-driver/src/qemu.rs::bitmap_add` | `crates/orbivisor-driver/tests/qemu_driver.rs::raw_disk_bitmaps_do_not_survive_a_restart` `crates/orbivisor-driver/tests/qemu_driver.rs::incremental_backup_holds_only_changed_blocks` `crates/orbivisord/tests/backup.rs::incremental_backup_of_a_running_vm_restores_the_same_disk` | 시험 |
-| 깨진 비트맵은 막기 전에 지운다 | `crates/orbivisor-driver/src/qemu.rs::remove_inconsistent_bitmaps` `crates/orbivisor-driver/src/qemu.rs::block_resize` `crates/orbivisor-driver/src/storage.rs::resize_volume` | `crates/orbivisor-driver/tests/qemu_migration.rs::inconsistent_bitmaps_are_dropped_and_do_not_block_migration` `crates/orbivisor-driver/tests/qemu_driver.rs::inconsistent_bitmaps_do_not_block_offline_resize_or_restart` | 시험 |
+| 깨진 비트맵은 막기 전에 지운다 | `crates/orbivisor-driver/src/qemu.rs::remove_inconsistent_bitmaps` `crates/orbivisor-driver/src/qemu.rs::block_resize` `crates/orbivisor-driver/src/storage.rs::resize_volume` `crates/orbivisor-driver/src/storage/storages.rs::Kind::of` `crates/orbivisor-driver/src/storage.rs::remove_backup_bitmaps` | `crates/orbivisor-driver/tests/qemu_migration.rs::inconsistent_bitmaps_are_dropped_and_do_not_block_migration` `crates/orbivisor-driver/tests/qemu_driver.rs::inconsistent_bitmaps_do_not_block_offline_resize_or_restart` | 시험 |
 | 라이브 마이그레이션은 비트맵을 함께 옮긴다 | `crates/orbivisor-driver/src/qemu.rs::migrate` `crates/orbivisor-driver/src/qemu.rs::migrated_bitmaps` `crates/orbivisor-driver/src/qemu.rs::bitmap_mapping` `crates/orbivisor-driver/src/qemu.rs::mirror_disks` | `crates/orbivisor-driver/src/qemu.rs::migrate_sets_up_tls_and_waits_for_completion` `crates/orbivisor-driver/src/qemu.rs::mirror_disks_starts_one_mirror_per_disk_and_waits_until_ready` `crates/orbivisor-driver/src/qemu.rs::only_volatile_opl_bitmaps_need_bitmap_migration` `crates/orbivisor-driver/src/qemu.rs::mirrored_disks_need_bitmap_migration` `crates/orbivisor-driver/src/qemu.rs::migrate_sends_the_last_catch_up_pass_at_pre_switchover` `crates/orbivisor-driver/tests/qemu_migration.rs::inconsistent_bitmaps_are_dropped_and_do_not_block_migration` `crates/orbivisor-driver/tests/qemu_migration.rs::migrates_local_disks_by_mirroring_them` `crates/orbivisor-driver/tests/qemu_migration.rs::migration_to_a_replica_sends_only_the_changes` | 시험 |
 | 남은 증분 작업을 먼저 치운다 | `crates/orbivisor-driver/src/qemu.rs::clear_backup_leftovers` `crates/orbivisor-driver/src/qemu/store_backup.rs::begin_store_read` `crates/orbivisor-api/src/tasks/snapshot.rs::take_tags` `crates/orbivisor-api/src/tasks/backup.rs::discard` | `crates/orbivisor-api/tests/backup_tasks.rs::running_vm_backups_and_snapshots_clear_left_backup_jobs` `crates/orbivisor-driver/src/qemu.rs::incremental_backup_clears_leftovers_and_checks_targets` | 시험 |
 | CLI는 증분이 됐는지와 아니면 까닭을 보인다 | `crates/orbivisorctl/src/cli.rs::backup_create` | `crates/orbivisorctl/src/cli.rs::backup_create_reports_incremental_or_why_full` | 시험 |
@@ -559,7 +565,8 @@ CLI의 `backup create --incremental`은 Task가 끝난 뒤 백업을 읽어 증�
 
 - **이번 증분** — 계획 177의 장애 전환은 `vm-ft`가 기록한다. 풀 백업의 전환 사유는 직접 시험한다. 저장소의 전환 분기, 시각이 없는 경우와 같은 초 경계는 코드로 확인했다.
 
-- **계보**: 계획 40(증분 백업, `docs/superpowers/specs/2026-11-09-incremental-backup-design.md`)이 풀의 증분과 비트맵 규칙을 두었다. 계획 42가 미러하는 디스크의 비트맵을,
+- **계보**: 계획 194 1부에서 CephFS 디스크도 파일 볼륨의 크기 변경 경로를 쓴다.
+  계획 40(증분 백업, `docs/superpowers/specs/2026-11-09-incremental-backup-design.md`)이 풀의 증분과 비트맵 규칙을 두었다. 계획 42가 미러하는 디스크의 비트맵을,
   계획 55가 백업 비트맵과 복제 비트맵의 구분을, 계획 58이 템플릿의 예외를, 계획 59가 증분에도 통째로 담는 TPM 상태를, 계획 68(`docs/superpowers/specs/2026-11-23-backup-store2-design.md`)이 저장소의 증분(`base`)을, 계획 103이
   암호화 디스크의 예외를, 계획 121(`docs/superpowers/specs/2026-12-17-disk-move-shared-disk-design.md`)이 옮긴 디스크의 이름 짝을 더했다. 계획 40의 설계는 3.1~3.5절을 읽었고, 나머지 설계와 계획은 비트맵·증분을 검색한 곳만 읽었다.
 - **문서와 코드의 차이**:
@@ -570,6 +577,7 @@ CLI의 `backup create --incremental`은 Task가 끝난 뒤 백업을 읽어 증�
   - `docs/guide/vms.md` 실행 중 장치 붙이기의 항목 — 실행 중 붙인 디스크는 비트맵이 없어 다음 증분이 그 디스크를 전체로 담는다 — 비트맵이 없는 디스크가 하나라도 있으면 VM의 모든 디스크를 전체로 담는다(`crates/orbivisor-api/src/tasks/backup.rs::choose_parent`).
   - `docs/guide/backup.md` "비트맵 규칙" — `dirty-bitmaps` 능력은 raw 디스크에 비트맵이 있을 때만 켠다 — 다른 이미지로 미러하는 qcow2 디스크에 `opl-` 비트맵이 있어도 켠다(`crates/orbivisor-driver/src/qemu.rs::migrated_bitmaps`).
 - **시험이 없는 시나리오**:
+  - CephFS에서 꺼진 qcow2 디스크의 정상 비트맵도 지우는 동작은 파일 드라이버 코드로 확인했다.
   - 증분을 할 수 없으면 전체로 하고 까닭을 적는다: "비트맵을 읽지 못한다", "볼륨 크기를 읽지 못한다"
   - 앞 백업은 모든 디스크의 비트맵이 가리키는 백업이다: "두 곳에 번갈아 백업한다", "디스크를 다른 풀로 옮겼다"
   - 풀 증분의 부모는 이 노드에서 읽을 수 있어야 한다: "공유 풀"

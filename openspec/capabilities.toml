@@ -64,13 +64,15 @@ uses = [
   "error:version_too_old",
   "error:cluster_changed",
   "feature:usb-redirect",
+  "kind:ceph",
 ]
-plans = [5, 6, 12, 65, 79, 92, 119, 142, 171, 172, 174, 187]
+plans = [5, 6, 12, 65, 79, 92, 119, 142, 171, 172, 174, 187, 194]
 docs = [
   "docs/guide/getting-started.md#실행-linux-kvm",
   "docs/superpowers/specs/2026-10-20-opl-node-core-design.md",
   "docs/superpowers/specs/2026-10-27-robustness-design.md",
   "docs/guide/getting-started.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/cluster.rs",
@@ -93,6 +95,7 @@ code = [
   "crates/orbivisor-api/src/ca_requests.rs",
   "crates/orbivisor-types/src/cluster.rs",
   "crates/orbivisor-api/src/usb.rs",
+  "crates/orbivisor-types/src/ceph.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/cluster.rs",
@@ -467,8 +470,9 @@ uses = [
   "feature:volume-reclaim",
   "feature:storage-balance",
   "feature:saml-scim",
+  "feature:ceph-fs",
 ]
-plans = [32, 74, 79, 88, 177, 178, 179, 182, 183, 184, 185, 186, 187, 188, 189, 190, 192, 193]
+plans = [32, 74, 79, 88, 177, 178, 179, 182, 183, 184, 185, 186, 187, 188, 189, 190, 192, 193, 194]
 docs = [
   "docs/guide/patching.md#스키마-판-규칙",
   "docs/support-policy.md",
@@ -478,6 +482,7 @@ docs = [
   "docs/superpowers/specs/2026-12-29-plan190-snapshot-space-reclaim-design.md",
   "docs/superpowers/specs/2026-12-30-plan192-storage-balance-design.md",
   "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-types/src/version.rs",
@@ -505,6 +510,7 @@ code = [
   "crates/orbivisor-api/src/volumes.rs",
   "crates/orbivisor-api/src/realms.rs",
   "crates/orbivisor-api/src/scim_tokens.rs",
+  "crates/orbivisor-api/src/resources.rs",
 ]
 tests = [
   "crates/orbivisord/tests/version.rs",
@@ -527,6 +533,7 @@ tests = [
   "crates/orbivisor-cluster/src/state_machine.rs",
   "crates/orbivisor-api/tests/saml_login.rs",
   "crates/orbivisor-api/tests/scim.rs",
+  "crates/orbivisor-api/tests/pools.rs",
 ]
 
 [[capability]]
@@ -613,8 +620,10 @@ uses = [
   "task:san-prepare",
   "feature:saml-scim",
   "cli:realm add-saml",
+  "feature:ceph-fs",
+  "cli:pool create",
 ]
-plans = [118, 143, 152, 169, 171, 177, 179, 181, 193]
+plans = [118, 143, 152, 169, 171, 177, 179, 181, 193, 194]
 docs = [
   "docs/guide/cluster.md#클러스터-업그레이드",
   "docs/guide/patching.md#롤링-업그레이드-순서",
@@ -624,6 +633,7 @@ docs = [
   "docs/guide/ft.md",
   "docs/guide/patching.md#되돌리기",
   "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/cluster_upgrades/mod.rs",
@@ -655,6 +665,7 @@ code = [
   "crates/orbivisor-api/src/tasks/ft_protect.rs",
   "crates/orbivisor-api/src/realms.rs",
   "crates/orbivisord/tests/upgrade.rs",
+  "crates/orbivisor-api/src/resources.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/cluster_upgrades.rs",
@@ -696,11 +707,12 @@ uses = [
   "error:store_not_on_node",
   "error:store_unavailable",
 ]
-plans = [143, 171, 172, 174]
+plans = [143, 171, 172, 174, 194]
 docs = [
   "docs/guide/backup.md#클러스터-상태-백업",
   "docs/superpowers/specs/2026-12-22-plan143-state-backup-patching-design.md",
   "docs/guide/backup.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/state_backup.rs",
@@ -950,8 +962,12 @@ uses = [
   "feature:sdn-failover",
   "task:sdn-central-rebuild",
   "task:volume-move",
+  "task:ceph-fs-create",
+  "task:ceph-mds-add",
+  "task:ceph-mds-remove",
+  "feature:ceph-fs",
 ]
-plans = [5, 12, 45, 152, 157, 175, 177, 179, 181, 186, 192]
+plans = [5, 12, 45, 152, 157, 175, 177, 179, 181, 186, 192, 194]
 docs = [
   "docs/guide/web-ui.md#알림-센터",
   "docs/superpowers/specs/2026-10-27-robustness-design.md",
@@ -960,6 +976,7 @@ docs = [
   "docs/guide/ft.md",
   "docs/guide/patching.md#되돌리기",
   "docs/superpowers/specs/2026-12-30-plan192-storage-balance-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/tasks.rs",
@@ -1001,6 +1018,8 @@ code = [
   "web/src/tasks/useRetry.ts",
   "crates/orbivisor-api/src/tasks/san.rs",
   "crates/orbivisor-api/src/tasks/sdn.rs",
+  "crates/orbivisor-api/src/ceph.rs",
+  "crates/orbivisor-api/src/ceph_fs.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/tasks.rs",
@@ -1033,6 +1052,7 @@ tests = [
   "crates/orbivisord/src/config.rs",
   "crates/orbivisor-api/tests/ft_api.rs",
   "crates/orbivisor-api/tests/sdn_tasks.rs",
+  "crates/orbivisor-api/tests/ceph.rs",
 ]
 
 [[capability]]
@@ -2684,12 +2704,13 @@ uses = [
   "task:volume-reclaim",
   "feature:volume-reclaim",
 ]
-plans = [10, 11, 12, 54, 59, 91, 94, 106, 160, 175, 176, 187, 190]
+plans = [10, 11, 12, 54, 59, 91, 94, 106, 160, 175, 176, 187, 190, 194]
 docs = [
   "docs/guide/vms.md",
   "docs/superpowers/specs/2026-10-26-snapshots-design.md",
   "docs/guide/storage.md",
   "docs/superpowers/specs/2026-12-29-plan190-snapshot-space-reclaim-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/snapshots.rs",
@@ -2717,6 +2738,7 @@ code = [
   "crates/orbivisor-api/src/cpu.rs",
   "crates/orbivisor-api/src/numa.rs",
   "crates/orbivisor-api/src/tasks/volume_reclaim.rs",
+  "crates/orbivisor-types/src/storage.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/snapshots.rs",
@@ -2745,6 +2767,7 @@ tests = [
   "crates/orbivisor-api/tests/gpu_api.rs",
   "crates/orbivisor-api/tests/usb.rs",
   "crates/orbivisor-api/tests/volume_reclaim.rs",
+  "crates/orbivisor-types/src/storage.rs",
 ]
 
 [[capability]]
@@ -2830,12 +2853,13 @@ uses = [
   "feature:vm-ft",
   "feature:usb-redirect",
 ]
-plans = [11, 58, 94, 96, 157, 162, 175, 176, 177, 187]
+plans = [11, 58, 94, 96, 157, 162, 175, 176, 177, 187, 194]
 docs = [
   "docs/guide/vms.md#템플릿과-링크드-클론",
   "docs/superpowers/specs/2026-11-17-templates-linked-clones-design.md",
   "docs/superpowers/specs/2026-10-26-snapshots-design.md",
   "docs/guide/vms.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/snapshots.rs",
@@ -2876,6 +2900,8 @@ code = [
   "crates/orbivisor-api/src/fence.rs",
   "crates/orbivisor-api/src/ft_api.rs",
   "crates/orbivisor-types/src/ft.rs",
+  "crates/orbivisor-api/src/vm_exports.rs",
+  "crates/orbivisor-driver/src/storage/storages.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/clones.rs",
@@ -2907,6 +2933,7 @@ tests = [
   "crates/orbivisorctl/src/template.rs",
   "crates/orbivisor-api/tests/ft_api.rs",
   "crates/orbivisor-types/src/ft.rs",
+  "crates/orbivisor-types/src/storage.rs",
 ]
 
 [[capability]]
@@ -2963,12 +2990,13 @@ uses = [
   "feature:guest-tools-inject",
   "priv:vm.container",
 ]
-plans = [58, 73, 96, 102, 116, 175]
+plans = [58, 73, 96, 102, 116, 175, 194]
 docs = [
   "docs/guide/vms.md#이미지-라이브러리",
   "docs/guide/vms.md#이미지-업로드와-머신-종류",
   "docs/superpowers/specs/2026-11-17-templates-linked-clones-design.md",
   "docs/guide/vms.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/images.rs",
@@ -3005,6 +3033,7 @@ code = [
   "web/src/images/create/download.ts",
   "web/src/images/images.ts",
   "web/src/images/library.ts",
+  "web/src/storage/pools.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/image_library.rs",
@@ -3826,12 +3855,13 @@ uses = [
   "feature:vm-ft",
   "alert:pool_path_down",
 ]
-plans = [52, 82, 177, 181]
+plans = [52, 82, 177, 181, 194]
 docs = [
   "docs/guide/ha.md#ha-상태-검사",
   "docs/guide/ha.md#다중-조건-검사",
   "docs/superpowers/specs/2026-11-11-availability-scale-design.md",
   "docs/superpowers/specs/2026-12-01-rule-builder-hardware-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz_routes.rs",
@@ -3853,6 +3883,7 @@ code = [
   "web/src/ha-checks/create/check.ts",
   "crates/orbivisor-cluster/src/lease.rs",
   "crates/orbivisor-types/src/ft.rs",
+  "crates/orbivisor-driver/src/mounts.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/ha.rs",
@@ -3865,6 +3896,8 @@ tests = [
   "crates/orbivisor-api/src/ha_health.rs",
   "crates/orbivisor-driver/src/hostcheck.rs",
   "crates/orbivisord/src/checks.rs",
+  "crates/orbivisor-driver/src/mounts.rs",
+  "crates/orbivisorctl/src/cli.rs",
 ]
 
 [[capability]]
@@ -4918,8 +4951,9 @@ uses = [
   "feature:san-connect",
   "api:GET /storage-balance",
   "priv:cluster.read",
+  "feature:ceph-fs",
 ]
-plans = [2, 15, 16, 17, 18, 21, 116, 181, 192]
+plans = [2, 15, 16, 17, 18, 21, 116, 181, 192, 194]
 docs = [
   "docs/guide/storage.md#스토리지-풀과-nfs",
   "docs/guide/storage.md#lvm-thin-풀",
@@ -4930,6 +4964,7 @@ docs = [
   "docs/superpowers/specs/2026-10-29-shared-storage-zfs-design.md",
   "docs/superpowers/specs/2026-10-29-shared-storage-ceph-rbd-design.md",
   "docs/superpowers/specs/2026-12-30-plan192-storage-balance-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/resources.rs",
@@ -4959,6 +4994,9 @@ code = [
   "web/src/storage/kinds/kinds.ts",
   "web/src/storage/pools.ts",
   "crates/orbivisorctl/src/san.rs",
+  "crates/orbivisor-driver/src/mounts.rs",
+  "web/src/storage/create/PoolCreate.tsx",
+  "web/src/storage/san.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/pools.rs",
@@ -4995,6 +5033,7 @@ tests = [
   "crates/orbivisor-driver/src/storage.rs",
   "crates/orbivisor-types/src/alert.rs",
   "web/src/storage/balance/BalanceView.test.tsx",
+  "crates/orbivisor-driver/src/mounts.rs",
 ]
 
 [[capability]]
@@ -5141,7 +5180,7 @@ uses = [
   "task:volume-reclaim",
   "feature:volume-reclaim",
 ]
-plans = [2, 5, 10, 88, 127, 190]
+plans = [2, 5, 10, 88, 127, 190, 194]
 docs = [
   "docs/guide/storage.md#지울-때-데이터-지우기",
   "docs/guide/storage.md#볼륨-스냅샷과-출처-볼륨",
@@ -5149,6 +5188,7 @@ docs = [
   "docs/superpowers/specs/2026-10-26-snapshots-design.md",
   "docs/guide/storage.md",
   "docs/superpowers/specs/2026-12-29-plan190-snapshot-space-reclaim-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/volumes.rs",
@@ -5189,6 +5229,8 @@ code = [
   "web/src/storage/wipe.ts",
   "crates/orbivisor-api/src/containers.rs",
   "crates/orbivisor-api/src/tasks/volume_reclaim.rs",
+  "crates/orbivisor-driver/src/storage/storages.rs",
+  "web/src/storage/pools.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/volumes.rs",
@@ -5222,6 +5264,7 @@ tests = [
   "crates/orbivisorctl/src/cli.rs",
   "crates/orbivisor-api/tests/containers.rs",
   "crates/orbivisor-api/tests/volume_reclaim.rs",
+  "web/src/storage/pools.test.ts",
 ]
 
 [[capability]]
@@ -5271,13 +5314,14 @@ uses = [
   "error:rootfs_volume",
   "feature:containers",
 ]
-plans = [5, 57, 58, 77, 97, 175, 176]
+plans = [5, 57, 58, 77, 97, 175, 176, 194]
 docs = [
   "docs/guide/vms.md#이미지-업로드와-머신-종류",
   "docs/guide/vms.md#설치-매체와-cloud-init",
   "docs/superpowers/specs/2026-11-17-install-media-cloud-init-design.md",
   "docs/superpowers/specs/2026-11-27-ux-overhaul-design.md",
   "docs/guide/vms.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/uploads.rs",
@@ -5295,6 +5339,8 @@ code = [
   "web/src/storage/upload.ts",
   "crates/orbivisor-api/src/containers.rs",
   "crates/orbivisor-types/src/storage.rs",
+  "web/src/isos/isos.ts",
+  "web/src/storage/pools.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/uploads.rs",
@@ -5316,6 +5362,7 @@ tests = [
   "crates/orbivisorctl/src/cli.rs",
   "crates/orbivisorctl/src/media.rs",
   "crates/orbivisord/src/config.rs",
+  "crates/orbivisor-types/src/storage.rs",
 ]
 
 [[capability]]
@@ -5349,8 +5396,12 @@ uses = [
   "cli:volume import",
   "web:/images",
 ]
-plans = [97]
-docs = ["docs/guide/storage.md#가져오기-폴더", "docs/superpowers/specs/2026-12-10-pool-import-design.md"]
+plans = [97, 194]
+docs = [
+  "docs/guide/storage.md#가져오기-폴더",
+  "docs/superpowers/specs/2026-12-10-pool-import-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+]
 code = [
   "crates/orbivisor-api/src/pool_import.rs",
   "crates/orbivisor-api/src/tasks/pool_file.rs",
@@ -5375,6 +5426,7 @@ code = [
   "web/src/storage/create/ImageCard.tsx",
   "web/src/storage/importFolder.ts",
   "web/src/storage/usePoolNodes.ts",
+  "web/src/storage/pools.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/pool_import.rs",
@@ -5384,6 +5436,8 @@ tests = [
   "web/src/storage/PoolsPage.test.tsx",
   "web/src/storage/VolumesPage.test.tsx",
   "web/src/storage/importFolder.test.ts",
+  "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisord/src/pools.rs",
 ]
 
 [[capability]]
@@ -5428,11 +5482,12 @@ uses = [
   "task:volume-reclaim",
   "feature:volume-reclaim",
 ]
-plans = [88, 190]
+plans = [88, 190, 194]
 docs = [
   "docs/guide/storage.md#볼륨-스냅샷과-출처-볼륨",
   "docs/superpowers/specs/2026-12-05-kubernetes-design.md",
   "docs/superpowers/specs/2026-12-29-plan190-snapshot-space-reclaim-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/volume_snapshots.rs",
@@ -5517,10 +5572,11 @@ uses = [
   "error:ft_active",
   "feature:vm-ft",
 ]
-plans = [121, 177]
+plans = [121, 177, 194]
 docs = [
   "docs/guide/storage.md#공유-디스크여러-vm이-함께-쓰기",
   "docs/superpowers/specs/2026-12-17-disk-move-shared-disk-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/shared_disks.rs",
@@ -5613,12 +5669,13 @@ uses = [
   "error:ft_conflict",
   "feature:vm-ft",
 ]
-plans = [103, 177]
+plans = [103, 177, 194]
 docs = [
   "docs/guide/encryption.md#암호화-vm볼륨-만들기",
   "docs/guide/encryption.md#있는-vm-암호화풀기",
   "docs/guide/encryption.md#되는-것과-안-되는-것",
   "docs/superpowers/specs/2026-12-14-disk-encryption-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/encryption.rs",
@@ -5798,9 +5855,18 @@ uses = [
   "failure:package_install_failed",
   "failure:ceph_no_quorum",
   "api:POST /ceph/pools",
+  "feature:ceph-fs",
+  "task:ceph-fs-create",
+  "task:ceph-mds-add",
+  "task:ceph-mds-remove",
+  "api:GET /vms",
 ]
-plans = [56]
-docs = ["docs/guide/storage.md#ceph-자동-구성", "docs/superpowers/specs/2026-11-11-availability-scale-design.md"]
+plans = [56, 194]
+docs = [
+  "docs/guide/storage.md#ceph-자동-구성",
+  "docs/superpowers/specs/2026-11-11-availability-scale-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+]
 code = [
   "crates/orbivisor-api/src/ceph.rs",
   "crates/orbivisor-api/src/ceph_agent.rs",
@@ -5816,12 +5882,22 @@ code = [
   "web/src/ceph/create/CephSetup.tsx",
   "web/src/ceph/create/setup.tsx",
   "web/src/ceph/create/quick.tsx",
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/ceph_fs.rs",
+  "crates/orbivisor-api/src/tasks.rs",
+  "crates/orbivisor-api/src/tasks/ceph/fs.rs",
+  "crates/orbivisor-driver/src/ceph/fs.rs",
+  "crates/orbivisor-types/src/node.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/ceph.rs",
   "crates/orbivisor-api/tests/ceph_tasks.rs",
   "crates/orbivisord/tests/ceph.rs",
   "web/src/ceph/CephPage.test.tsx",
+  "crates/orbivisor-api/src/ceph.rs",
+  "crates/orbivisor-driver/src/ceph/host.rs",
+  "crates/orbivisor-types/src/ceph.rs",
+  "crates/orbivisorctl/src/ceph.rs",
 ]
 
 [[capability]]
@@ -5857,8 +5933,12 @@ uses = [
   "error:node_unreachable",
   "error:not_found",
 ]
-plans = [56, 130]
-docs = ["docs/guide/storage.md#ceph-자동-구성", "docs/superpowers/specs/2026-11-11-availability-scale-design.md"]
+plans = [56, 130, 194]
+docs = [
+  "docs/guide/storage.md#ceph-자동-구성",
+  "docs/superpowers/specs/2026-11-11-availability-scale-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+]
 code = [
   "crates/orbivisor-api/src/ceph.rs",
   "crates/orbivisor-api/src/tasks/ceph.rs",
@@ -5868,6 +5948,8 @@ code = [
   "crates/orbivisorctl/src/ceph.rs",
   "crates/orbivisor-driver/src/ceph/lifecycle.rs",
   "crates/orbivisor-driver/src/ceph/maintenance.rs",
+  "packaging/ceph-volume/orbivisor.conf",
+  "packaging/ceph-volume/sitecustomize.py",
 ]
 tests = [
   "crates/orbivisor-api/tests/ceph.rs",
@@ -5876,6 +5958,8 @@ tests = [
   "crates/orbivisor-api/src/ceph.rs",
   "crates/orbivisor-driver/src/ceph/lifecycle.rs",
   "crates/orbivisor-driver/src/ceph/maintenance.rs",
+  "crates/orbivisor-driver/src/ceph/host.rs",
+  "crates/orbivisorctl/src/ceph.rs",
 ]
 
 [[capability]]
@@ -5917,9 +6001,16 @@ uses = [
   "error:invalid_request",
   "error:node_offline",
   "error:not_found",
+  "task:ceph-fs-create",
+  "task:ceph-mds-add",
+  "task:ceph-mds-remove",
+  "feature:ceph-fs",
 ]
-plans = [130]
-docs = ["docs/guide/storage.md#ceph-자동-구성"]
+plans = [130, 194]
+docs = [
+  "docs/guide/storage.md#ceph-자동-구성",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+]
 code = [
   "crates/orbivisor-api/src/ceph.rs",
   "crates/orbivisor-api/src/tasks/ceph.rs",
@@ -5942,6 +6033,9 @@ code = [
   "crates/orbivisorctl/src/client.rs",
   "web/src/ceph/lifecycle.tsx",
   "web/src/ceph/CephPage.tsx",
+  "crates/orbivisor-api/src/ceph_fs.rs",
+  "crates/orbivisor-api/src/tasks/ceph/fs.rs",
+  "crates/orbivisor-driver/src/ceph/fs.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/ceph.rs",
@@ -5991,9 +6085,14 @@ uses = [
   "priv:cluster.admin",
   "cli:task get",
   "cli:cluster remove-node",
+  "task:ceph-fs-create",
 ]
-plans = [56, 130, 131]
-docs = ["docs/guide/storage.md#ceph-자동-구성", "docs/guide/storage.md#ceph-rbd-풀"]
+plans = [56, 130, 131, 194]
+docs = [
+  "docs/guide/storage.md#ceph-자동-구성",
+  "docs/guide/storage.md#ceph-rbd-풀",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+]
 code = [
   "crates/orbivisor-api/src/ceph_pools.rs",
   "crates/orbivisor-api/src/ceph_crush.rs",
@@ -6016,6 +6115,8 @@ code = [
   "web/src/ceph/crush.tsx",
   "web/src/ceph/poolPolicy.tsx",
   "web/src/ceph/create/quick.tsx",
+  "crates/orbivisor-api/src/ceph_fs.rs",
+  "crates/orbivisor-api/src/tasks/ceph/fs.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/ceph.rs",
@@ -6024,6 +6125,114 @@ tests = [
   "crates/orbivisord/tests/upgrade.rs",
   "web/src/ceph/CephPage.test.tsx",
   "web/src/ceph/ceph.test.ts",
+  "web/src/ceph/create/quick.test.tsx",
+  "crates/orbivisor-api/src/ceph.rs",
+  "crates/orbivisor-driver/src/ceph/host.rs",
+  "crates/orbivisor-types/src/ceph.rs",
+]
+
+[[capability]]
+id = "ceph-fs"
+domain = "storage"
+title = "CephFS 생성과 메타데이터 서버 관리"
+status = "verified"
+owns = [
+  "api:POST /ceph/fs",
+  "api:POST /ceph/mds",
+  "api:DELETE /ceph/mds/{node}",
+  "cli:ceph fs",
+  "cli:ceph fs *",
+  "cli:ceph mds",
+  "cli:ceph mds *",
+  "task:ceph-fs-create",
+  "task:ceph-mds-add",
+  "task:ceph-mds-remove",
+  "feature:ceph-fs",
+]
+uses = [
+  "api:GET /ceph",
+  "api:GET /ceph/status",
+  "api:GET /vms",
+  "cli:ceph status",
+  "cli:task get",
+  "web:/ceph",
+  "priv:cluster.admin",
+  "priv:cluster.read",
+  "feature:ceph-crush-topology",
+  "task:ceph-pool-create",
+  "task:ceph-key-rotate",
+  "task:ceph-key-revoke",
+  "task:ceph-node-restart",
+  "task:volume-move",
+  "error:ceph_busy",
+  "error:ceph_exists",
+  "error:ceph_limit",
+  "error:ceph_not_ready",
+  "error:ceph_unreachable",
+  "error:cluster_upgrading",
+  "error:invalid_request",
+  "error:node_offline",
+  "error:not_found",
+  "error:pool_exists",
+  "error:forbidden",
+  "error:ceph_fs_exists",
+  "error:ceph_fs_policy",
+  "error:ceph_mds_needed",
+]
+plans = [194]
+docs = [
+  "docs/guide/storage.md#cephfs계획-194-기능-ceph-fs",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+]
+code = [
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/ceph.rs",
+  "crates/orbivisor-api/src/ceph_agent.rs",
+  "crates/orbivisor-api/src/ceph_fs.rs",
+  "crates/orbivisor-api/src/ceph_keys.rs",
+  "crates/orbivisor-api/src/ceph_pools.rs",
+  "crates/orbivisor-api/src/resources.rs",
+  "crates/orbivisor-api/src/scheduler.rs",
+  "crates/orbivisor-api/src/tasks.rs",
+  "crates/orbivisor-api/src/tasks/ceph.rs",
+  "crates/orbivisor-api/src/tasks/ceph/fs.rs",
+  "crates/orbivisor-api/src/vms.rs",
+  "crates/orbivisor-driver/src/ceph/fs.rs",
+  "crates/orbivisor-driver/src/ceph/host.rs",
+  "crates/orbivisor-driver/src/ceph/install.rs",
+  "crates/orbivisor-driver/src/ceph/json.rs",
+  "crates/orbivisor-driver/src/ceph/keys.rs",
+  "crates/orbivisor-driver/src/ceph/lifecycle.rs",
+  "crates/orbivisor-driver/src/ceph/policy.rs",
+  "crates/orbivisor-driver/src/mounts.rs",
+  "crates/orbivisor-driver/src/storage/rbd.rs",
+  "crates/orbivisor-types/src/ceph.rs",
+  "crates/orbivisor-types/src/resource.rs",
+  "crates/orbivisor-types/src/sealed.rs",
+  "crates/orbivisor-types/src/storage.rs",
+  "crates/orbivisor-types/src/task.rs",
+  "crates/orbivisorctl/src/ceph.rs",
+  "crates/orbivisorctl/src/client.rs",
+  "crates/orbivisord/src/pools.rs",
+  "web/src/ceph/CephStatusView.tsx",
+  "web/src/ceph/ceph.ts",
+  "web/src/ceph/create/quick.tsx",
+  "web/src/ceph/fs.tsx",
+  "web/src/ceph/lifecycle.tsx",
+  "web/src/storage/san.ts",
+]
+tests = [
+  "crates/orbivisor-api/tests/ceph.rs",
+  "crates/orbivisor-api/tests/ceph_tasks.rs",
+  "crates/orbivisor-driver/src/ceph/fs.rs",
+  "crates/orbivisor-driver/src/ceph/json.rs",
+  "crates/orbivisor-driver/src/mounts.rs",
+  "crates/orbivisor-types/src/ceph.rs",
+  "crates/orbivisor-types/src/sealed.rs",
+  "crates/orbivisor-types/src/task.rs",
+  "crates/orbivisorctl/src/ceph.rs",
+  "crates/orbivisord/src/pools.rs",
+  "web/src/ceph/CephPage.test.tsx",
   "web/src/ceph/create/quick.test.tsx",
 ]
 
@@ -6058,9 +6267,14 @@ uses = [
   "error:invalid_request",
   "error:node_offline",
   "error:not_found",
+  "task:ceph-fs-create",
+  "feature:ceph-fs",
 ]
-plans = [131, 181]
-docs = ["docs/guide/storage.md#ceph-자동-구성"]
+plans = [131, 181, 194]
+docs = [
+  "docs/guide/storage.md#ceph-자동-구성",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+]
 code = [
   "crates/orbivisor-api/src/ceph_keys.rs",
   "crates/orbivisor-api/src/tasks/ceph/keys.rs",
@@ -6091,6 +6305,8 @@ code = [
   "web/src/ceph/CephStatusView.tsx",
   "web/src/ceph/clientKey.tsx",
   "crates/orbivisor-api/src/declarative/kinds/storage_pool.rs",
+  "crates/orbivisor-api/src/ceph_fs.rs",
+  "crates/orbivisor-driver/src/ceph/fs.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/ceph.rs",
@@ -6102,6 +6318,8 @@ tests = [
   "crates/orbivisord/tests/ceph.rs",
   "crates/orbivisord/tests/upgrade.rs",
   "web/src/ceph/CephPage.test.tsx",
+  "crates/orbivisor-api/src/tasks/ceph/keys.rs",
+  "crates/orbivisor-driver/src/ceph/fs.rs",
 ]
 
 # ---- network ---------------------------------------------------------------
@@ -8376,7 +8594,7 @@ uses = [
   "error:usb_attached",
   "feature:usb-redirect",
 ]
-plans = [90, 91, 94, 106, 187]
+plans = [90, 91, 94, 106, 187, 194]
 docs = [
   "docs/guide/fleet.md#쓸-수-있는-때와-권한",
   "docs/guide/fleet.md#라이브로-옮기기",
@@ -8384,6 +8602,7 @@ docs = [
   "docs/guide/fleet.md#모르는-확정-풀기in_doubt",
   "docs/guide/fleet.md#설정",
   "docs/superpowers/specs/2026-12-06-fleet-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz/index.rs",
@@ -8434,6 +8653,7 @@ tests = [
   "web/src/fleet/MovesPage.test.tsx",
   "web/src/fleet/move.test.ts",
   "crates/orbivisor-api/tests/incoming.rs",
+  "crates/orbivisor-types/src/storage.rs",
 ]
 
 [[capability]]
@@ -8490,11 +8710,12 @@ uses = [
   "error:vtpm_encrypted",
   "error:container_unsupported",
 ]
-plans = [90, 91, 103, 143]
+plans = [90, 91, 103, 143, 194]
 docs = [
   "docs/guide/fleet.md#라이브로-옮기기",
   "docs/guide/fleet.md#콜드-마이그레이션",
   "docs/superpowers/specs/2026-12-06-fleet-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/audit.rs",
@@ -8523,6 +8744,7 @@ tests = [
   "crates/orbivisor-types/src/fleet_move.rs",
   "crates/orbivisor-api/tests/incoming.rs",
   "crates/orbivisor-api/tests/fleet_migrate.rs",
+  "crates/orbivisor-types/src/storage.rs",
 ]
 
 # ---- protection ------------------------------------------------------------
@@ -8555,12 +8777,13 @@ uses = [
   "error:tunnel_unavailable",
   "error:upgrade_not_passed",
 ]
-plans = [90, 103, 143]
+plans = [90, 103, 143, 194]
 docs = [
   "docs/guide/fleet.md#라이브로-옮기기",
   "docs/guide/fleet.md#앞단-프록시",
   "docs/superpowers/specs/2026-12-06-fleet-design.md",
   "docs/guide/fleet.md#콜드-마이그레이션",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/fleet_incoming.rs",
@@ -8573,6 +8796,8 @@ code = [
   "crates/orbivisor-api/src/tasks.rs",
   "crates/orbivisor-cluster/src/cluster.rs",
   "crates/orbivisor-types/src/storage.rs",
+  "crates/orbivisor-driver/src/storage.rs",
+  "crates/orbivisor-driver/src/storage/storages.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/fleet_incoming.rs",
@@ -8633,13 +8858,14 @@ uses = [
   "task:vm-template-tools",
   "feature:vm-ft",
 ]
-plans = [27, 59, 68, 91, 103, 160, 175, 176, 177]
+plans = [27, 59, 68, 91, 103, 160, 175, 176, 177, 194]
 docs = [
   "docs/guide/backup.md#백업과-복원",
   "docs/guide/backup.md#저장소로-백업과-복원",
   "docs/superpowers/specs/2026-11-04-backup-design.md",
   "docs/guide/backup.md",
   "docs/guide/ft.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz_routes.rs",
@@ -8670,6 +8896,8 @@ code = [
   "web/src/backups/backups.ts",
   "crates/orbivisor-api/src/tasks/ft_protect.rs",
   "crates/orbivisor-api/src/ft/keep.rs",
+  "crates/orbivisor-api/src/tasks.rs",
+  "crates/orbivisor-types/src/storage.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/backup_store_tasks.rs",
@@ -8714,12 +8942,13 @@ uses = [
   "error:cluster_upgrading",
   "feature:vm-ft",
 ]
-plans = [40, 42, 55, 58, 59, 68, 103, 121, 177]
+plans = [40, 42, 55, 58, 59, 68, 103, 121, 177, 194]
 docs = [
   "docs/guide/backup.md#백업과-복원",
   "docs/guide/backup.md#저장소로-백업과-복원",
   "docs/superpowers/specs/2026-11-09-incremental-backup-design.md",
   "docs/guide/ft.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/backups.rs",
@@ -8736,6 +8965,7 @@ code = [
   "web/src/backups/BackupTable.tsx",
   "web/src/backups/create/BackupNow.tsx",
   "crates/orbivisor-api/src/ft.rs",
+  "crates/orbivisor-driver/src/storage/storages.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/backup_tasks.rs",
@@ -8750,6 +8980,7 @@ tests = [
   "web/src/backups/BackupsPage.test.tsx",
   "web/src/backups/storeBackups.test.tsx",
   "web/src/backups/VmBackups.test.tsx",
+  "crates/orbivisorctl/src/cli.rs",
 ]
 
 
@@ -9000,12 +9231,13 @@ uses = [
   "feature:store-recover",
   "api:GET /watch",
 ]
-plans = [68, 78, 79]
+plans = [68, 78, 79, 194]
 docs = [
   "docs/guide/backup.md#저장소-만들기",
   "docs/guide/backup.md#암호화와-복구-키",
   "docs/guide/backup.md#s3-호환-저장소",
   "docs/superpowers/specs/2026-11-23-backup-store2-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/alerts/engine.rs",
@@ -9035,6 +9267,8 @@ code = [
   "web/src/backupStores/StoreSheet.tsx",
   "web/src/backupStores/stores.ts",
   "web/src/storage/create/StoreCreate.tsx",
+  "crates/orbivisor-driver/src/storage.rs",
+  "crates/orbivisor-types/src/storage.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/alerts.rs",
@@ -9787,13 +10021,14 @@ uses = [
   "error:ft_active",
   "feature:vm-ft",
 ]
-plans = [113, 177]
+plans = [113, 177, 194]
 docs = [
   "docs/guide/backup-api.md#두-평면",
   "docs/guide/backup-api.md#체크포인트-규칙",
   "docs/guide/backup-api.md#리스와-줄",
   "docs/guide/backup-api.md#복원",
   "docs/superpowers/specs/2026-12-16-plan113-migrate-backup-api-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/audit.rs",
@@ -9820,6 +10055,7 @@ code = [
   "crates/orbivisor-api/src/ft_api.rs",
   "crates/orbivisor-api/src/tasks/ft_protect.rs",
   "crates/orbivisor-types/src/ft.rs",
+  "crates/orbivisor-driver/src/storage/storages.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/backup_api.rs",
@@ -10505,8 +10741,12 @@ uses = [
   "error:ft_active",
   "feature:vm-ft",
 ]
-plans = [72, 103, 145, 177]
-docs = ["docs/guide/vms.md#ova로-내보내기", "docs/superpowers/specs/2026-11-25-vmware2-design.md"]
+plans = [72, 103, 145, 177, 194]
+docs = [
+  "docs/guide/vms.md#ova로-내보내기",
+  "docs/superpowers/specs/2026-11-25-vmware2-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+]
 code = [
   "crates/orbivisor-api/src/vm_exports.rs",
   "crates/orbivisor-api/src/vm_exports/tar.rs",
@@ -10527,6 +10767,12 @@ code = [
   "crates/orbivisor-api/src/tasks/snapshot.rs",
   "crates/orbivisor-api/src/vms.rs",
   "crates/orbivisor-types/src/ft.rs",
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/resources.rs",
+  "crates/orbivisor-api/src/volumes.rs",
+  "crates/orbivisor-driver/src/storage.rs",
+  "crates/orbivisor-types/src/node.rs",
+  "web/src/storage/pools.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/vm_exports.rs",
@@ -10538,6 +10784,8 @@ tests = [
   "web/src/exports/create/ExportCard.test.ts",
   "web/e2e/vmware.spec.ts",
   "crates/orbivisor-api/tests/containers.rs",
+  "crates/orbivisor-api/src/vm_exports.rs",
+  "crates/orbivisor-driver/src/storage.rs",
 ]
 
 # ---- access ----------------------------------------------------------------
@@ -12982,6 +13230,8 @@ owns = [
   "feature:rule-builder",
   "tf:orbivisor_alert_rule",
   "alert:realm_credential_expiring",
+  "alert:ceph_fs_down",
+  "alert:ceph_fs_no_standby",
 ]
 uses = [
   "alert:backup_job_failed",
@@ -13058,8 +13308,10 @@ uses = [
   "alert:node_fc_port_down",
   "feature:saml-scim",
   "kind:realm",
+  "feature:ceph-fs",
+  "kind:storage-pool",
 ]
-plans = [60, 79, 82, 85, 177, 178, 179, 181, 182, 183, 184, 185, 187, 188, 189, 193]
+plans = [60, 79, 82, 85, 177, 178, 179, 181, 182, 183, 184, 185, 187, 188, 189, 193, 194]
 docs = [
   "docs/guide/cluster.md#경보-규칙",
   "docs/guide/cluster.md#여러-조건-규칙조건-트리",
@@ -13068,6 +13320,7 @@ docs = [
   "docs/guide/network.md#sdn-경보",
   "docs/superpowers/specs/2026-12-29-plan189-fc-san-design.md",
   "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/alerts/mod.rs",
@@ -13089,6 +13342,7 @@ code = [
   "crates/orbivisor-api/src/error.rs",
   "web/src/alerts/rules.ts",
   "web/src/tasks/target.ts",
+  "crates/orbivisor-api/src/ceph_fs.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/alerts.rs",
@@ -13152,14 +13406,17 @@ uses = [
   "feature:usb-redirect",
   "alert:node_fc_port_down",
   "alert:realm_credential_expiring",
+  "alert:ceph_fs_down",
+  "alert:ceph_fs_no_standby",
 ]
-plans = [82, 120, 178, 181, 182, 183, 184, 185, 187, 188, 189, 193]
+plans = [82, 120, 178, 181, 182, 183, 184, 185, 187, 188, 189, 193, 194]
 docs = [
   "docs/guide/cluster.md#여러-조건-규칙조건-트리",
   "docs/superpowers/specs/2026-12-01-rule-builder-hardware-design.md",
   "docs/guide/network.md#sdn-경보",
   "docs/superpowers/specs/2026-12-29-plan189-fc-san-design.md",
   "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/alerts/preview.rs",
@@ -13284,6 +13541,9 @@ uses = [
   "feature:fc-san",
   "alert:realm_credential_expiring",
   "feature:saml-scim",
+  "alert:ceph_fs_down",
+  "alert:ceph_fs_no_standby",
+  "feature:ceph-fs",
 ]
 plans = [
   67,
@@ -13307,6 +13567,7 @@ plans = [
   188,
   189,
   193,
+  194,
 ]
 docs = [
   "docs/guide/cluster.md#기본-안전-규칙",
@@ -13316,6 +13577,7 @@ docs = [
   "docs/guide/ft.md",
   "docs/superpowers/specs/2026-12-29-plan189-fc-san-design.md",
   "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/alerts/engine.rs",
@@ -14005,13 +14267,16 @@ uses = [
   "alert:certificate_expiring",
   "priv:audit.read",
   "alert:pool_path_down",
+  "alert:ceph_fs_down",
+  "alert:ceph_fs_no_standby",
 ]
-plans = [138, 147, 181, 189]
+plans = [138, 147, 181, 189, 194]
 docs = [
   "docs/guide/logs.md#원인-찾기",
   "docs/superpowers/specs/2026-12-19-plan138-logs-diagnosis-design.md",
   "docs/guide/logs.md#ai-요약원인-추정",
   "docs/superpowers/specs/2026-12-29-plan189-fc-san-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/alerts/mod.rs",
@@ -14566,14 +14831,16 @@ uses = [
   "setting:memory_reclaim",
   "setting:storage_balance",
   "kind:realm",
+  "kind:storage-pool",
 ]
-plans = [73, 82, 88, 177, 178, 181, 184, 185, 188, 192, 193]
+plans = [73, 82, 88, 177, 178, 181, 184, 185, 188, 192, 193, 194]
 docs = [
   "docs/guide/declarative.md#매니페스트",
   "docs/guide/declarative.md#적용비교계획내보내기",
   "docs/superpowers/specs/2026-11-25-declarative-design.md",
   "docs/superpowers/specs/2026-12-30-plan192-storage-balance-design.md",
   "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/alerts/mod.rs",
@@ -15122,10 +15389,11 @@ uses = [
   "api:DELETE /volumes/{key}",
   "api:POST /volumes/{key}/resize",
 ]
-plans = [88]
+plans = [88, 194]
 docs = [
   "docs/guide/kubernetes.md#csi-storageclass스냅샷",
   "docs/superpowers/specs/2026-12-05-kubernetes-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "k8s/charts/orbivisor-csi",
@@ -15133,6 +15401,7 @@ code = [
   "k8s/internal/naming",
   "k8s/internal/orbclient",
   "k8s/pkg/csi",
+  "k8s/internal/orbclient/resources.go",
 ]
 tests = [
   "k8s/charts/csi_chart_test.go",
@@ -15973,8 +16242,9 @@ uses = [
   "api:GET /auth/preferences",
   "api:PATCH /auth/preferences",
   "priv:audit.read",
+  "web:/ceph",
 ]
-plans = [61, 77, 80, 83, 85, 87, 88, 90, 110, 116, 119, 151, 161]
+plans = [61, 77, 80, 83, 85, 87, 88, 90, 110, 116, 119, 151, 161, 194]
 docs = [
   "docs/guide/web-ui.md#메뉴사이드바",
   "docs/guide/web-ui.md#메뉴-지도-계획-116",
@@ -15992,6 +16262,7 @@ docs = [
   "docs/superpowers/specs/2026-12-16-ux-redesign-design.md",
   "docs/superpowers/specs/2026-12-17-operator-experience-design.md",
   "docs/guide/web-ui.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "web/src/App.tsx",
@@ -16998,11 +17269,13 @@ uses = [
   "api:GET /cluster/state-backup",
   "feature:evpn-zone",
   "kind:tls-certificate",
+  "kind:ceph",
 ]
-plans = [172, 178, 181, 184, 185]
+plans = [172, 178, 181, 184, 185, 194]
 docs = [
   "docs/guide/cluster.md",
   "docs/superpowers/specs/2026-12-26-plan172-stored-secrets-design.md",
+  "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/stored_secrets.rs",

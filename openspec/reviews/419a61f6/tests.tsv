@@ -1,0 +1,31 @@
+기준	종류	실행 대상	통과	실패	제외	범위·제한
+419a61f6	Rust 단위	orbivisor-api src/lib.rs	1142	0	3	규모·시뮬레이션 시험 제외
+419a61f6	Rust 통합	orbivisor-api tests/alerts.rs	73	0	0	저장소 기본 시험
+419a61f6	Rust 통합	orbivisor-api tests/ceph.rs	22	0	0	저장소 기본 시험
+419a61f6	Rust 통합	orbivisor-api tests/ceph_tasks.rs	29	0	0	저장소 기본 시험
+419a61f6	Rust 통합	orbivisor-api tests/ha_checks.rs	6	0	0	저장소 기본 시험
+419a61f6	Rust 통합	orbivisor-api tests/pools.rs	15	0	0	저장소 기본 시험
+419a61f6	Rust 단위	orbivisor-driver src/lib.rs	907	0	0	저장소 기본 시험
+419a61f6	Rust 단위	orbivisor-reconciler src/lib.rs	38	0	0	저장소 기본 시험
+419a61f6	Rust 단위	orbivisor-types src/lib.rs	1644	0	0	저장소 기본 시험
+419a61f6	Rust 단위	orbivisorctl src/lib.rs	576	0	0	저장소 기본 시험
+419a61f6	Rust 단위	orbivisord src/main.rs	652	0	1	시간 측정 시험 제외
+419a61f6	Rust 통합	orbivisor-api tests/backup_stores.rs	5	0	0	storage-it 활성화. qemu-img 11.1.3 및 모의 저장소
+419a61f6	Rust 통합	orbivisor-api tests/clones.rs	22	0	0	storage-it 활성화. qemu-img 11.1.3 및 모의 저장소
+419a61f6	Rust 통합	orbivisor-api tests/pool_import.rs	4	0	0	storage-it 활성화. qemu-img 11.1.3 및 모의 저장소
+419a61f6	Rust 통합	orbivisor-api tests/snapshots.rs	23	0	0	storage-it 활성화. qemu-img 11.1.3 및 모의 저장소
+419a61f6	Rust 통합	orbivisor-api tests/vm_exports.rs	4	0	0	storage-it 활성화. qemu-img 11.1.3 및 모의 저장소
+419a61f6	Rust 통합	orbivisor-api tests/volume_snapshots.rs	7	0	0	storage-it 활성화. qemu-img 11.1.3 및 모의 저장소
+419a61f6	Rust 통합	orbivisor-api tests/volumes.rs	10	0	0	storage-it 활성화. qemu-img 11.1.3 및 모의 저장소
+419a61f6	혼용 시험	orbivisord tests/upgrade.rs	2	0	0	이전 빌드 3be0393c와 새 빌드의 로컬 순차 교체 및 데이터 형식 거절
+419a61f6	웹	Vitest 51개 파일	536	0	0	Ceph·저장소·경보·규칙·이미지·템플릿·ISO·내보내기·작업·표·번역
+419a61f6	Go	internal/orbclient 및 pkg/csi	2	0	0	시험 건수 대신 통과한 패키지 수
+419a61f6	패키징	build-deb-test.sh 및 update-bundle-test.sh	2	0	0	스크립트 수. 실제 설치 제외
+419a61f6	모의 시험	Python 3.14.6의 sitecustomize.py	1	0	0	entry_points의 누락 메서드 보완과 재호출 시 유지 확인
+419a61f6	모의 시험	API 및 자료형 경계	3	0	0	58·59·60자와 MDS 한 대, 경보 수, 마운트 경로 집합
+419a61f6	모의 시험	드라이버와 임시 파일	2	0	0	다른 종류의 마운트와 정리 대상 파일명 경계. 기본 시험의 수정본 포함
+419a61f6	모의 시험	웹 요청과 메뉴 및 백업 안내	3	0	0	CephPage, FsCard, StateBackupSection. 마지막 시험은 기존 시험의 입력 변경
+419a61f6	형식	웹 TypeScript	1	0	0	pnpm typecheck
+419a61f6	형식	extract_contracts.py --check	1	0	0	시작 빌드의 CLI와 OpenAPI 사용. OpenAPI 674개와 정적 추출 일치
+419a61f6	형식	check.py	1	0	0	주 계약 2,228개 배정. 오류 및 경고 0
+419a61f6	형식	OpenSpec strict	237	0	0	전체 스펙

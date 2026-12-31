@@ -1,6 +1,6 @@
 # kubernetes-csi
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 automation · 계보 계획 88 · 안내서 `docs/guide/kubernetes.md#csi-storageclass스냅샷`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 automation · 계보 계획 88, 194 · 안내서 `docs/guide/kubernetes.md#csi-storageclass스냅샷`
 
 ## Purpose
 
@@ -96,6 +96,11 @@ IF 새 볼륨의 출처(스냅샷이나 볼륨)가 없거나, 출처 스냅샷�
 
 ### Requirement: 볼륨의 토폴로지는 풀이 공유인지에 따른다
 WHEN CSI 드라이버가 볼륨을 만들면, 드라이버는 `topology.csi.orbivisor.io/region`을 늘 알리고 공유가 아닌 풀이면 볼륨이 있는 노드의 id를 `topology.csi.orbivisor.io/node`로 함께 알려야 한다(SHALL).
+
+#### Scenario: CephFS 파일 풀
+
+- **WHEN** CSI가 `cephfs` 풀에 형식을 따로 정하지 않은 새 볼륨을 만든다
+- **THEN** 공유 파일 풀로 분류해 기본 형식은 `qcow2`를 쓰고, 볼륨에 노드가 기록되어도 토폴로지에 region만 알린다
 
 #### Scenario: 공유 풀
 - **WHEN** 풀이 `rbd`다
@@ -264,7 +269,7 @@ WHEN CO가 볼륨의 사용량이나 상태를 물으면, 노드 플러그인은
 | 볼륨 크기는 GiB로 올리고 줄이지 않는다 | `k8s/pkg/csi/controller.go::volumeSize` `k8s/pkg/csi/controller.go::ControllerExpandVolume` | `k8s/pkg/csi/controller_test.go::TestVolumeSize` `k8s/pkg/csi/devserver_test.go::TestPublishContextAndPublishedNodes` | 시험 |
 | 만들기는 이름을 멱등 열쇠로 쓴다 | `k8s/internal/orbclient/resources.go::CreateVolume` `k8s/internal/orbclient/resources.go::CreateSnapshot` `k8s/pkg/csi/errors.go::Code` | `k8s/internal/orbclient/client_test.go::TestCreateVolumeIsIdempotentByName` `k8s/pkg/csi/controller_test.go::TestErrorCodes` | 시험 |
 | CSI는 준비된 같은 풀의 출처에서만 볼륨을 복제한다 | `k8s/pkg/csi/controller.go::contentSource` `k8s/pkg/csi/controller.go::volumeSize` | — | 코드 |
-| 볼륨의 토폴로지는 풀이 공유인지에 따른다 | `k8s/pkg/csi/controller.go::CreateVolume` `k8s/internal/orbclient/resources.go::IsShared` `k8s/pkg/csi/controller.go::GetCapacity` | `k8s/pkg/csi/controller_test.go::TestTopology` `k8s/internal/orbclient/client_test.go::TestPoolKinds` | 시험 (실기 미확인) |
+| 볼륨의 토폴로지는 풀이 공유인지에 따른다 | `k8s/pkg/csi/controller.go::CreateVolume` `k8s/internal/orbclient/resources.go::IsShared` `k8s/pkg/csi/controller.go::GetCapacity` `k8s/internal/orbclient/resources.go::IsBlock` `k8s/pkg/csi/topology.go::volumeTopology` | `k8s/pkg/csi/controller_test.go::TestTopology` `k8s/internal/orbclient/client_test.go::TestPoolKinds` | 시험 (실기 미확인) |
 | CSI가 만든 볼륨은 그 클러스터의 것으로 표시하고 그것만 보인다 | `k8s/pkg/csi/controller.go::CreateVolume` `k8s/pkg/csi/controller.go::ListVolumes` `k8s/pkg/csi/controller.go::ListSnapshots` | `k8s/pkg/csi/devserver_test.go::TestPublishContextAndPublishedNodes` `k8s/pkg/csi/devserver_test.go::TestDeletingOutsideTheFenceIsPermissionDenied` | 시험 |
 | CSI는 디스크 하나씩 붙이고 떼며 떼기는 되풀이할 수 있다 | `k8s/pkg/csi/controller.go::ControllerPublishVolume` `k8s/pkg/csi/controller.go::ControllerUnpublishVolume` `k8s/internal/orbclient/resources.go::AttachDisk` `k8s/internal/orbclient/resources.go::DetachDisk` | `k8s/pkg/csi/devserver_test.go::TestPublishContextAndPublishedNodes` | 시험 |
 | 서버의 거절은 CO가 다시 할지 알 수 있는 코드로 옮긴다 | `k8s/pkg/csi/errors.go::Code` `k8s/pkg/csi/errors.go::Status` | `k8s/pkg/csi/controller_test.go::TestErrorCodes` `k8s/pkg/csi/devserver_test.go::TestDeletingOutsideTheFenceIsPermissionDenied` | 시험 |
@@ -276,6 +281,8 @@ WHEN CO가 볼륨의 사용량이나 상태를 물으면, 노드 플러그인은
 | 노드 플러그인은 볼륨의 사용량과 닿지 않는 까닭을 알린다 | `k8s/pkg/csi/node.go::NodeGetVolumeStats` `k8s/pkg/csi/node.go::NodeGetVolumeHealth` | `k8s/pkg/csi/node_test.go::TestNodeMountVolumeLifecycle` `k8s/pkg/csi/node_test.go::TestNodeBlockVolume` `k8s/pkg/csi/node_test.go::TestNodeVolumeHealth` | 시험 |
 
 ## 확인 메모
+
+- **419a61f6 대조** — `TestPoolKinds`가 CephFS의 공유·블록 여부를 직접 본다. CSI 제어기와 토폴로지 시험은 별도이며 실제 Kubernetes에서 CephFS 볼륨을 붙이지 않았다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-12-05-kubernetes-design.md` 8절과 계획 88의 88-6(컨트롤러)·88-7(노드 플러그인과 차트)이 드라이버를 만들었다.

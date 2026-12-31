@@ -1,10 +1,10 @@
 # backups
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 protection · 계보 계획 27, 59, 68, 91, 103, 160, 175, 176, 177 · 안내서 `docs/guide/backup.md#백업과-복원`, `docs/guide/backup.md#저장소로-백업과-복원`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 protection · 계보 계획 27, 59, 68, 91, 103, 160, 175, 176, 177, 194 · 안내서 `docs/guide/backup.md#백업과-복원`, `docs/guide/backup.md#저장소로-백업과-복원`
 
 ## Purpose
 
-VM 백업은 VM 하나의 디스크와 설정을 한 시점으로 떠서 백업 풀(디렉터리·NFS)이나 백업 저장소에 담는다. VM을 지운 뒤에도 남으므로,
+VM 백업은 VM 하나의 디스크와 설정을 한 시점으로 떠서 백업 풀(디렉터리·NFS·CephFS)이나 백업 저장소에 담는다. VM을 지운 뒤에도 남으므로,
 운영자가 바꾸기 전의 상태를 남기거나 잃은 VM을 되살릴 바탕으로 쓴다. 이 스펙은 백업을 만들고, 보고, 지우는 규칙을 다룬다.
 
 ## Requirements
@@ -28,6 +28,12 @@ API는 `POST /vms/{key}/backups`의 본문에서 `pool`과 `store` 가운데 정
 
 - **WHEN** 본문이 `{"pool": "x", "store": "plain"}`이거나 `{}`인 요청을 보낸다
 - **THEN** 둘 다 400 `invalid_request`다
+
+#### Scenario: CephFS를 백업 대상으로 쓴다
+
+- **GIVEN** 꺼진 VM의 디스크를 읽을 수 있는 노드에서 CephFS 풀 `files`가 준비됐고 `backups`가 켜져 있다
+- **WHEN** 관리자가 `{"pool":"files"}`로 백업을 요청한다
+- **THEN** 202로 Task를 받으며 실행기는 이 노드에서 마운트를 확인한 풀 루트를 쓴다
 
 #### Scenario: 백업 풀이 아니다
 
@@ -85,6 +91,13 @@ API는 꺼지지 않은 VM을 풀에 백업하는 요청에서 스냅샷할 수 
 - **GIVEN** 켜진 VM `mixed`가 디렉터리 풀의 qcow2 볼륨 `root`와 raw 볼륨 `raw`를 쓴다
 - **WHEN** 백업 풀 `backups`로 백업한다
 - **THEN** 409 `vm_running`이고 문구에 디스크 `raw`와, VM을 끄거나 저장소로 백업하라는 안내가 있다
+
+#### Scenario: 원본이 CephFS의 raw 디스크다
+
+- **GIVEN** 켜진 VM의 일반 디스크 하나가 CephFS 풀의 raw 볼륨이다
+- **WHEN** 백업 풀을 지정한다
+- **THEN** 임시 스냅샷을 찍을 수 없어 409 `vm_running`이다
+- **AND** 준비된 백업 저장소를 지정하면 이 디스크의 스냅샷 지원 여부는 검사하지 않는다
 
 #### Scenario: 방식이 섞인 디스크
 
@@ -715,9 +728,9 @@ CLI는 `orbivisorctl backup list`에 만든 때의 VM 이름, 백업할 곳, 단
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 백업은 VM과 따로 남는다 | `crates/orbivisor-api/src/backups.rs::start_backup`, `crates/orbivisor-types/src/backup.rs::BackupSpec` | `crates/orbivisor-api/tests/backups.rs::backup_records_a_pending_backup_and_a_task_on_the_vm`, `crates/orbivisord/tests/backup.rs::running_vm_backup_restores_to_a_new_vm` | 시험 |
-| 백업할 곳은 풀 하나나 저장소 하나다 | `crates/orbivisor-api/src/backups.rs::create_backup`, `crates/orbivisor-api/src/backups.rs::check_store` | `crates/orbivisor-api/tests/backup_stores.rs::store_backup_requests_copy_and_cancel`, `crates/orbivisor-api/tests/backups.rs::backup_validates_the_request` | 시험 |
+| 백업할 곳은 풀 하나나 저장소 하나다 | `crates/orbivisor-api/src/backups.rs::create_backup`, `crates/orbivisor-api/src/backups.rs::check_store` `crates/orbivisor-types/src/storage.rs::StoragePoolSpec` `crates/orbivisor-api/src/tasks/backup.rs::backup_root` `crates/orbivisor-driver/src/storage.rs::check_pool_root_with` | `crates/orbivisor-api/tests/backup_stores.rs::store_backup_requests_copy_and_cancel`, `crates/orbivisor-api/tests/backups.rs::backup_validates_the_request` | 시험 |
 | 자리 잡은 VM만 백업한다 | `crates/orbivisor-api/src/snapshots.rs::check_not_busy`, `crates/orbivisor-api/src/snapshots.rs::check_settled`, `crates/orbivisor-api/src/backups.rs::vm_disks` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | `crates/orbivisor-api/tests/backups.rs::backup_validates_the_request` | 시험 |
-| 켜진 VM을 풀에 백업하려면 모든 디스크를 같은 방식으로 스냅샷할 수 있어야 한다 | `crates/orbivisor-api/src/backups.rs::check_backup`, `crates/orbivisor-api/src/snapshots.rs::check_disks` | `crates/orbivisor-api/tests/backups.rs::running_vms_need_disks_that_can_be_snapshotted`, `crates/orbivisor-api/tests/backups.rs::running_vms_with_mixed_snapshot_methods_are_refused` | 시험 |
+| 켜진 VM을 풀에 백업하려면 모든 디스크를 같은 방식으로 스냅샷할 수 있어야 한다 | `crates/orbivisor-api/src/backups.rs::check_backup`, `crates/orbivisor-api/src/snapshots.rs::check_disks` `crates/orbivisor-types/src/storage.rs::pool_kind_supports_snapshots` | `crates/orbivisor-api/tests/backups.rs::running_vms_need_disks_that_can_be_snapshotted`, `crates/orbivisor-api/tests/backups.rs::running_vms_with_mixed_snapshot_methods_are_refused` | 시험 |
 | 백업 Task는 디스크와 백업할 곳을 함께 쓰는 노드에서 돈다 | `crates/orbivisor-api/src/backups.rs::backup_node`, `crates/orbivisor-api/src/backups.rs::first_node`, `crates/orbivisor-api/src/volumes.rs::check_pool_on` | `crates/orbivisor-api/tests/backups.rs::stopped_vms_without_a_node_run_where_the_disks_and_the_backup_pool_are`, `crates/orbivisor-api/tests/backups.rs::backup_validates_the_request` | 시험 |
 | 백업 이름은 클러스터에서 하나다 | `crates/orbivisor-types/src/backup.rs::default_backup_name`, `crates/orbivisor-api/src/backups.rs::start_backup` | `crates/orbivisor-api/tests/backups.rs::backup_records_a_pending_backup_and_a_task_on_the_vm`, `crates/orbivisor-types/src/backup.rs::default_names_are_utc_seconds` | 시험 |
 | 백업 요청은 대기 백업과 Task를 함께 만든다 | `crates/orbivisor-api/src/backups.rs::start_backup`, `crates/orbivisor-api/src/backups.rs::create_backup` | `crates/orbivisor-api/tests/backups.rs::backup_records_a_pending_backup_and_a_task_on_the_vm` | 시험 |
@@ -750,11 +763,13 @@ CLI는 `orbivisorctl backup list`에 만든 때의 VM 이름, 백업할 곳, 단
 - **이번 증분** — 계획 177의 `vm-ft`가 관리하는 이중화 일시 해제와 VM 실행 일시정지는 다른 동작이다. 사용자에 의한 해제는 `vm-ft`, 전환 후 첫 증분의 전체 읽기는 `incremental-backups`에서 다룬다.
 
 - 템플릿용 에이전트 설치와 겹치는 경우의 `vm_busy`는 공통 검사 코드로 확인했다.
-- **계보**: 설계 `docs/superpowers/specs/2026-11-04-backup-design.md`(계획 27: 백업 풀, `Backup` 리소스, 백업·지우기 Task, CLI)의 규칙 부분만 찾아 읽었다. 그 뒤의 번호는 계획 문서의 제목과
+- **계보**: 계획 194 1부에서 CephFS를 백업 대상 풀로 등록하고 그 풀의 VM 디스크도 파일 형식별로 검사한다.
+  설계 `docs/superpowers/specs/2026-11-04-backup-design.md`(계획 27: 백업 풀, `Backup` 리소스, 백업·지우기 Task, CLI)의 규칙 부분만 찾아 읽었다. 그 뒤의 번호는 계획 문서의 제목과
   코드 주석에서 확인했다 — 계획 59(TPM 상태와 게스트 얼리기), 68(저장소 백업), 91(공유 LVM qcow2의 실행 중 풀 백업과 임시 스냅샷 자리), 103(암호화 디스크). 이 계획들의 본문은 읽지
   않았다. 계획 40(증분, 매니페스트 버전 2)은 `incremental-backups`의 것이고 여기에는 부모의 지우기 거절만 닿는다.
   - 계획 160은 일관성 기록과 블록 스냅샷 동결을 더했다. 설계 176 §7과 `docs/guide/containers.md` 스냅샷과 백업 절에서 강한 격리의 저장소 백업을 구분한다.
 - **문서와 코드의 차이**:
+  - `docs/guide/backup.md`의 백업 풀 절은 dir·NFS만 된다고 한다. `StoragePoolSpec::validate`는 CephFS에도 `backups`를 허용하고 `check_backup`은 이 표시를 본다.
   - `D-1338` `docs/guide/backup.md`의 저장소 백업 절은 `snapshot_unsupported`가 없다고 설명한다. `crates/orbivisor-api/src/backups.rs::check_backup`은 켜진 일반 격리 컨테이너의 루트 스냅샷이 불가능할 때 이 오류를 돌려준다. `docs/guide/containers.md`의 전용 안내에는 풀 제한이 있다.
     `crates/orbivisor-api/src/tasks/snapshot.rs::take_tags`
   - 같은 절, 권한 — 읽기는 모든 사용자, 만들기·지우기는 operator 이상 — 역할 이름이 아니라 VM의 `backup.create`와 백업의 `backup.delete`를 보고, 목록도 볼 수 있는 VM의 것만 준다.
@@ -766,7 +781,7 @@ CLI는 `orbivisorctl backup list`에 만든 때의 VM 이름, 백업할 곳, 단
   - 같은 문서 저장소로 백업과 복원, "fleece 공간" — 옛 블록 사본과 공간 확인은 VM 상태 디렉터리에 있다 — 암호화 디스크로 켠 VM은 실행 디렉터리(tmpfs)에 두고 공간도 거기서 본다(두는 자리의
     규칙은 `disk-encryption`, 가까운 줄은 대장 `D-142`). `crates/orbivisor-driver/src/qemu.rs::fleece_dir`
 - **시험 범위** 컨테이너 재개 실패 시험은 실패 원인을 확인한다. 볼륨을 열기 전 중단과 임시 태그 삭제 시도는 코드로 확인했다.
-- **시험이 없는 시나리오**(코드로만 확인): 저장소를 모르는 노드가 있는 요청, 라이브 복원 중인 VM의 409 `vm_restoring`, 켜지 못한 VM, 켜진 VM의 공유 LVM raw 디스크를 저장소로 백업하기,
+- **시험이 없는 시나리오**(코드로만 확인): CephFS에 풀 백업을 요청하고 마운트를 확인하는 동작, 켜진 VM의 CephFS raw 디스크를 풀·저장소에 각각 백업하는 경우, 저장소를 모르는 노드가 있는 요청, 라이브 복원 중인 VM의 409 `vm_restoring`, 켜지 못한 VM, 켜진 VM의 공유 LVM raw 디스크를 저장소로 백업하기,
   유지보수 중인 노드, 409 `store_not_on_node`, 그사이 백업 표시를 끈 요청의 되돌림(`backups_need_a_pool_that_still_exists`는 이미 없는 풀만 본다), 감사 설명, 스냅샷 자리가 없는 507, 일반 격리 컨테이너를 제외한 저장소 백업이
   스냅샷을 찍지 않는 것, 저장소 백업의 쓰는 차례와 디스크를 읽다가 실패한 저장소 백업, 디스크가 없는 VM, 오래 걸린 백업의 시각, 저장소 백업 중의 재시작, 가득 찬 백업 풀의 `backup_pool_full`,
   `user_data`와 `vendor_data` 가리기, 저장소가 없어진 백업의 지우기, 지우다가 끊긴 뒤 다시 지우기, CLI의 저장소 백업 문구와 기다림 한도, 저장소 증분에 `chain`이 없는 것, 웹이 고르는 백업할 곳과

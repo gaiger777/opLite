@@ -1,10 +1,10 @@
 # pool-import-folder
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 storage · 계보 계획 97, 116 · 안내서 `docs/guide/storage.md#가져오기-폴더`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 storage · 계보 계획 97, 116, 194 · 안내서 `docs/guide/storage.md#가져오기-폴더`
 
 ## Purpose
 
-풀 가져오기 폴더는 파일 풀(디렉터리·NFS)의 루트 아래 `import/`에 운영자가 직접 넣은 이미지 파일을 볼륨으로 만드는 길이다. 노드가 폴더를
+풀 가져오기 폴더는 파일 풀(디렉터리·NFS·CephFS)의 루트 아래 `import/`에 운영자가 직접 넣은 이미지 파일을 볼륨으로 만드는 길이다. 노드가 폴더를
 읽어 파일과 형식을 알리고, 운영자는 API·CLI·웹에서 파일을 골라 디스크나 ISO 볼륨으로 가져온다. 큰 이미지를 브라우저로 올리지 않아도
 되고, 같은 풀에 같은 형식으로 두면 복사 없이 파일을 옮기기만 한다.
 
@@ -12,7 +12,7 @@
 
 ### Requirement: 파일 풀마다 가져오기 폴더를 둔다
 
-노드는 디렉터리·NFS 풀의 쓰기 확인을 통과할 때 풀 루트에 `import`가 없으면 `<풀 루트>/import/`를 권한 0750으로 만들어야 한다(SHALL).
+노드는 디렉터리·NFS·CephFS 풀의 쓰기 확인을 통과할 때 풀 루트에 `import`가 없으면 `<풀 루트>/import/`를 권한 0750으로 만들어야 한다(SHALL).
 
 #### Scenario: 폴더가 없는 디렉터리 풀
 
@@ -124,6 +124,12 @@ API는 `GET /storage-pools/{key}/import-files`에 파일마다 `name`·`size_byt
 - **WHEN** `GET /storage-pools/local/import-files`를 부른다
 - **THEN** 200이고 두 항목이며, 첫 항목은 `name`이 `noble.qcow2`, `format`이 `qcow2`, `size_bytes`가 8, `nodes`가 `["node1"]`이다
 
+#### Scenario: 두 노드가 같은 CephFS 파일을 본다
+
+- **GIVEN** 온라인 노드 `a`와 `b`가 마운트한 CephFS 풀 `files`의 `import/boot.iso`를 알렸다
+- **WHEN** 원본 풀에 할당 권한이 있는 사용자가 `GET /storage-pools/files/import-files`를 부른다
+- **THEN** `boot.iso`는 한 항목으로 나오고 `nodes`에 두 노드의 이름이 있다
+
 #### Scenario: 파일 풀이 아니다
 
 - **WHEN** LVM-thin 풀의 목록을 부른다
@@ -209,7 +215,7 @@ API는 `source_pool`이 없는 풀이거나 파일 풀이 아니면 400 `invalid
 #### Scenario: 블록 풀을 원본으로 적었다
 
 - **WHEN** `source_pool`에 LVM-thin 풀을 적는다
-- **THEN** 400 `invalid_request`다(`has no import folder: only directory and NFS pools do`)
+- **THEN** 400 `invalid_request`다(`has no import folder: only directory, NFS and CephFS pools do`)
 
 #### Scenario: 풀을 id로 적었다
 
@@ -308,7 +314,7 @@ API는 대상 풀의 남은 공간을 확인하지 않고 가져오기를 받고
 
 ### Requirement: ISO는 파일 풀에 raw로만 가져온다
 
-API와 Task는 `content`가 `iso`인 가져오기에서 대상이 디렉터리·NFS 풀이고 형식과 원본 형식이 `raw`이며 내용이 설치 매체인 파일만 볼륨으로
+API와 Task는 `content`가 `iso`인 가져오기에서 대상이 디렉터리·NFS·CephFS 풀이고 형식과 원본 형식이 `raw`이며 내용이 설치 매체인 파일만 볼륨으로
 만들어야 한다(SHALL).
 
 #### Scenario: ISO 가져오기
@@ -490,7 +496,7 @@ Task는 실패하면 볼륨 자리로 옮긴 파일을, 원본 풀을 쓸 수 �
 
 ### Requirement: 풀을 떼면 마운트 지점에 남은 빈 폴더를 치운다
 
-노드는 더 쓰지 않는 NFS 풀을 언마운트한 뒤 마운트 지점에 남은 빈 `import/`를 마운트 지점과 함께 지워야 한다(SHALL).
+노드는 더 쓰지 않는 NFS·CephFS 풀을 언마운트한 뒤 마운트 지점에 남은 빈 `import/`를 마운트 지점과 함께 지워야 한다(SHALL).
 
 #### Scenario: 풀에서 노드를 뺐다
 
@@ -573,18 +579,18 @@ CLI는 `orbivisorctl pool import-files <POOL>`로 폴더의 파일을 표로 보
 - **GIVEN** 디렉터리 풀 `local`의 폴더에 디스크 파일 하나와 ISO 하나가 있다
 - **WHEN** 풀 `local`의 서랍을 연다
 - **THEN** 개요에 폴더 경로 `<풀 경로>/import`와 파일 수 2가 보인다
-- **AND** NFS 풀이면 경로 대신 `import/`와 파일 수가 보인다
+- **AND** NFS·CephFS 풀이면 경로 대신 `import/`와 파일 수가 보인다
 
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 파일 풀마다 가져오기 폴더를 둔다 | `crates/orbivisor-driver/src/import_dir.rs::scan` `crates/orbivisord/src/pools.rs::check_all` | `crates/orbivisor-driver/src/import_dir.rs::the_folder_is_made_and_only_regular_files_are_listed` `crates/orbivisord/src/pools.rs::dir_pools_list_their_import_folder` | 시험 |
+| 파일 풀마다 가져오기 폴더를 둔다 | `crates/orbivisor-driver/src/import_dir.rs::scan` `crates/orbivisord/src/pools.rs::check_all` `crates/orbivisord/src/pools.rs::step` | `crates/orbivisor-driver/src/import_dir.rs::the_folder_is_made_and_only_regular_files_are_listed` `crates/orbivisord/src/pools.rs::dir_pools_list_their_import_folder` | 시험 |
 | 풀을 확인할 때마다 폴더를 다시 읽어 알린다 | `crates/orbivisord/src/pools.rs::check_all` `crates/orbivisord/src/pools.rs::tick` `crates/orbivisor-types/src/node.rs::PoolImportFile` `crates/orbivisord/src/config.rs::default_pools_refresh_secs` | `crates/orbivisord/src/pools.rs::dir_pools_list_their_import_folder` | 시험 |
 | 일반 파일만 이름 순으로 200개까지 알린다 | `crates/orbivisor-driver/src/import_dir.rs::scan` `crates/orbivisor-driver/src/import_dir.rs::valid_name` `crates/orbivisor-types/src/node.rs::MAX_IMPORT_FILES` | `crates/orbivisor-driver/src/import_dir.rs::the_folder_is_made_and_only_regular_files_are_listed` `crates/orbivisor-driver/src/import_dir.rs::at_most_the_cap_is_listed` `crates/orbivisor-driver/src/import_dir.rs::names_are_checked` | 시험 |
 | 폴더가 심볼릭 링크면 따라가지 않는다 | `crates/orbivisor-driver/src/import_dir.rs::scan` | `crates/orbivisor-driver/src/import_dir.rs::a_linked_folder_is_not_followed` | 시험 |
 | 형식은 파일 머리로, 머리로 모르면 확장자로 알아본다 | `crates/orbivisor-driver/src/import_dir.rs::detect` `crates/orbivisor-driver/src/import_dir.rs::scan` | `crates/orbivisor-driver/src/import_dir.rs::formats_are_detected_from_the_header_then_the_name` `crates/orbivisor-driver/src/import_dir.rs::the_folder_is_made_and_only_regular_files_are_listed` | 시험 |
-| 풀의 가져오기 폴더 목록을 API로 답한다 | `crates/orbivisor-api/src/pool_import.rs::list_import_files` `crates/orbivisor-api/src/pool_import.rs::ImportFileView` | `crates/orbivisor-api/tests/pool_import.rs::the_folder_is_listed_and_a_same_format_file_becomes_the_volume_without_a_copy` | 시험 |
+| 풀의 가져오기 폴더 목록을 API로 답한다 | `crates/orbivisor-api/src/pool_import.rs::list_import_files` `crates/orbivisor-api/src/pool_import.rs::ImportFileView` `crates/orbivisor-api/src/pool_import.rs::is_file_pool` `crates/orbivisor-api/src/pool_import.rs::gather` | `crates/orbivisor-api/tests/pool_import.rs::the_folder_is_listed_and_a_same_format_file_becomes_the_volume_without_a_copy` | 시험 |
 | 준비된 온라인 노드가 알린 파일을 이름으로 합친다 | `crates/orbivisor-api/src/pool_import.rs::gather` `crates/orbivisor-types/src/storage.rs::pool_state_on` | — | 코드 |
 | 풀의 할당 권한이 있어야 보고 가져온다 | `crates/orbivisor-api/src/pool_import.rs::list_import_files` `crates/orbivisor-api/src/pool_import.rs::import_pool_file` `crates/orbivisor-api/src/volumes.rs::check_import_target_on` `crates/orbivisor-api/src/authz/mod.rs::require` | `crates/orbivisor-api/tests/pool_import.rs::imports_are_checked` | 시험 |
 | 모든 노드가 기능을 알릴 때만 가져온다 | `crates/orbivisor-api/src/pool_import.rs::import_pool_file` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/node.rs::POOL_IMPORT_FILES` | `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` | 시험 |
@@ -593,7 +599,7 @@ CLI는 `orbivisorctl pool import-files <POOL>`로 폴더의 파일을 표로 보
 | 원본 형식은 적은 값이 앞서고 모르면 적게 한다 | `crates/orbivisor-api/src/pool_import.rs::import_pool_file` | `crates/orbivisor-api/tests/pool_import.rs::the_folder_is_listed_and_a_same_format_file_becomes_the_volume_without_a_copy` | 시험 |
 | 대상은 올리기와 같은 규칙으로 확인한다 | `crates/orbivisor-api/src/volumes.rs::check_import_target_on` `crates/orbivisor-api/src/volumes.rs::check_volume_name` `crates/orbivisor-api/src/volumes.rs::new_volume_format` `crates/orbivisor-api/src/volumes.rs::pool_default` `crates/orbivisor-api/src/volumes.rs::check_volume_format` | `crates/orbivisor-api/tests/pool_import.rs::imports_are_checked` | 시험 |
 | 공간은 받을 때 보지 않고 Task가 알린다 | `crates/orbivisor-api/src/pool_import.rs::import_pool_file` `crates/orbivisor-api/src/tasks.rs::import_volume` `crates/orbivisor-api/src/tasks/failure.rs::if_no_space` `crates/orbivisor-types/src/task_failure.rs::is_no_space` | — | 코드 |
-| ISO는 파일 풀에 raw로만 가져온다 | `crates/orbivisor-api/src/volumes.rs::check_iso` `crates/orbivisor-api/src/tasks.rs::check_iso_source` `crates/orbivisor-driver/src/storage.rs::is_iso_image` | `crates/orbivisor-api/tests/pool_import.rs::a_failed_move_gives_the_file_back` `crates/orbivisor-api/tests/pool_import.rs::imports_are_checked` | 시험 |
+| ISO는 파일 풀에 raw로만 가져온다 | `crates/orbivisor-api/src/volumes.rs::check_iso` `crates/orbivisor-api/src/tasks.rs::check_iso_source` `crates/orbivisor-driver/src/storage.rs::is_iso_image` `crates/orbivisor-types/src/storage.rs::pool_holds_isos` | `crates/orbivisor-api/tests/pool_import.rs::a_failed_move_gives_the_file_back` `crates/orbivisor-api/tests/pool_import.rs::imports_are_checked` | 시험 |
 | 받은 가져오기는 볼륨과 Task를 만든다 | `crates/orbivisor-api/src/pool_import.rs::import_pool_file` `crates/orbivisor-types/src/task.rs::VolumeImportPoolFile` `crates/orbivisor-types/src/storage.rs::set_image` | `crates/orbivisor-api/tests/pool_import.rs::the_folder_is_listed_and_a_same_format_file_becomes_the_volume_without_a_copy` | 시험 |
 | 같은 풀에 같은 형식으로 두면 복사하지 않고 옮긴다 | `crates/orbivisor-api/src/tasks/pool_file.rs::import` `crates/orbivisor-api/src/uploads.rs::as_is` | `crates/orbivisor-api/tests/pool_import.rs::the_folder_is_listed_and_a_same_format_file_becomes_the_volume_without_a_copy` `crates/orbivisor-api/tests/volumes.rs::pool_import_folder_files_become_volumes` | 시험 |
 | 그 밖에는 변환한 뒤 원본을 지운다 | `crates/orbivisor-api/src/tasks/pool_file.rs::import` `crates/orbivisor-api/src/tasks.rs::import_volume` | `crates/orbivisor-api/tests/pool_import.rs::another_pool_converts_and_removes_the_original` `crates/orbivisor-api/tests/volumes.rs::pool_import_folder_files_become_volumes` | 시험 |
@@ -603,24 +609,26 @@ CLI는 `orbivisorctl pool import-files <POOL>`로 폴더의 파일을 표로 보
 | 실패한 옮기기는 파일을 폴더로 돌려놓는다 | `crates/orbivisor-api/src/tasks/pool_file.rs::give_back` `crates/orbivisor-api/src/tasks.rs::cleanup` `crates/orbivisor-api/src/tasks.rs::remove_volume` | `crates/orbivisor-api/tests/pool_import.rs::a_failed_move_gives_the_file_back` | 시험 |
 | 풀을 떼면 마운트 지점에 남은 빈 폴더를 치운다 | `crates/orbivisord/src/pools.rs::unmount_unused` | `crates/orbivisord/src/pools.rs::unmounts_nfs_pools_no_longer_usable_unless_a_running_vm_uses_them` | 시험 |
 | CLI로 폴더를 보고 가져온다 | `crates/orbivisorctl/src/cli.rs::pool_file_body` `crates/orbivisorctl/src/cli.rs::import_file_rows` `crates/orbivisorctl/src/cli.rs::IMPORT_FILE_HEADERS` `crates/orbivisorctl/src/client.rs::wait_task` | `crates/orbivisorctl/src/cli.rs::volume_import_from_a_pool_file` | 시험 |
-| 웹은 폴더의 파일을 골라 가져오게 한다 | `web/src/storage/importFolder.ts::importFiles` `web/src/storage/importFolder.ts::poolFileBody` `web/src/storage/create/ImageCard.tsx::ImageCard` `web/src/storage/usePoolNodes.ts::usePoolNodes` `web/src/images/DiskImagesView.tsx::DiskImagesView` `web/src/storage/PoolSheet.tsx::PoolOverview` | `web/src/storage/VolumesPage.test.tsx` `web/src/storage/importFolder.test.ts` `web/src/storage/PoolsPage.test.tsx` | 시험 |
+| 웹은 폴더의 파일을 골라 가져오게 한다 | `web/src/storage/importFolder.ts::importFiles` `web/src/storage/importFolder.ts::poolFileBody` `web/src/storage/create/ImageCard.tsx::ImageCard` `web/src/storage/usePoolNodes.ts::usePoolNodes` `web/src/images/DiskImagesView.tsx::DiskImagesView` `web/src/storage/PoolSheet.tsx::PoolOverview` `web/src/storage/importFolder.ts::hasImportFolder` `web/src/storage/pools.ts::holdsFiles` | `web/src/storage/VolumesPage.test.tsx` `web/src/storage/importFolder.test.ts` `web/src/storage/PoolsPage.test.tsx` | 시험 |
 
 ## 확인 메모
 
 - **계보**:
+  - 계획 194 1부에서 CephFS에도 마운트 뒤 가져오기 폴더를 읽고 파일을 가져오게 했다.
   - 설계 `docs/superpowers/specs/2026-12-10-pool-import-design.md`와 계획 97이 폴더·목록·가져오기·CLI·웹과 기능 `pool-import-files`를 만들었다.
     계획 97의 실행 기록이 설계와 달라진 점(새 Task 종류, 풀 확인마다 읽기, 공간을 미리 보지 않음)을 밝힌다.
   - 계획 116이 요청에 `image`(이미지 라이브러리 표시)를 더했다.
 - **실기 확인**: 계획 97은 탐침 `linux-kvm`과 main CI를 통과했다고 적었고, 실험실 장애 주입 스크립트 `scripts/fault-lab.py`가 부팅 디스크를 이
   길로 만든다. "실기 미확인"이라고 밝힌 동작은 두 계획에서 찾지 못했다.
 - **문서와 코드의 차이**:
+  - `docs/guide/storage.md`의 가져오기 폴더 절은 디렉터리·NFS만 언급한다. CephFS 절과 `pool_import.rs::is_file_pool`에는 CephFS도 포함된다.
   - `docs/guide/storage.md` 가져오기 폴더 — 요청 본문에 `image`가 없다 — 코드는 `image`를 받는다(`docs/guide/vms.md` 이미지 라이브러리는
     가져오기 폴더 요청의 `image: true`를 적는다).
   - 같은 절 — `node`를 생략하면 "대상 풀을 쓸 수 있는 첫 노드"에서 돈다 — 그런 노드가 없으면 파일을 보는 첫 노드로 확인해 409로 거절한다.
   - 같은 절 — 목록에서 빼는 것이 링크·하위 폴더·숨김·`.part`뿐이다 — 코드는 255바이트를 넘거나 역슬래시가 들었거나 UTF-8이 아닌 이름과
     노드가 읽지 못하는 파일도 뺀다.
   - 같은 절 — Task가 실패하면 옮긴 파일은 원래 이름으로 돌아온다 — 돌아오지 않는 때가 있다(아래 결함 의심).
-  - 같은 절 "웹" — 풀 서랍 개요에 폴더 경로가 보인다 — NFS 풀은 경로 없이 `import/`만 보인다.
+  - 같은 절 "웹" — 풀 서랍 개요에 폴더 경로가 보인다 — NFS·CephFS 풀은 경로 없이 `import/`만 보인다.
   - 설계 §2.2 — `GET /pools/{key}/import-files`, 권한은 풀 보기 — 경로는 `/storage-pools/{key}/import-files`이고 `storage.allocate`가 있어야 한다.
   - 설계 §2.2 — 기능이 없으면 409 `feature_unavailable`, 쓸 노드가 없으면 409 `pool_not_ready` — 코드는 `cluster_upgrading`과
     `pool_not_on_node`·`pool_unavailable`이다.
@@ -637,6 +645,7 @@ CLI는 `orbivisorctl pool import-files <POOL>`로 폴더의 파일을 표로 보
   - `crates/orbivisor-api/src/tasks/pool_file.rs::import`의 주석 — 다시 시작한 Task는 이미 옮겼을 수 있다 — 도는 중에 끊긴 이 Task는 이어 하지
     않고 실패로 끝난다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - CephFS의 폴더 만들기·두 노드 목록 합치기·파일 및 ISO 가져오기·언마운트 뒤 빈 폴더 정리와 웹 표시를 코드로 확인했다.
   - 파일 풀마다 가져오기 폴더를 둔다: 권한 0750, "폴더가 이미 있다"의 권한, "폴더 자리에 파일이 있다".
   - 풀을 확인할 때마다 폴더를 다시 읽어 알린다: 기본 15초, "풀이 준비되지 않았다"의 빈 목록.
   - 일반 파일만 이름 순으로 200개까지 알린다: UTF-8이 아닌 이름, "읽을 수 없는 파일".

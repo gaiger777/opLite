@@ -1,6 +1,6 @@
 # disk-encryption
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 storage · 계보 계획 103, 177 · 안내서 `docs/guide/encryption.md#암호화-vm볼륨-만들기`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 storage · 계보 계획 103, 177, 194 · 안내서 `docs/guide/encryption.md#암호화-vm볼륨-만들기`
 
 ## Purpose
 
@@ -173,7 +173,7 @@ API는 `PUT /vms/{key}`에서 저장된 이중화 설정과 요청의 `spec.encr
 
 #### Scenario: 연결 복제 디스크
 
-- **GIVEN** dir·nfs 풀에 있는 암호화 연결 복제 디스크이고 그 기반도 암호화 볼륨이다
+- **GIVEN** dir·nfs·cephfs 풀에 있는 암호화 연결 복제 디스크이고 그 기반도 암호화 볼륨이다
 - **WHEN** VM을 켠다
 - **THEN** 복제 볼륨의 층과 기반의 층에 저마다 자기 볼륨의 DEK를 풀어 넘긴다
 
@@ -574,6 +574,7 @@ CLI는 `vm encrypt`와 `vm decrypt`로 전환을 청하고 `--no-wait`이 없으
 ## 확인 메모
 
 - **계보**:
+  - 계획 194 1부에서 CephFS 연결 복제를 켤 때 기반 파일의 키도 따로 푼다.
   - 설계 `docs/superpowers/specs/2026-12-14-disk-encryption-design.md`와 계획 103이 키 계층, 암호화 볼륨·VM, 전환 Task를 만들었다.
     103-5의 실험실 고침이 전환할 때 vTPM 상태를 저장·불러오기로 바꿔 쓰게 했다.
   - 뒤 계획은 이웃 기능을 고쳤다: 계획 104(강화 VM은 암호화를 요구), 계획 127(지울 때 LUKS 머리 덮기), 계획 144(블록 풀로 암호화
@@ -598,6 +599,7 @@ CLI는 `vm encrypt`와 `vm decrypt`로 전환을 청하고 `--no-wait`이 없으
     (`crates/orbivisor-api/src/disk_move.rs::cancellable`).
 - **시험 범위** `crates/orbivisor-api/tests/containers.rs::unsupported_actions_say_so`가 보는 것은 컨테이너에서의 거절이다. 일반 VM의 전체 선행 조건은 코드로 확인했다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 암호화된 CephFS 겹층과 기반 볼륨을 각각 조회해 `DiskSecrets.image`와 `backing`을 채우는 동작은 코드로 확인했다.
   - 모든 노드가 기능을 알릴 때만 암호화를 받는다: 풀기, 암호화 VM 만들기, 켜진 VM에서의 차례.
   - 만들기 요청은 공급자만 고르고 키는 서버가 만든다, 공급자를 적지 않으면 기본 공급자를 쓴다: 시험은 400만 보고 `invalid_request`는
     보지 않는다. 공급자가 있을 때 요청 없는 볼륨이 평문인 것은 시험이 있다.
