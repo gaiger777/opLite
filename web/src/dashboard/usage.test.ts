@@ -6,6 +6,7 @@ import i18n from "@/i18n";
 import {
   clusterLive,
   emptyLive,
+  livePart,
   liveSeries,
   readChartRange,
   refreshSecs,
@@ -317,6 +318,21 @@ describe("live cluster line from the 5 s node samples", () => {
     expect(live.t).toHaveLength(4);
     expect(live.cpu).toEqual([25, 25, 10, 10]);
     expect(clusterLive({}, [], {})).toEqual(emptyLive());
+  });
+
+  it("splits the newest point into the share of each node", () => {
+    const data = {
+      series: { a, b: [...b, s(3, 2279, 70, { net_rx_bps: 5 })] },
+      answered: ["a", "b"],
+    };
+    const whole = liveSeries(smoothLive(clusterLive(data.series, data.answered, cpus))).columns;
+    const part = (id: string) => livePart(data, cpus, id);
+    const [pa, pb] = [part("a"), part("b")];
+    for (const f of ["mem_used", "mem_total", "disk_read", "disk_write", "net_rx", "net_tx"]) {
+      expect(pa[f]!.avg.at(-1)! + pb[f]!.avg.at(-1)!).toBeCloseTo(whole[f]!.avg.at(-1)!);
+    }
+    const [ca, cb] = [pa.cpu!.avg.at(-1)!, pb.cpu!.avg.at(-1)!];
+    expect((ca * 8 + cb * 24) / 32).toBeCloseTo(whole.cpu!.avg.at(-1)!);
   });
 
   it("smooths to 15 s points whose newest point still moves with every 5 s sample", () => {

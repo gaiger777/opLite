@@ -7975,7 +7975,7 @@
       "open": "Open the {{name}} chart",
       "openHint": "open the large chart",
       "avgMax": "avg {{avg}} · max {{max}}",
-      "chartNote": "Cluster-wide values for the last {{range}}. CPU is a core-weighted %, the rest are sums over nodes.",
+      "chartNote": "Cluster-wide {{what}} over the last {{range}}.",
       "chartTitle": "Cluster {{name}}",
       "noLive": "{{node}} (no live metrics)",
       "chartOf": "{{name}} ({{unit}})",
@@ -7983,6 +7983,56 @@
       "memChart": "Used",
       "netChart": "In + out",
       "lagging": "{{node}} (metrics lagging)"
+    },
+    "basis": {
+      "title": "How it is calculated",
+      "measured": "Measured",
+      "node": "Per node",
+      "cluster": "Cluster",
+      "points": "Chart points",
+      "stats": "Now, average, max",
+      "pointsLive": "Each point is the average of 3 measurements taken 5 seconds apart (15 seconds). Peaks shorter than that can be higher.",
+      "pointsOf": "Values are measured every 5 seconds and averaged over {{step}} per point. Peaks shorter than that can be higher.",
+      "minutes": "{{n}} min",
+      "hours": "{{n}} h",
+      "statsNote": "Now is the last point, average is the mean of all points shown, max is the highest point.",
+      "partsNow": "Now by node",
+      "partsAvg": "Average by node",
+      "total": "Cluster",
+      "use": "Use",
+      "cores": "Logical cores",
+      "busyCores": "Cores in use",
+      "rounded": "Values are rounded, so adding them up by hand can differ slightly.",
+      "roundedAvg": "Values are rounded. If a node has gaps in its records, the result can differ from the average above.",
+      "topNodes": "All {{nodes}} nodes are counted. Only the {{shown}} with the highest CPU use are listed.",
+      "cpu": {
+        "what": "CPU use",
+        "measured": "Every 5 seconds each node reads the CPU time kept by its operating system (/proc/stat). It includes the time used by VMs and host programs, and leaves out idle time and time spent waiting for disks.",
+        "node": "CPU time used ÷ total CPU time × 100",
+        "cluster": "Sum of cores in use ÷ sum of logical cores × 100",
+        "card": "The large number on the dashboard card is measured at a different moment, so it can differ slightly."
+      },
+      "memory": {
+        "what": "memory use",
+        "measured": "Every 5 seconds each node reads its operating system's memory figures (/proc/meminfo). File cache that can be freed when needed is not counted as used. Cache held for VMs with guaranteed memory cannot be freed and is counted.",
+        "node": "Total memory (MemTotal) − available memory (MemAvailable)",
+        "cluster": "Sum of the use of every node",
+        "card": "The large number on the dashboard card is use ÷ total memory × 100, measured at a different moment, so it can differ slightly."
+      },
+      "disk": {
+        "what": "physical disk read and write speed",
+        "measured": "Every 5 seconds each node reads how many bytes its physical disks have read and written so far (/proc/diskstats). Devices built on top of disks, such as LVM, RAID and ZFS, are left out so nothing is counted twice. Reads and writes of NFS and Ceph volumes are counted only on the server that has the disks.",
+        "node": "(bytes so far − bytes at the previous reading) ÷ seconds between readings",
+        "cluster": "Sum of the speed of every node",
+        "card": "The large number on the dashboard card is storage use, which is a different figure from the speed in this chart."
+      },
+      "network": {
+        "what": "physical NIC receive and send speed",
+        "measured": "Every 5 seconds each node reads how many bytes its physical NICs have received and sent so far (/sys/class/net). Bridges, bonds, VLANs and the virtual NICs of VMs are left out so nothing is counted twice. Traffic between nodes is counted once as sent on one node and once as received on the other. Traffic between VMs on the same node is not included.",
+        "node": "(bytes so far − bytes at the previous reading) ÷ seconds between readings",
+        "cluster": "Sum of the speed of every node",
+        "card": "The large number on the dashboard card is receive plus send over the last 5 seconds. 1 MiB/s is about 8.4 Mbps."
+      }
     },
     "leaderUnknown": "leader unknown",
     "rangeOf": "{{name}} chart range",

@@ -26,7 +26,8 @@ export type VmSort = "cpu" | "memory" | "disk_io" | "network";
 export const HOME_RANGES = RANGES;
 export type HomeRange = Range;
 
-const HOUR = 60 * 60 * 1000;
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
 
 /** 옛 홈 기간(1h·6h·24h·7d·30d·1y)을 가까운 새 값으로. 6시간은 1시간보다 1일 쪽(비율 4배 대 6배)이다. */
 const OLD_RANGES: Record<string, HomeRange> = {
@@ -284,6 +285,7 @@ export const LIVE_BRIDGE_SLOTS = 12;
  * - 처음: 끝에서 `windowMs` 앞까지만. 답하지 않게 된 노드의 옛 점이 창 밖이면 버린다(그 옛 시각에서 시작해 몇 천 눈금을 돌고
  *   평균·최대에 그 노드만의 값이 섞이던 것 — 리뷰 1).
  * - CPU는 노드 스레드 수(`cpus`)로 가중한 %, 나머지는 합. 그 눈금에 점이 하나도 없으면 모름(`null`).
+ * - `only`: 같은 눈금에서 이 노드의 몫만(더하면 클러스터의 값이 된다 — `ChartBasis`).
  */
 export function clusterLive(
   series: Readonly<Record<string, readonly NodeSample[]>>,
@@ -291,6 +293,7 @@ export function clusterLive(
   cpus: Readonly<Record<string, number>>,
   stepMs = LIVE_MS,
   windowMs = HOUR,
+  only?: string,
 ): ClusterLive {
   const slot = (t: number) => Math.round(t / stepMs);
   const out = emptyLive();
@@ -322,8 +325,9 @@ export function clusterLive(
   // 창 안에 점이 있는 노드만(끝 뒤로 앞서 나간 점은 쓰지 않는다)
   const nodes = all.filter((n) => n.last > from && n.first <= end);
   const first = Math.max(from + 1, Math.min(...nodes.map((n) => n.first)));
+  const counted = only === undefined ? nodes : nodes.filter((n) => n.id === only);
   for (let at = first; at <= end; at += 1) {
-    const here = nodes.flatMap((n) => {
+    const here = counted.flatMap((n) => {
       const s = n.map.get(at) ?? n.map.get(at - 1);
       return s ? [{ s, weight: cpus[n.id] ?? 1 }] : [];
     });
@@ -370,6 +374,16 @@ export function smoothLive(live: ClusterLive, every = LIVE_SMOOTH, stepMs = LIVE
     from = to;
   }
   return out;
+}
+
+/** 1시간 차트의 끝 점에서 노드 `id`의 몫. 끝 묶음(15초)만 보면 되므로 마지막 1분만 모은다. */
+export function livePart(
+  data: NodeLive,
+  cpus: Readonly<Record<string, number>>,
+  id: string,
+): ReturnType<typeof liveSeries>["columns"] {
+  return liveSeries(smoothLive(clusterLive(data.series, data.answered, cpus, LIVE_MS, MINUTE, id)))
+    .columns;
 }
 
 /**
