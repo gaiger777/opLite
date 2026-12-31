@@ -868,10 +868,10 @@ impl DirStorage {
         on_pool(FS_TIMEOUT, &pool_root(pool, &self.mount_root), f).await
     }
 
-    /// 풀 안의 `path`가 있는지
+    /// 풀 안의 `path`가 있는지. 알 수 없으면(입출력 오류·끊긴 마운트) 없다고 하지 않고 오류다.
     async fn exists(&self, pool: &StoragePool, path: &Path) -> Result<bool, DriverError> {
         let path = path.to_path_buf();
-        self.on_pool(pool, move || path.exists()).await
+        Ok(self.on_pool(pool, move || path.try_exists()).await??)
     }
 
     /// 있는 볼륨의 경로. 없으면 `VolumeNotFound`.
@@ -4438,6 +4438,21 @@ pub(crate) mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, DriverError::VolumeNotFound(_)));
+    }
+
+    /// 볼륨 파일이 있는지 알 수 없으면(입출력 오류·끊긴 마운트) 없다고 하지 않는다: 부르는 쪽이 새로 만들거나 지운다.
+    #[tokio::test]
+    async fn a_volume_that_cannot_be_looked_up_is_not_reported_missing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = pool(tmp.path().to_str().unwrap());
+        // 자기를 가리키는 심볼릭 링크는 stat이 ELOOP로 실패한다.
+        let path = volume_path(&p, Uuid::nil(), ImageFormat::Raw);
+        std::os::unix::fs::symlink(&path, &path).unwrap();
+        let err = dir_storage("qemu-img")
+            .volume_info(&p, Uuid::nil(), ImageFormat::Raw)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, DriverError::Io(_)), "{err:?}");
     }
 
     #[tokio::test]

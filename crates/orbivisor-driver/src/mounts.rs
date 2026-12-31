@@ -29,6 +29,11 @@ pub fn is_pool_mounted(backend: &PoolBackend, mountinfo: &str, dir: &Path) -> bo
     }
 }
 
+/// `dir`에 어떤 종류든 파일 시스템이 마운트돼 있는지
+pub fn is_mount_point(mountinfo: &str, dir: &Path) -> bool {
+    mounts(mountinfo).any(|(point, ..)| point == dir)
+}
+
 /// 노드가 스토리지 풀을 마운트하는 종류(NFS, CephFS)의 마운트 지점들
 pub fn pool_mount_points(mountinfo: &str) -> BTreeSet<PathBuf> {
     mount_points(mountinfo, &["nfs", "nfs4", "ceph"])
@@ -210,6 +215,9 @@ mod tests {
             ])
         );
         assert_eq!(unescape("a\\134b\\011c\\x"), "a\\b\tc\\x");
+        // 종류를 가리지 않고 그 자리에 마운트가 있는지
+        assert!(is_mount_point(info, Path::new("/mnt/tmp")));
+        assert!(!is_mount_point(info, Path::new("/mnt")));
     }
 
     /// 계획 194: 진짜 커널이 적은 줄에서 CephFS 마운트와 그 Ceph의 fsid를 읽는다.

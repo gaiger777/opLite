@@ -588,8 +588,9 @@ async fn plan(
             (Some(a), Some(b)) if a == b && trusted => FleetDiskMode::Shared,
             (Some(a), Some(b)) if a == b => {
                 warnings.push(format!(
-                    "disk {:?}: both clusters see the same storage but this cluster has not registered \
-                     the source as a remote; the disk is copied",
+                    "disk {:?}: both clusters seem to use the same storage, but this cluster has not registered the \
+                     source as a remote; if it is the same storage the move will be refused and the disk left alone; \
+                     register the source cluster as a remote to move without copying",
                     d.name
                 ));
                 FleetDiskMode::Copy

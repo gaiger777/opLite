@@ -20,8 +20,9 @@ pub const INCOMING_PROTOCOL: u32 = 1;
 pub const LEASE_SECS: u64 = 120;
 /// 받는 쪽 클러스터마다 진행 중인 예약 상한(설계 §13 — 넘으면 409 `fleet_busy`)
 pub const MAX_INCOMING: usize = 8;
-/// 통로 표의 수명(설계 §8.2)
-pub const TICKET_SECS: u64 = 30 * 60;
+/// 통로 표의 유효 시간(초). 표는 다시 주지 않는데, 앞 디스크를 다 복사한 뒤에야 여는 채널(다음 디스크·메모리·펌웨어 파일)이 있어
+/// 가장 긴 복사보다 길어야 한다. 예약(임대 [`LEASE_SECS`])이 끝나면 그 전에도 무효다.
+pub const TICKET_SECS: u64 = 7 * 24 * 60 * 60;
 /// 예약마다 동시에 열린 통로 연결 상한(설계 §13 — 넘으면 429 `too_many_channels`)
 pub const MAX_TUNNEL_CHANNELS: usize = 16;
 /// 통로의 HTTP Upgrade 규약 이름(설계 §8.2 — `Upgrade: orbivisor-tunnel/1`)
@@ -621,7 +622,7 @@ pub struct FleetMigratePreview {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct FleetReservation {
-    /// 통로 표(HMAC, 30분)
+    /// 통로 표(HMAC, 예약이 끝나면 무효)
     pub ticket: String,
     /// 통로를 열 주소(대상 노드의 API `https://<주소>` — 원본은 그 뒤에 원격 URL을 붙여 앞에서부터 시도한다)
     #[serde(default)]

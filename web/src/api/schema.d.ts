@@ -19202,7 +19202,7 @@ export interface components {
             lease_secs: number;
             /** Format: uuid */
             target_node: string;
-            /** @description 통로 표(HMAC, 30분) */
+            /** @description 통로 표(HMAC, 예약이 끝나면 무효) */
             ticket: string;
             /** @description 대상 쪽 경고(L2·보안 그룹 규칙 다름·빠진 것) */
             warnings?: string[];

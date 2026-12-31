@@ -223,6 +223,22 @@ async fn start_move(p: &Pair, query: &str, body: Value) -> Value {
     task
 }
 
+/// 옮기기를 시작해 실패할 때까지 기다리고 그 까닭을 돌려준다.
+async fn failed_move(p: &Pair, body: Value) -> String {
+    let task = start_move(p, "", body).await;
+    let path = format!("/tasks/{}", task["id"].as_str().unwrap());
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let (_, t) = p.admin.get(&path).await;
+        if t["status"]["state"] == "failed" {
+            return t["status"]["error"].as_str().unwrap().to_string();
+        }
+        assert!(t["status"]["state"] != "succeeded", "{t}");
+        assert!(Instant::now() < deadline, "the move did not fail: {t}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 /// 다른 QEMU 판인 대상: 켜진 VM의 라이브 미리 보기는 대상이 막고(`migration_incompatible`), 꺼서 옮기기는 켜진 VM을 409
 /// `vm_running`으로 막다가 `shutdown=true`면 끄고 옮긴다. 대상에는 같은 id·MAC의 꺼진 VM과 같은 내용의 볼륨이 생기고(0 조각은
 /// 쓰지 않음), 원본에는 VM·볼륨 기록과 원본 이미지가 남지 않는다. `start`면 대상에서 켠다.
@@ -422,26 +438,162 @@ async fn a_failed_copy_rolls_back_and_can_be_retried() {
 async fn an_image_the_move_did_not_make_is_never_deleted() {
     let p = pair(false, |app| app).await;
     p.dst_storage.seed(p.disk, p.data.clone());
-    let task = start_move(&p, "", json!({ "remote": "b" })).await;
-    let path = format!("/tasks/{}", task["id"].as_str().unwrap());
-    let deadline = Instant::now() + WAIT;
-    let failed = loop {
-        let (_, t) = p.admin.get(&path).await;
-        if t["status"]["state"] == "failed" {
-            break t;
-        }
-        assert!(t["status"]["state"] != "succeeded", "{t}");
-        assert!(Instant::now() < deadline, "the move did not fail: {t}");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    };
-    let error = failed["status"]["error"].as_str().unwrap();
-    assert!(error.contains("already holds an image"), "{failed}");
+    let error = failed_move(&p, json!({ "remote": "b" })).await;
+    assert!(error.contains("already holds an image"), "{error}");
     let id = src_vm(&p).unwrap().id;
     assert!(p.dst.cluster.get::<VmSpec>(id).unwrap().is_none());
     // 되돌린 뒤의 정리도 건드리지 않는다.
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert!(p.dst_storage.deleted().is_empty());
     assert_eq!(p.dst_storage.contents(p.disk).unwrap(), p.data);
+}
+
+/// 앞 시도가 `local`에 만든 것을 기억하는 동안 다른 풀로 다시 옮겨도, 그 풀에 있던 이미지는 지우지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_retry_into_another_pool_leaves_its_image_alone() {
+    let p = pair(false, |app| app).await;
+    pool(&p.dst, "other", false).await;
+    p.src_storage.fail_nbd_writes(1);
+    // 정리가 먼저 끝나 앞 시도를 잊어버리지 않게 한다.
+    p.dst_storage.fail_deletes_unmounted(2);
+    failed_move(&p, json!({ "remote": "b" })).await;
+    p.dst_storage.place_in("other", p.disk);
+    let again = json!({ "remote": "b", "pools": { "local": "other" } });
+    let error = failed_move(&p, again).await;
+    assert!(error.contains("already holds an image"), "{error}");
+    let storage = p.dst_storage.clone();
+    until("the target to remove the image of the first try", || {
+        storage.deleted_from().contains(&(p.disk, "local".into()))
+    })
+    .await;
+    assert!(!(p.dst_storage.deleted_from()).contains(&(p.disk, "other".into())));
+}
+
+/// 만들기가 시간을 넘겼다고 답한 뒤에 이미지가 생겼어도 이 옮기기의 것이다: 되돌릴 때 치우고 다시 옮길 수 있다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_image_that_appears_after_a_timeout_does_not_block_the_next_move() {
+    let p = pair(false, |app| app).await;
+    p.dst_storage.late_creates(1);
+    p.dst_storage.fail_deletes_unmounted(1);
+    failed_move(&p, json!({ "remote": "b" })).await;
+    let storage = p.dst_storage.clone();
+    until("the target to remove the late image", || {
+        !storage.has_file(p.disk)
+    })
+    .await;
+    let task = start_move(&p, "", json!({ "remote": "b" })).await;
+    let done = p.admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    assert_eq!(p.dst_storage.contents(p.disk).unwrap(), p.data);
+}
+
+/// 쓰는 것이 있어 지우지 못한 이미지도 잊지 않고 다시 치운다(남으면 다음 옮기기가 모두 막힌다).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_image_in_use_is_removed_later() {
+    let p = pair(false, |app| app).await;
+    p.src_storage.fail_nbd_writes(1);
+    p.dst_storage.hold_deletes(1);
+    failed_move(&p, json!({ "remote": "b" })).await;
+    let storage = p.dst_storage.clone();
+    until("the target to remove the image once it is free", || {
+        !storage.has_file(p.disk)
+    })
+    .await;
+}
+
+/// 확정은 VM 기록을 먼저, 볼륨 기록을 그다음에 쓴다. 그 사이에 대상의 정리가 돌아도 받은 디스크를 지우지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_disk_survives_a_cleanup_in_the_middle_of_the_commit() {
+    let cluster = Arc::new(std::sync::OnceLock::<Arc<orbivisor_cluster::Cluster>>::new());
+    let target = cluster.clone();
+    let p = pair(false, move |app| {
+        app.layer(axum::middleware::from_fn(
+            move |req: axum::extract::Request, next: axum::middleware::Next| {
+                let target = target.clone();
+                async move {
+                    if req.uri().path().ends_with("/commit") {
+                        let c = target.get().unwrap();
+                        let mut vm = c.get_by_name::<VmSpec>("web").unwrap().unwrap();
+                        vm.status.incoming = None;
+                        vm.status.phase = VmPhase::Stopped;
+                        c.update_status::<VmSpec>(vm.id, &vm.status).await.unwrap();
+                        // 정리(2초마다)가 두 번 돈다.
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                    }
+                    next.run(req).await
+                }
+            },
+        ))
+    })
+    .await;
+    assert!(cluster.set(p.dst.cluster.clone()).is_ok());
+    let task = start_move(&p, "", json!({ "remote": "b" })).await;
+    let done = p.admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    assert!(p.dst_storage.deleted().is_empty());
+    assert_eq!(p.dst_storage.contents(p.disk).unwrap(), p.data);
+    let volume = p.dst.cluster.get::<VolumeSpec>(p.disk).unwrap().unwrap();
+    assert!(!volume.status.incoming);
+}
+
+/// 만드는 데 통로를 여는 제한 시간(3초)보다 오래 걸리는 볼륨도 받는다: 원본이 기다리고, 다 만든 이미지를 다시 만들지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_disk_that_takes_long_to_create_is_received() {
+    let p = pair(false, |app| app).await;
+    p.dst_storage.slow_creates(Duration::from_secs(7));
+    let task = start_move(&p, "", json!({ "remote": "b" })).await;
+    let done = p.admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    assert!(p.dst_storage.deleted().is_empty());
+    assert_eq!(p.dst_storage.contents(p.disk).unwrap(), p.data);
+}
+
+/// 확정된 뒤에야 끝난 옛 파일 채널은 그 VM의 펌웨어 파일을 덮지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_channel_that_outlives_the_reservation_writes_nothing() {
+    use orbivisor_peer::{FleetTunnelRequest, FleetTunnelSource};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let p = pair(false, |app| app).await;
+    let vars = vec![7u8; 128 * 1024];
+    p.dst.hv.set_vars_template_bytes(Some(vars.len() as u64));
+    let (vm, task) = (Uuid::now_v7(), Uuid::now_v7());
+    let mut spec = vm_request("old")["spec"].clone();
+    spec["firmware"] = json!("uefi");
+    let admin = p.dst.admin().await;
+    let (status, reserved) = admin
+        .post(
+            "/fleet/incoming",
+            json!({
+                "protocol": 1,
+                "from": {
+                    "cluster": "src", "cluster_id": Uuid::now_v7(), "ca_fingerprint": "sha256:00",
+                    "vm": vm, "task": task, "user": "admin"
+                },
+                "vm": { "id": vm, "name": "old", "spec": spec, "labels": {} },
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{reserved}");
+    let request = FleetTunnelRequest {
+        vm,
+        channel: "file:uefi-vars".into(),
+        ticket: reserved["ticket"].as_str().unwrap().into(),
+    };
+    let mut end = p.dst.state.fleet_tunnels.open(&request).await.unwrap();
+    end.stream.write_all(&vars).await.unwrap();
+    let (status, body) = admin
+        .post(
+            &format!("/fleet/incoming/{vm}/commit"),
+            json!({ "task": task }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    end.stream.shutdown().await.unwrap();
+    let mut answer = String::new();
+    end.stream.read_to_string(&mut answer).await.unwrap();
+    assert!(answer.contains("error"), "{answer}");
+    let file = orbivisor_driver::uefi_vars_path(&p.dst.dir.path().join("state"), vm);
+    assert!(!file.exists());
 }
 
 /// `new_ips`는 꺼진 채 옮기기만(라이브 예약은 400), 템플릿은 409.

@@ -119,7 +119,13 @@ async fn check_dir(dir: &Path) -> Result<(), String> {
 /// `m`을 `dir`에 마운트한다. 이미 마운트했으면(다른 VM이 쓰는 중) 그대로 쓴다.
 async fn mount(m: &ShareMount, dir: &Path) -> Result<(), String> {
     let mounts = std::fs::read_to_string(MOUNTINFO).map_err(|e| format!("{MOUNTINFO}: {e}"))?;
-    if cephfs_mount_points(&mounts).contains(dir) {
+    // mountinfo는 실제 경로를 적는다. 마운트 지점은 stat하지 않고(MDS가 멈추면 끝나지 않는다) 그 위의 로컬 디렉터리만 바꾼다.
+    let real = dir
+        .parent()
+        .and_then(|p| std::fs::canonicalize(p).ok())
+        .zip(dir.file_name())
+        .map(|(parent, name)| parent.join(name));
+    if cephfs_mount_points(&mounts).contains(real.as_deref().unwrap_or(dir)) {
         return Ok(());
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;

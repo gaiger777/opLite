@@ -928,6 +928,16 @@ pub struct FakeStorage {
     files: std::sync::Mutex<std::collections::HashSet<Uuid>>,
     /// `delete_volume`으로 지운 볼륨(차례대로)
     deleted: std::sync::Mutex<Vec<Uuid>>,
+    /// `delete_volume`을 부른 (볼륨, 풀 이름)(차례대로)
+    deleted_from: std::sync::Mutex<Vec<(Uuid, String)>>,
+    /// 다른 이미지와 상관없이 풀 (이름)에 이미 있는 볼륨: 만들면 `VolumeExists`다. `place_in`으로 둔다.
+    placed_in: std::sync::Mutex<std::collections::HashSet<(String, Uuid)>>,
+    /// 남은 횟수만큼 `create_volume`이 만들어 놓고도 시간을 넘겼다고 답한다(명령이 뒤늦게 끝남).
+    late_creates: std::sync::Mutex<usize>,
+    /// `create_volume`이 다 만들기까지 걸리는 시간(디스크 전체를 0으로 채우는 공유 LVM의 raw처럼)
+    create_time: std::sync::Mutex<std::time::Duration>,
+    /// 남은 횟수만큼 `delete_volume`이 볼륨을 쓰는 것이 있다며 실패한다(일시 오류가 아니다).
+    held_deletes: std::sync::Mutex<usize>,
     /// `create_volume`이 크기를 이 단위로 올린다. 0이면 그대로다.
     create_unit: std::sync::Mutex<u64>,
     /// `copy_volume`이 대상 크기를 이 단위로 올린다(블록 풀의 extent·LUKS 머리처럼). 0이면 그대로다.
@@ -1026,6 +1036,36 @@ impl FakeStorage {
     /// `delete_volume`으로 지운 볼륨(차례대로, 실패 제외)
     pub fn deleted(&self) -> Vec<Uuid> {
         self.deleted.lock().unwrap().clone()
+    }
+
+    /// `delete_volume`을 부른 (볼륨, 풀 이름)(차례대로, 실패 제외)
+    pub fn deleted_from(&self) -> Vec<(Uuid, String)> {
+        self.deleted_from.lock().unwrap().clone()
+    }
+
+    /// 풀 `pool`에 볼륨 `id`의 이미지가 이미 있는 것처럼 한다(다른 풀의 같은 id와 따로).
+    pub fn place_in(&self, pool: &str, id: Uuid) {
+        self.placed_in.lock().unwrap().insert((pool.into(), id));
+    }
+
+    fn has_placed(&self, pool: &StoragePool, id: Uuid) -> bool {
+        let placed = self.placed_in.lock().unwrap();
+        placed.contains(&(pool.name.clone(), id))
+    }
+
+    /// 다음 `create_volume` `n`번은 만들어 놓고도 시간을 넘겼다고 답한다.
+    pub fn late_creates(&self, n: usize) {
+        *self.late_creates.lock().unwrap() = n;
+    }
+
+    /// 이후의 `create_volume`이 이만큼 걸린다.
+    pub fn slow_creates(&self, time: std::time::Duration) {
+        *self.create_time.lock().unwrap() = time;
+    }
+
+    /// 다음 `n`번의 `delete_volume`이 볼륨을 쓰는 것이 있다며 실패한다.
+    pub fn hold_deletes(&self, n: usize) {
+        *self.held_deletes.lock().unwrap() = n;
     }
 
     /// 이후의 `create_volume`이 크기를 `unit` 단위로 올린다(LVM의 extent처럼). 0이면 그대로다.
@@ -1273,16 +1313,23 @@ impl Storage for FakeStorage {
     }
     async fn create_volume(
         &self,
-        _: &StoragePool,
+        pool: &StoragePool,
         id: Uuid,
         size_bytes: u64,
         _: ImageFormat,
     ) -> Result<PathBuf, DriverError> {
-        if !self.files.lock().unwrap().insert(id) {
+        if self.has_placed(pool, id) || !self.files.lock().unwrap().insert(id) {
             return Err(DriverError::VolumeExists(id));
         }
+        let time = *self.create_time.lock().unwrap();
+        tokio::time::sleep(time).await;
         let unit = (*self.create_unit.lock().unwrap()).max(1);
         self.set_size(id, size_bytes.div_ceil(unit) * unit);
+        let mut late = self.late_creates.lock().unwrap();
+        if *late > 0 {
+            *late -= 1;
+            return Err(DriverError::Timeout("create"));
+        }
         Ok(PathBuf::new())
     }
     /// 암호화 볼륨(계획 103-3): 받은 문구를 남기고 평문처럼 만든다.
@@ -1331,7 +1378,7 @@ impl Storage for FakeStorage {
     }
     async fn delete_volume(
         &self,
-        _: &StoragePool,
+        pool: &StoragePool,
         id: Uuid,
         _: ImageFormat,
     ) -> Result<(), DriverError> {
@@ -1342,9 +1389,16 @@ impl Storage for FakeStorage {
                 "/nonexistent/opl-pools/p".into(),
             ));
         }
+        let mut held = self.held_deletes.lock().unwrap();
+        if *held > 0 {
+            *held -= 1;
+            return Err(DriverError::Lvm("the logical volume is in use".into()));
+        }
         self.files.lock().unwrap().remove(&id);
         self.contents.lock().unwrap().remove(&id);
+        self.sizes.lock().unwrap().remove(&id);
         self.deleted.lock().unwrap().push(id);
+        (self.deleted_from.lock().unwrap()).push((id, pool.name.clone()));
         Ok(())
     }
     /// 지운 바이트 수는 `volume_info`의 크기(모르면 0)다.
@@ -1373,11 +1427,14 @@ impl Storage for FakeStorage {
     }
     async fn volume_info(
         &self,
-        _: &StoragePool,
+        pool: &StoragePool,
         id: Uuid,
         _: ImageFormat,
     ) -> Result<VolumeInfo, DriverError> {
-        let size = self.sizes.lock().unwrap().get(&id).copied();
+        let size = match self.has_placed(pool, id) {
+            true => Some(1 << 20),
+            false => self.sizes.lock().unwrap().get(&id).copied(),
+        };
         let virtual_bytes = size.ok_or(DriverError::VolumeNotFound(id))?;
         let allocated_bytes = self
             .allocated

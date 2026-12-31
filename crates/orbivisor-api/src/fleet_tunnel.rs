@@ -47,6 +47,15 @@ use crate::state::AppState;
 
 /// 주소 하나에 통로를 여는(TCP·TLS·101) 시간(설계 §8.2)
 pub const CONNECT_EACH: Duration = Duration::from_secs(3);
+
+/// 대상 노드가 받을 볼륨을 아직 만드는 중이라는 거절(502)의 글. 원본은 다 만들 때까지 다시 연다.
+pub(crate) const STILL_PREPARING: &str = "still being prepared by the target node";
+
+/// 만드는 중이면 이만큼 뒤에 다시 연다.
+const PREPARE_RETRY: Duration = Duration::from_secs(1);
+
+/// 만들기를 이만큼까지 기다린다(1 TiB를 0으로 채우는 데 150 MiB/s로 두 시간쯤). 대상의 풀이 멈춰도 VM을 끝없이 붙잡지 않는다.
+const PREPARE_LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
 /// 한 번에 옮기는 조각
 const CHUNK: usize = 64 * 1024;
 
@@ -209,8 +218,11 @@ impl Shared {
     }
 
     /// `endpoints`를 차례로 3초씩 시도한다. 원격이 상태로 답하면(표·예약 거절·상한) 다른 주소도 같으므로 그친다 —
-    /// 닿지 못함·TLS·Upgrade를 넘기지 않는 앞단만 다음 주소로.
-    async fn connect(&self, channel: &str) -> Result<crate::remote_client::RemoteUpgraded, String> {
+    /// 닿지 못함·TLS·Upgrade를 넘기지 않는 앞단만 다음 주소로. 대상이 볼륨을 만드는 중이면 `None`이다.
+    async fn try_connect(
+        &self,
+        channel: &str,
+    ) -> Result<Option<crate::remote_client::RemoteUpgraded>, String> {
         let path = format!("/fleet/incoming/{}/tunnel/{channel}", self.target.vm);
         let mut errors = Vec::new();
         for endpoint in &self.target.endpoints {
@@ -233,7 +245,10 @@ impl Shared {
             )
             .await
             {
-                Ok(Ok(io)) => return Ok(io),
+                Ok(Ok(io)) => return Ok(Some(io)),
+                Ok(Err(RemoteError::Status(_, m))) if m.contains(STILL_PREPARING) => {
+                    return Ok(None);
+                }
                 Ok(Err(RemoteError::Status(status, message))) if message != NO_UPGRADE => {
                     errors.push(format!("{endpoint}: HTTP {status}: {message}"));
                     break;
@@ -245,6 +260,21 @@ impl Shared {
         Err(format!(
             "cannot open the tunnel channel {channel:?}: {}",
             errors.join("; ")
+        ))
+    }
+
+    /// 채널을 연다. 대상이 볼륨을 만드는 동안은 기다린다(통로를 버리면 멈춘다).
+    async fn connect(&self, channel: &str) -> Result<crate::remote_client::RemoteUpgraded, String> {
+        let deadline = Instant::now() + PREPARE_LIMIT;
+        while Instant::now() < deadline {
+            if let Some(io) = self.try_connect(channel).await? {
+                return Ok(io);
+            }
+            tokio::time::sleep(PREPARE_RETRY).await;
+        }
+        Err(format!(
+            "cannot open the tunnel channel {channel:?}: the volume was {STILL_PREPARING} after {} minutes",
+            PREPARE_LIMIT.as_secs() / 60
         ))
     }
 

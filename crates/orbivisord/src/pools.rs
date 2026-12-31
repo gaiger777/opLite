@@ -21,7 +21,8 @@ use orbivisor_cluster::types::{NodeId, Rejection};
 use orbivisor_cluster::watch::{Watch, WatchEvent};
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::mounts::{
-    cephfs_mount_args, cephfs_mount_error, cephfs_secret_file, is_pool_mounted, pool_mount_points,
+    cephfs_mount_args, cephfs_mount_error, cephfs_secret_file, is_mount_point, is_pool_mounted,
+    pool_mount_points,
 };
 use orbivisor_driver::nvme::NvmeFs;
 use orbivisor_driver::san::SanHost;
@@ -1943,8 +1944,8 @@ impl Pools {
             self.backoff.remove(&pool.id);
             return Step::Check(dir, not_responding);
         }
-        // 우리가 한 마운트가 아니므로 떼지도, 그 위에 겹쳐 마운트하지도 않는다.
-        if pool_mount_points(mountinfo).contains(&dir) {
+        // 이 풀의 마운트가 아니므로 쓰지 않고, 그 위에 겹쳐 마운트하지도 않는다.
+        if is_mount_point(mountinfo, &dir) {
             return Step::State(not_ready(
                 pool.id,
                 format!(

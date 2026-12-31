@@ -10,6 +10,9 @@
 //!
 //! 만든 것은 VM마다 기억하고, 예약이 확정되지 않고 사라지면(되돌림·임대 끝) 이 노드의 정리([`FleetReceiver::reap`])가
 //! 볼륨 이미지와 펌웨어 파일을 지운다(받는 쪽 되돌림은 기록만 지운다 — 같은 저장소 모드는 여기 오지 않는다).
+//!
+//! 두 클러스터가 같은 저장소를 쓰면 대상 풀에 보이는 같은 id의 이미지가 원본이다. 그래서 없던 것을 이 옮기기가 만든 이미지만
+//! (볼륨, 풀)로 기억하고, 기억에 없는 이미지는 지우지 않는다.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -23,16 +26,25 @@ use orbivisor_driver::{
     DriverError, Hypervisor, NbdTarget, Storage, tpm_state_path, uefi_vars_path, vm_state_dir,
 };
 use orbivisor_peer::TunnelRefusal;
+use orbivisor_types::disk_key::DiskSecret;
 use orbivisor_types::fleet_move::{self as fm, FileReceipt, FleetDiskMode, MAX_FILE_BYTES};
 use orbivisor_types::runtime::ImageFormat;
-use orbivisor_types::storage::{StoragePool, StoragePoolSpec, VolumeSpec};
+use orbivisor_types::storage::{StoragePool, StoragePoolSpec, Volume, VolumeSpec};
 use orbivisor_types::vm::{Firmware, Vm, VmSpec};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 use uuid::Uuid;
 
+use crate::fleet_tunnel::STILL_PREPARING;
+
 /// 확정되지 않은 받기를 치우는 간격
 pub(crate) const REAP_EVERY: Duration = Duration::from_secs(2);
+
+/// 볼륨을 다 만들기를 기다리는 시간. 원본은 답을 [`CONNECT_EACH`](crate::fleet_tunnel::CONNECT_EACH)까지만 기다린다.
+const PREPARE_WAIT: Duration = Duration::from_secs(2);
+
+/// 지우거나 덮기 전에 최신 기록을 확인하는 시간
+const READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// 통로 연결이 끝날 때까지 쥐는 것
 pub(crate) type Held = Box<dyn std::any::Any + Send + Sync>;
@@ -40,10 +52,23 @@ pub(crate) type Held = Box<dyn std::any::Any + Send + Sync>;
 /// 이 노드가 VM 하나를 받으려고 만든 것
 #[derive(Default)]
 struct Made {
-    /// (볼륨 id, 풀 이름, 형식)
-    volumes: Vec<(Uuid, String, ImageFormat)>,
+    volumes: Vec<MadeVolume>,
+    /// 지금 만들거나 치우는 볼륨
+    busy: Vec<Uuid>,
+    /// 다 만들었고 아직 원본에 넘기지 않은 (볼륨, 그것을 만든 예약의 표 id). 같은 예약이 다시 열면 그대로 쓴다.
+    fresh: Vec<(Uuid, Uuid)>,
     /// 펌웨어 파일을 두었다
     firmware: bool,
+    /// 치우지 못하는 볼륨이 있다고 알렸다
+    warned: bool,
+}
+
+/// 없던 것을 이 노드가 만든(또는 만들기 시작한) 볼륨 이미지
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct MadeVolume {
+    id: Uuid,
+    pool: Uuid,
+    format: ImageFormat,
 }
 
 /// 대상 노드의 꺼진 채 옮기기 받기(이 노드의 Task 실행기가 [`attach`]로 통로 받는 끝에 건다)
@@ -102,6 +127,20 @@ fn unavailable(m: impl Into<String>) -> TunnelRefusal {
     TunnelRefusal::Unavailable(m.into())
 }
 
+/// 표 `ticket`의 예약이 아직 VM `vm`을 받고 있는지. 끊겼다 돌아온 노드의 뒤처진 기록으로 답하지 않는다.
+async fn reserved(cluster: &Cluster, vm: Uuid, ticket: Uuid) -> bool {
+    if cluster.read_index(READ_TIMEOUT).await.is_err() {
+        return false;
+    }
+    let vm = cluster.get::<VmSpec>(vm).ok().flatten();
+    vm.and_then(|v| v.status.incoming).map(|i| i.ticket_id) == Some(ticket)
+}
+
+/// 볼륨을 아직 만들거나 치우는 중 — 원본이 잠시 뒤 다시 연다([`STILL_PREPARING`]).
+fn preparing(volume: &str) -> TunnelRefusal {
+    unavailable(format!("volume {volume:?} is {STILL_PREPARING}"))
+}
+
 /// 연결이 끝나면 `qemu-nbd`를 닫고 원본을 내놓는다
 struct DiskGuard {
     target: Option<NbdTarget>,
@@ -136,7 +175,7 @@ impl Drop for DiskGuard {
 impl FleetReceiver {
     /// 꺼진 채 옮기기 채널 하나를 연다(표·예약은 부르는 쪽이 확인했다). `dir`은 이 VM의 받는 소켓 디렉터리다.
     pub(crate) async fn open(
-        &self,
+        self: &Arc<Self>,
         vm: &Vm,
         channel: &str,
         dir: &Path,
@@ -150,20 +189,116 @@ impl FleetReceiver {
         }
     }
 
-    fn remember(&self, vm: Uuid, f: impl FnOnce(&mut Made)) {
+    fn remember<T>(&self, vm: Uuid, f: impl FnOnce(&mut Made) -> T) -> T {
         let mut made = self.made.lock().unwrap_or_else(|e| e.into_inner());
-        f(made.entry(vm).or_default());
+        f(made.entry(vm).or_default())
     }
 
-    /// 이 노드가 VM `vm`을 받으려고 볼륨 `volume`을 만들었는지(데몬이 다시 켜지면 모른다)
-    fn made_volume(&self, vm: Uuid, volume: Uuid) -> bool {
-        let made = self.made.lock().unwrap_or_else(|e| e.into_inner());
-        made.get(&vm)
-            .is_some_and(|m| m.volumes.iter().any(|(v, ..)| *v == volume))
+    /// 받을 새 이미지를 만든다. 앞 연결이 쓰다 끊겼으면 남은 것을 지우고 새로 만든다. 3초 안에 답하지 못하면 원본이 연결을 끊으므로
+    /// 부르는 쪽과 따로 띄운다(도중에 버려지면 만들던 것을 아무도 모른다). `ticket`은 예약의 표 id다.
+    async fn create_image(
+        &self,
+        vm: Uuid,
+        ticket: Uuid,
+        pool: &StoragePool,
+        volume: &Volume,
+        key: Option<DiskSecret>,
+    ) -> Result<(), TunnelRefusal> {
+        let this = (volume.id, ticket);
+        let ready = self.remember(vm, |m| {
+            if m.busy.contains(&volume.id) {
+                return Err(preparing(&volume.name));
+            }
+            let ready = m.fresh.contains(&this);
+            if !ready {
+                m.busy.push(volume.id);
+            }
+            Ok(ready)
+        })?;
+        if ready {
+            return Ok(());
+        }
+        let done = self.create_or_replace(vm, ticket, pool, volume, key).await;
+        self.remember(vm, |m| {
+            m.busy.retain(|v| *v != volume.id);
+            m.fresh.retain(|(v, _)| *v != volume.id);
+            if done.is_ok() {
+                m.fresh.push(this);
+            }
+        });
+        done
+    }
+
+    async fn create_or_replace(
+        &self,
+        vm: Uuid,
+        ticket: Uuid,
+        pool: &StoragePool,
+        volume: &Volume,
+        key: Option<DiskSecret>,
+    ) -> Result<(), TunnelRefusal> {
+        let (id, format, size) = (volume.id, volume.spec.format, volume.spec.size_bytes);
+        let failed = |e: DriverError| unavailable(format!("volume {:?}: {e}", volume.name));
+        // 두 클러스터가 같은 저장소를 쓰면 이것이 원본이다.
+        let not_ours = || {
+            unavailable(format!(
+                "storage pool {:?} already holds an image of volume {:?} that this move did not create, so it was left \
+                 alone; if both clusters use this storage it is the disk of the source VM: do not delete it, register the \
+                 source cluster as a remote of this one so that the disk is not copied; delete the image only if an \
+                 earlier move left it behind",
+                pool.name, volume.name
+            ))
+        };
+        let create = || async {
+            match &key {
+                Some(k) => {
+                    self.storage
+                        .create_encrypted_volume(pool, id, size, format, k)
+                        .await
+                }
+                None => self.storage.create_volume(pool, id, size, format).await,
+            }
+        };
+        let this = MadeVolume {
+            id,
+            pool: pool.id,
+            format,
+        };
+        let ours = self.remember(vm, |m| m.volumes.contains(&this));
+        if !ours {
+            match self.storage.volume_info(pool, id, format).await {
+                Err(DriverError::VolumeNotFound(_)) => {}
+                Ok(_) => return Err(not_ours()),
+                Err(e) => return Err(failed(e)),
+            }
+            // 만들기 전에 적는다: 시간을 넘긴 명령은 실패한 뒤에도 이미지를 만들 수 있다.
+            self.remember(vm, |m| m.volumes.push(this));
+        }
+        match create().await {
+            Ok(_) => Ok(()),
+            Err(DriverError::VolumeExists(_)) if ours => {
+                // 멈춘 풀에 걸려 있던 옛 요청이면, 이것은 그새 다른 노드가 받아 확정한 디스크일 수 있다.
+                if !reserved(&self.cluster, vm, ticket).await {
+                    return Err(TunnelRefusal::Gone(format!(
+                        "VM {vm}: the reservation is gone"
+                    )));
+                }
+                self.storage
+                    .delete_volume(pool, id, format)
+                    .await
+                    .map_err(failed)?;
+                create().await.map(drop).map_err(failed)
+            }
+            Err(DriverError::VolumeExists(_)) => {
+                self.remember(vm, |m| m.volumes.retain(|v| *v != this));
+                Err(not_ours())
+            }
+            Err(e) => Err(failed(e)),
+        }
     }
 
     async fn open_disk(
-        &self,
+        self: &Arc<Self>,
         vm: &Vm,
         index: usize,
         dir: &Path,
@@ -199,7 +334,7 @@ impl FleetReceiver {
             .get_by_name::<StoragePoolSpec>(&volume.spec.pool)
             .map_err(|e| unavailable(e.to_string()))?
             .ok_or_else(|| unavailable(format!("storage pool {:?} not found", volume.spec.pool)))?;
-        let (id, format, size) = (volume.id, volume.spec.format, volume.spec.size_bytes);
+        let (id, format) = (volume.id, volume.spec.format);
         let storage_error = |e: DriverError| unavailable(format!("volume {:?}: {e}", volume.name));
         // 원본은 0인 부분을 쓰지 않는다 — 새 볼륨이 0으로 읽혀야 한다(LVM thin 풀의 0 채우기를 끈 경우만 아니다).
         if !self
@@ -213,8 +348,7 @@ impl FleetReceiver {
                 pool.name
             )));
         }
-        // 앞 연결이 쓰다 끊겼으면 남은 것을 지우고 새로 만든다. 암호화 볼륨(계획 103-3 — 예약이 이 클러스터 공급자로 새 DEK를
-        // 정했다)은 그 DEK로 만든다.
+        // 암호화 볼륨(계획 103-3 — 예약이 이 클러스터 공급자로 새 DEK를 정했다)은 그 DEK로 만든다.
         let key = match self
             .cluster
             .get::<VolumeSpec>(id)
@@ -224,41 +358,15 @@ impl FleetReceiver {
                 .map_err(|e| unavailable(e.to_string()))?,
             None => None,
         };
-        let create = || async {
-            match &key {
-                Some(k) => {
-                    self.storage
-                        .create_encrypted_volume(&pool, id, size, format, k)
-                        .await
-                }
-                None => self.storage.create_volume(&pool, id, size, format).await,
-            }
-        };
-        match create().await {
-            Ok(_) => {}
-            // 같은 id의 이미지를 이 이동이 만들지 않았다: 두 클러스터가 같은 저장소를 쓰면 그것이 원본이다. 지우지 않는다.
-            Err(DriverError::VolumeExists(_)) if !self.made_volume(vm.id, id) => {
-                return Err(unavailable(format!(
-                    "storage pool {:?} already holds an image of volume {:?} that this move did not create, so it was \
-                     left alone; if both clusters use this storage, register the source cluster as a remote of this one so \
-                     that the disk is not copied, or delete the image if an earlier move left it behind",
-                    pool.name, volume.name
-                )));
-            }
-            Err(DriverError::VolumeExists(_)) => {
-                self.storage
-                    .delete_volume(&pool, id, format)
-                    .await
-                    .map_err(storage_error)?;
-                create().await.map_err(storage_error)?;
-            }
-            Err(e) => return Err(storage_error(e)),
+        let (me, vm_id, ticket) = (self.clone(), vm.id, incoming.ticket_id);
+        let (to, record) = (pool.clone(), volume.clone());
+        let made =
+            tokio::spawn(async move { me.create_image(vm_id, ticket, &to, &record, key).await });
+        match tokio::time::timeout(PREPARE_WAIT, made).await {
+            Ok(done) => done.map_err(|e| unavailable(e.to_string()))??,
+            // 만들기는 계속 돈다(공유 LVM의 raw는 디스크 전체를 0으로 채운다).
+            Err(_) => return Err(preparing(&volume.name)),
         }
-        self.remember(vm.id, |m| {
-            if !m.volumes.iter().any(|(v, ..)| *v == id) {
-                m.volumes.push((id, pool.name.clone(), format));
-            }
-        });
         let src = self
             .storage
             .volume_source(&pool, id, format, None)
@@ -294,10 +402,14 @@ impl FleetReceiver {
         let stream = UnixStream::connect(&socket)
             .await
             .map_err(|e| unavailable(format!("cannot reach the volume export: {e}")))?;
+        // 이제 원본이 쓸 수 있다: 끊기면 새로 만든다.
+        self.remember(vm.id, |m| m.fresh.retain(|(v, _)| *v != id));
         Ok((stream, Box::new(guard)))
     }
 
     fn open_file(&self, vm: &Vm, channel: &str) -> Result<(UnixStream, Held), TunnelRefusal> {
+        let ticket = (vm.status.incoming.as_ref().map(|i| i.ticket_id))
+            .ok_or_else(|| TunnelRefusal::Gone(format!("VM {} was already committed", vm.id)))?;
         let wanted = match channel {
             fm::CHANNEL_UEFI_VARS => vm.spec.firmware == Firmware::Uefi,
             fm::CHANNEL_TPM => vm.spec.tpm,
@@ -321,6 +433,7 @@ impl FleetReceiver {
             hv: self.hv.clone(),
             state_dir,
             vm: vm.id,
+            ticket,
             secure_boot: vm.spec.secure_boot,
             tpm: channel == fm::CHANNEL_TPM,
         };
@@ -329,8 +442,8 @@ impl FleetReceiver {
         Ok((theirs, Box::new(())))
     }
 
-    /// 확정되지 않은 받기를 치운다: VM 기록이 없어졌으면(되돌림·임대 끝) 만든 볼륨 이미지(그 기록이 없거나 아직
-    /// `incoming`일 때만)와 펌웨어 파일을 지운다. 확정됐으면 잊는다.
+    /// 끝난 받기를 치운다: VM 기록이 없어졌으면(되돌림·임대 끝) 만든 볼륨 이미지(그 기록이 없거나 아직 `incoming`일 때만)와
+    /// 펌웨어 파일을 지운다. 확정됐으면 앞 시도가 다른 풀에 남긴 이미지만 지우고 잊는다.
     pub(crate) async fn reap(&self) {
         let vms: Vec<Uuid> = self
             .made
@@ -340,61 +453,119 @@ impl FleetReceiver {
             .copied()
             .collect();
         for id in vms {
-            let vm = match self.cluster.get::<VmSpec>(id) {
-                Ok(v) => v,
+            match self.cluster.get::<VmSpec>(id) {
+                Ok(Some(v)) if v.status.incoming.is_some() => continue,
+                Ok(_) => {}
                 Err(_) => continue,
+            }
+            // 만드는 중이면 끝난 뒤에 치운다. 치우는 동안 같은 VM을 다시 받으면 그 볼륨은 기다리게 한다.
+            let Some((volumes, firmware)) = self.remember(id, |m| {
+                m.busy.is_empty().then(|| {
+                    m.busy = m.volumes.iter().map(|v| v.id).collect();
+                    m.fresh.clear();
+                    (
+                        std::mem::take(&mut m.volumes),
+                        std::mem::take(&mut m.firmware),
+                    )
+                })
+            }) else {
+                continue;
             };
-            match vm {
-                Some(v) if v.status.incoming.is_some() => continue,
-                Some(_) => {
-                    self.made
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .remove(&id);
+            let cleaned: Vec<Uuid> = volumes.iter().map(|v| v.id).collect();
+            let mut left = Vec::new();
+            for made in volumes {
+                if !self.remove(id, &made).await {
+                    left.push(made);
                 }
-                None => {
-                    let Some(made) = self
-                        .made
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .remove(&id)
-                    else {
-                        continue;
-                    };
-                    self.remove(id, made).await;
+            }
+            let firmware = firmware && !self.remove_firmware(id).await;
+            let mut made = self.made.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(m) = made.get_mut(&id) {
+                m.busy.retain(|v| !cleaned.contains(v));
+                m.volumes.extend(left);
+                m.firmware |= firmware;
+                if m.volumes.is_empty() && m.busy.is_empty() && !m.firmware {
+                    made.remove(&id);
                 }
             }
         }
     }
 
-    async fn remove(&self, vm: Uuid, made: Made) {
-        for (volume, pool, format) in made.volumes {
-            match self.cluster.get::<VolumeSpec>(volume) {
-                Ok(Some(v)) if !v.status.incoming => continue,
-                Ok(_) => {}
-                Err(_) => continue,
+    /// 받기가 끝난 VM `vm`의 볼륨 이미지 하나를 치운다. 더 할 일이 없으면 `true`, 다음에 다시 해야 하면 `false`다(풀이 답하지 않음,
+    /// 쓰는 것이 있음, 시간을 넘긴 만들기가 아직 돎).
+    async fn remove(&self, vm: Uuid, made: &MadeVolume) -> bool {
+        let MadeVolume { id, pool, format } = *made;
+        let pool = match self.cluster.get::<StoragePoolSpec>(pool) {
+            Ok(Some(p)) => p,
+            Ok(None) => return true,
+            Err(_) => return false,
+        };
+        // 답하지 않는 풀에 지우기를 걸어 두면 풀이 돌아온 뒤에야, 그새 다른 노드가 다시 받은 이미지를 지울 수 있다.
+        if let Err(e) = self.storage.volume_info(&pool, id, format).await
+            && e.is_transient()
+        {
+            tracing::debug!(%vm, volume = %id, error = %e, "cannot look at a volume of an aborted stopped move yet");
+            return false;
+        }
+        match self.is_leftover(vm, made).await {
+            Some(true) => {}
+            Some(false) => return true,
+            None => return false,
+        }
+        match self.storage.delete_volume(&pool, id, format).await {
+            Ok(()) | Err(DriverError::VolumeNotFound(_)) => {
+                tracing::info!(%vm, volume = %id, "removed a volume of an aborted stopped move");
+                true
             }
-            let Ok(Some(pool)) = self.cluster.get_by_name::<StoragePoolSpec>(&pool) else {
-                continue;
-            };
-            match self.storage.delete_volume(&pool, volume, format).await {
-                Ok(()) | Err(DriverError::VolumeNotFound(_)) => {
-                    tracing::info!(%vm, %volume, "removed a volume of an aborted stopped move")
+            Err(e) => {
+                // 다시 할 때마다(2초) 경고하지 않는다.
+                if e.is_transient() || self.remember(vm, |m| std::mem::replace(&mut m.warned, true))
+                {
+                    tracing::debug!(%vm, volume = %id, error = %e, "cannot remove a volume of an aborted stopped move yet");
+                } else {
+                    tracing::warn!(%vm, volume = %id, error = %e, "cannot remove a volume of an aborted stopped move; trying again");
                 }
-                Err(e) => {
-                    tracing::warn!(%vm, %volume, error = %e, "cannot remove a volume of an aborted stopped move")
-                }
+                false
             }
         }
-        if made.firmware
-            && let Some(dir) = &self.state_dir
-        {
+    }
+
+    /// 만든 이미지가 이제 아무것도 아닌지. `None`이면 아직 모른다(기록을 읽지 못함, 같은 VM을 다시 받는 중).
+    async fn is_leftover(&self, vm: Uuid, made: &MadeVolume) -> Option<bool> {
+        // 뒤처진 기록으로 판단하지 않는다([`reserved`]).
+        self.cluster.read_index(READ_TIMEOUT).await.ok()?;
+        let vm = self.cluster.get::<VmSpec>(vm).ok()?;
+        let volume = self.cluster.get::<VolumeSpec>(made.id).ok()?;
+        match (vm, volume) {
+            (Some(vm), _) if vm.status.incoming.is_some() => None,
+            (None, None) => Some(true),
+            (None, Some(v)) if v.status.incoming => Some(true),
+            // 확정은 VM 기록을 먼저 쓴다: 볼륨 기록에 `incoming`이 남아 있어도 이 클러스터의 디스크다. 정말 다른 풀에 있을 때만
+            // 이 이미지가 앞 시도의 것이다.
+            (_, Some(v)) => {
+                let now = self.cluster.get_by_name::<StoragePoolSpec>(&v.spec.pool);
+                Some(now.ok()?.is_some_and(|p| p.id != made.pool))
+            }
+            (Some(_), None) => Some(false),
+        }
+    }
+
+    /// 받은 펌웨어 파일을 지운다. 확정된 VM의 것이면 두고 잊는다. 볼륨을 치우는 동안 다시 받기 시작했으면 새 파일일 수 있어
+    /// 그대로 두고 `false`다(그 받기가 끝난 뒤에 다시 본다).
+    async fn remove_firmware(&self, vm: Uuid) -> bool {
+        match self.cluster.get::<VmSpec>(vm) {
+            Ok(None) => {}
+            Ok(Some(v)) => return v.status.incoming.is_none(),
+            Err(_) => return false,
+        }
+        if let Some(dir) = &self.state_dir {
             match tokio::fs::remove_dir_all(vm_state_dir(dir, vm)).await {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => tracing::warn!(%vm, error = %e, "cannot remove received firmware files"),
             }
         }
+        true
     }
 }
 
@@ -405,6 +576,8 @@ struct FileJob {
     hv: Arc<dyn Hypervisor>,
     state_dir: PathBuf,
     vm: Uuid,
+    /// 이 채널을 연 예약의 표 id
+    ticket: Uuid,
     secure_boot: bool,
     tpm: bool,
 }
@@ -438,6 +611,13 @@ impl FileJob {
     }
 
     async fn place(&self, bytes: Vec<u8>) -> FileReceipt {
+        // 끊긴 연결도 파일 끝으로 보인다. 그새 예약이 끝났으면(확정·되돌림·새 예약) 지금 VM의 파일을 덮지 않는다.
+        if !reserved(&self.cluster, self.vm, self.ticket).await {
+            return FileReceipt {
+                error: Some("the reservation is gone".into()),
+                ..Default::default()
+            };
+        }
         if !self.tpm {
             let template = self.hv.uefi_vars_template_bytes(self.secure_boot).await;
             if let Err(warning) = fm::vars_fit(bytes.len() as u64, template) {
