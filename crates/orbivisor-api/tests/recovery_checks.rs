@@ -8,13 +8,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use common::Env;
+use orbivisor_api::AppState;
 use orbivisor_types::backup::{
     Backup, BackupManifest, BackupPhase, BackupSpec, BackupStatus, MANIFEST_FILE, MANIFEST_VERSION,
     backup_dir,
 };
 use orbivisor_types::backup_suspicion::Suspicion;
 use orbivisor_types::network::NetworkSpec;
-use orbivisor_types::node::{NodeSpec, RECOVERY_CHECK};
+use orbivisor_types::node::{NodeSpec, RECOVERY_CHECK, RECOVERY_PROOF};
 use orbivisor_types::recovery_check::{
     AttemptPhase, BootState, CheckState, RECOVERY_CHECK_LABEL, RecoveryCheck, RecoveryCheckSpec,
 };
@@ -42,13 +43,17 @@ fn now() -> u64 {
 #[derive(Default)]
 struct Agent {
     answer: AtomicBool,
+    /// 앱 검사가 있고 통과한다(계획 202).
+    healthy: AtomicBool,
 }
 
 #[async_trait::async_trait]
 impl orbivisor_peer::GuestAgentSource for Agent {
     async fn info(&self, _vm: Uuid, _refresh: bool) -> orbivisor_types::guest::GuestInfoResponse {
+        let healthy = self.healthy.load(Ordering::SeqCst);
         serde_json::from_value(if self.answer.load(Ordering::SeqCst) {
             json!({ "state": "answered", "info": { "collected_at": 1,
+                "health": { "checked": healthy, "failed": [] },
                 "os": { "name": "Rocky Linux", "version": "10" },
                 "interfaces": [ { "name": "eth0", "addresses": [ { "ip": "10.20.0.9", "prefix": 24 } ] } ] } })
         } else {
@@ -113,9 +118,17 @@ async fn ready_pool(env: &Env, name: &str, backups: bool) {
 /// 파일 없는 스토리지·가짜 OVN으로 VM을 켜는 노드, 세운 SDN, 시험 풀 `chk`·백업 풀 `bk`, SDN 네트워크 `lan`(10.20.0.0/24,
 /// MTU 1400)·격리 SDN 네트워크 `iso`, 브리지 네트워크 `phys`, 게스트 에이전트 `agent`
 async fn check_env(agent: Arc<Agent>) -> Env {
+    check_env_with(agent, |_| {}).await
+}
+
+async fn check_env_with(agent: Arc<Agent>, tweak: impl FnOnce(&mut AppState)) -> Env {
     use orbivisor_types::node::NodeHotplug;
     use orbivisor_types::sdn::{ChassisState, NodeSdn};
-    let mut env = Box::pin(Env::start_with_state(move |s| s.guest = Some(agent))).await;
+    let mut env = Box::pin(Env::start_with_state(move |s| {
+        s.guest = Some(agent);
+        tweak(s);
+    }))
+    .await;
     env.stop_runner().await;
     let host = ovn_host(&env.dir.path().join("ovn"));
     Box::pin(
@@ -294,16 +307,16 @@ async fn finish(env: &Env, id: &Value) {
         .unwrap();
 }
 
-async fn set_feature(env: &Env, on: bool) {
+async fn set_feature(env: &Env, feature: &str, on: bool) {
     let mut status = env
         .cluster
         .get::<NodeSpec>(env.node)
         .unwrap()
         .unwrap()
         .status;
-    status.features.retain(|f| f != RECOVERY_CHECK);
+    status.features.retain(|f| f != feature);
     if on {
-        status.features.push(RECOVERY_CHECK.into());
+        status.features.push(feature.into());
     }
     env.cluster
         .update_status::<NodeSpec>(env.node, &status)
@@ -475,7 +488,7 @@ async fn creating_a_check_validates_the_request() {
     finish(&env, &first["id"]).await;
     finish(&env, &second["id"]).await;
     // 기능을 모르는 노드가 있으면 409
-    set_feature(&env, false).await;
+    set_feature(&env, RECOVERY_CHECK, false).await;
     let got = admin
         .post(
             "/recovery-checks",
@@ -483,7 +496,7 @@ async fn creating_a_check_validates_the_request() {
         )
         .await;
     assert_error(&got, StatusCode::CONFLICT, "cluster_upgrading");
-    set_feature(&env, true).await;
+    set_feature(&env, RECOVERY_CHECK, true).await;
     // 거품이 필요한데 SDN이 세워지지 않음 → network_required, 맵으로 모두 주면 된다
     let mut sdn = env
         .cluster
@@ -897,4 +910,209 @@ async fn recovery_points_recommend_the_newest_clean_backup_before_a_suspicion() 
     let viewer = env.user("vera", "viewer").await;
     let (status, body) = viewer.get("/backups/recovery-points?vm=web").await;
     assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+// ---- 복구 증명(계획 202) ----
+
+fn proof_scheduler(env: &Env) -> orbivisor_api::RecoveryProofScheduler {
+    orbivisor_api::RecoveryProofScheduler::spawn(
+        env.state.clone(),
+        orbivisor_api::RecoveryProofSchedulerConfig {
+            tick: Duration::from_millis(50),
+        },
+    )
+}
+
+/// 하루에 한 번, 지금부터 먼 시각
+fn proof_body(name: &str, vms: Value) -> Value {
+    let at = format!("{:02}:00", (now() / 3600 + 12) % 24);
+    json!({ "name": name, "spec": {
+        "vms": vms, "schedule": { "at": at }, "pool": "chk", "settle_secs": 0,
+    } })
+}
+
+async fn live_vm(env: &Env, name: &str) -> Uuid {
+    let mut spec = vm_spec(&["lan"], true);
+    spec.power = orbivisor_types::vm::PowerState::Stopped;
+    let vm: Vm = Resource::new(name, spec);
+    env.cluster.create(&vm).await.unwrap();
+    vm.id
+}
+
+fn proof_of(env: &Env, name: &str) -> orbivisor_types::recovery_proof::RecoveryProof {
+    env.cluster
+        .get_by_name::<orbivisor_types::recovery_proof::RecoveryProofSpec>(name)
+        .unwrap()
+        .unwrap()
+}
+
+/// 회차가 백업을 켜 보고, 결과를 서명한 보고서로 남긴다. 보고서는 앞 보고서로 이어지고 일정을 지우면 함께 지워진다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_proof_run_boots_backups_and_signs_a_report() {
+    use orbivisor_peer::pki::{ClusterCa, node_key_and_csr};
+    use orbivisor_types::audit_sign::LineSigner;
+    use orbivisor_types::recovery_proof::ProofResult;
+    use orbivisor_types::recovery_proof::report::{RecoveryReportSpec, SignedReport, check_chain};
+    let ca = ClusterCa::generate("prod").unwrap();
+    let (key, csr) = node_key_and_csr().unwrap();
+    let cert = ca
+        .sign_node(&csr, Uuid::now_v7(), &["10.0.0.1".into()])
+        .unwrap();
+    let signer = Arc::new(LineSigner::new(&key, &cert).unwrap());
+    let agent = Arc::new(Agent::default());
+    agent.answer.store(true, Ordering::SeqCst);
+    agent.healthy.store(true, Ordering::SeqCst);
+    let env = check_env_with(agent.clone(), move |s| s.node_signer = Some(signer)).await;
+    let admin = env.admin().await;
+    let web = live_vm(&env, "web").await;
+    live_vm(&env, "bare").await;
+    backup(&env, "web-b1", web, "web", 60, true).await;
+
+    let (status, made) = admin
+        .post(
+            "/recovery-proofs",
+            proof_body("nightly", json!({ "names": ["web", "bare", "gone"] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let loops = (scheduler(&env), proof_scheduler(&env));
+    until("no next run", || {
+        proof_of(&env, "nightly").status.next_run.is_some()
+    })
+    .await;
+    assert!(proof_of(&env, "nightly").status.next_run > Some(now()));
+
+    let run = |body: Value| admin.post("/recovery-proofs/nightly/actions/run", body);
+    let (status, body) = run(json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    until("the run did not finish", || {
+        proof_of(&env, "nightly").status.runs == 1
+    })
+    .await;
+    let p = proof_of(&env, "nightly");
+    assert_eq!(p.status.run, None);
+    assert_eq!(
+        serde_json::to_value(p.status.proven[&web].level).unwrap(),
+        "app"
+    );
+    // 시험 VM과 거품은 남지 않는다.
+    let (_, checks) = admin.get("/recovery-checks").await;
+    assert_eq!(checks["items"][0]["status"]["state"], "passed");
+    assert_eq!(
+        checks["items"][0]["labels"]["orbivisor.io/recovery-proof"],
+        format!("{}/1", p.id)
+    );
+    assert!(vm_named(&env, "web-chk").is_none());
+
+    let (status, cover) = admin.get("/recovery-proofs/nightly/coverage").await;
+    assert_eq!(status, StatusCode::OK, "{cover}");
+    assert_eq!(
+        (&cover["proven"], &cover["overdue"]),
+        (&json!(1), &json!(0))
+    );
+    assert_eq!(cover["missing"], json!(["gone"]));
+    assert_eq!(cover["vms"][0]["name"], "bare");
+    assert_eq!(cover["vms"][0]["last"]["result"], "no-point");
+    assert_eq!(cover["vms"][0]["last"]["detail"], "the VM has no backup");
+
+    // 청한 VM만 다시 한다.
+    let (status, body) = run(json!({ "vms": ["web"] })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    until("the second run did not finish", || {
+        proof_of(&env, "nightly").status.runs == 2
+    })
+    .await;
+    let (_, list) = admin.get("/recovery-proofs/nightly/reports").await;
+    let numbers: Vec<_> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| &r["number"])
+        .collect();
+    assert_eq!(numbers, [2, 1]);
+    assert_eq!(
+        (&list[1]["proven"], &list[1]["no_point"]),
+        (&json!(1), &json!(1))
+    );
+    let mut reports = Vec::new();
+    for n in [1, 2] {
+        let (status, file) = admin
+            .get(&format!("/recovery-proofs/nightly/reports/{n}"))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{file}");
+        let signed = SignedReport::parse(file.to_string().as_bytes()).unwrap();
+        reports.push(signed.open(Some(&ca.cert_pem)).unwrap());
+    }
+    assert_eq!(check_chain(&mut reports), []);
+    assert_eq!(reports[0].body.count(ProofResult::Proven), 1);
+    assert_eq!(reports[0].body.covered, 2);
+    assert_eq!(reports[1].body.items.len(), 1);
+    assert_eq!(reports[1].body.items[0].name, "web");
+
+    let (status, body) = admin.delete("/recovery-proofs/nightly").await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    until("the reports stayed", || {
+        env.cluster
+            .list::<RecoveryReportSpec>()
+            .unwrap()
+            .1
+            .is_empty()
+    })
+    .await;
+    loops.0.shutdown().await;
+    loops.1.shutdown().await;
+}
+
+/// 밖과 닿는 네트워크는 받지 않고, 끈 일정과 도는 일정은 당기지 못하며, 읽기만 되는 사용자는 바꾸지 못한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn proofs_are_validated_and_guarded() {
+    let env = check_env(Arc::new(Agent::default())).await;
+    let admin = env.admin().await;
+    let post = |body: Value| admin.post("/recovery-proofs", body);
+    let with = |key: &str, value: Value| {
+        let mut b = proof_body("nightly", json!({ "all": true }));
+        b["spec"][key] = value;
+        b
+    };
+    for to in ["phys", "user"] {
+        let got = post(with("networks", json!({ "lan": to }))).await;
+        assert_error(&got, StatusCode::BAD_REQUEST, "recovery_check_not_isolated");
+    }
+    for bad in [
+        with("pool", json!("nope")),
+        with("per_run", json!(0)),
+        with("allow_routed_networks", json!(true)),
+    ] {
+        assert!(post(bad).await.0.is_client_error());
+    }
+    let mut off = with("networks", json!({ "lan": "iso" }));
+    off["spec"]["enabled"] = json!(false);
+    let (status, body) = post(off.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let run = "/recovery-proofs/nightly/actions/run";
+    let got = admin.post(run, json!({})).await;
+    assert_error(&got, StatusCode::CONFLICT, "recovery_proof_disabled");
+
+    off["spec"]["enabled"] = json!(true);
+    let spec = json!({ "spec": off["spec"] });
+    let (status, body) = admin
+        .put("/recovery-proofs/nightly", spec.clone(), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let got = admin.post(run, json!({ "vms": ["nobody"] })).await;
+    assert_eq!(got.0, StatusCode::NOT_FOUND);
+
+    let viewer = env.user("vic", "viewer").await;
+    assert_eq!(viewer.get("/recovery-proofs").await.0, StatusCode::OK);
+    for got in [
+        viewer.post(run, json!({})).await,
+        viewer.put("/recovery-proofs/nightly", spec, None).await,
+        viewer.delete("/recovery-proofs/nightly").await,
+    ] {
+        assert_eq!(got.0, StatusCode::FORBIDDEN);
+    }
+
+    set_feature(&env, RECOVERY_PROOF, false).await;
+    let got = post(proof_body("other", json!({ "all": true }))).await;
+    assert_error(&got, StatusCode::CONFLICT, "cluster_upgrading");
 }

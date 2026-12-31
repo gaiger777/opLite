@@ -14,7 +14,7 @@ use orbivisor_types::firmware::{
 };
 use orbivisor_types::ft::{FtState, FtStatus};
 use orbivisor_types::gpu::NodeGroupSpec;
-use orbivisor_types::guest::GuestOs;
+use orbivisor_types::guest::{GuestHealth, GuestOs};
 use orbivisor_types::guest_tools::{
     GuestToolsState, GuestToolsStatus, INSTALL_TIMEOUT_SECS, InstalledAgent, clip,
 };
@@ -26,6 +26,7 @@ use orbivisor_types::node::{
 use orbivisor_types::numa::ResolvedNuma;
 use orbivisor_types::placement::HaGroupSpec;
 use orbivisor_types::reclaim::{NoReclaim, no_reclaim};
+use orbivisor_types::recovery_check::RECOVERY_CHECK_LABEL;
 use orbivisor_types::runtime::{RuntimeTpm, VmRuntimeSpec};
 use orbivisor_types::snapshot::SnapshotSpec;
 use orbivisor_types::storage::{StoragePool, StoragePoolSpec, Volume, VolumeSpec, is_shared};
@@ -161,7 +162,7 @@ struct AppWatch {
     next: Option<Instant>,
     /// 도는 검사. 게스트의 검사는 오래 걸릴 수 있어 작업자가 기다리지 않는다.
     #[allow(clippy::type_complexity)]
-    call: Option<JoinHandle<Result<Option<Vec<String>>, DriverError>>>,
+    call: Option<HealthCall>,
 }
 
 /// 게스트 정보 수집(계획 59 §8)의 상태. 이 QEMU(`pid`)에서 에이전트가 답했는지는 에이전트 종료를 고를 때도 쓴다.
@@ -176,7 +177,15 @@ struct GuestPoll {
     gpu_next: Instant,
     /// 에이전트가 알린 OS가 Windows(`nvidia-smi.exe`)
     windows: bool,
+    /// 복구 시험 VM(계획 202)의 마지막 앱 검사
+    health: Option<GuestHealth>,
+    /// 다음으로 그 검사를 돌릴 때
+    health_next: Instant,
+    /// 돌고 있는 검사. 에이전트는 한 번에 한 명령만 하므로 그동안 정보 수집을 미룬다.
+    health_call: Option<HealthCall>,
 }
+
+type HealthCall = JoinHandle<Result<Option<Vec<String>>, DriverError>>;
 
 /// 이 노드의 TPM 상태 파일을 마지막으로 본 모습과 그 SHA-256
 struct TpmSeen {
@@ -2558,17 +2567,23 @@ impl Worker {
                     next: now,
                     gpu_next: now,
                     windows: false,
+                    health: None,
+                    health_next: now,
+                    health_call: None,
                 }
             }
         };
+        self.poll_check_health(vm, state, &mut poll).await;
         // 건강 검사(계획 158)가 에이전트를 쓰는 동안은 미룬다: 기다리면 작업자가 막히고 실패로 끝난다.
-        let checking = self.agent.as_ref().is_some_and(|a| a.app.call.is_some());
+        let checking =
+            poll.health_call.is_some() || self.agent.as_ref().is_some_and(|a| a.app.call.is_some());
         if now >= poll.next && !checking {
             poll.next = now + self.config.guest_info_interval;
             if state.status == RuntimeStatus::Running {
                 match self.hv.guest_info(self.id).await {
-                    Ok(info) => {
+                    Ok(mut info) => {
                         poll.answered = true;
+                        info.health = poll.health.clone();
                         self.guest_tools_answered(vm, &info, status).await;
                         poll.windows =
                             info.os.as_ref().and_then(|o| o.id.as_deref()) == Some("mswindows");
@@ -2716,6 +2731,36 @@ impl Worker {
                 tracing::debug!(vm = %self.id, error = %e, "cannot run nvidia-smi in the guest")
             }
             Err(_) => tracing::debug!(vm = %self.id, "nvidia-smi did not answer in the guest"),
+        }
+    }
+
+    /// 복구 시험 VM의 앱 검사(계획 202): 에이전트가 답하면 `guest_health_interval`마다 돌리고, 끝나면 정보를 곧바로 다시
+    /// 모아 결과를 싣는다. 결과를 모르면(바쁨·시간 초과) 비워 둔다.
+    async fn poll_check_health(&self, vm: &Vm, state: &ActualState, poll: &mut GuestPoll) {
+        let now = Instant::now();
+        if poll
+            .health_call
+            .as_ref()
+            .is_some_and(JoinHandle::is_finished)
+            && let Some(call) = poll.health_call.take()
+        {
+            poll.health = match call.await {
+                Ok(Ok(failed)) => Some(GuestHealth {
+                    checked: failed.is_some(),
+                    failed: failed.unwrap_or_default(),
+                }),
+                _ => None,
+            };
+            poll.health_next = now + self.config.guest_health_interval;
+            poll.next = now;
+        } else if poll.health_call.is_none()
+            && poll.answered
+            && now >= poll.health_next
+            && state.status == RuntimeStatus::Running
+            && vm.labels.contains_key(RECOVERY_CHECK_LABEL)
+        {
+            let (hv, id) = (self.hv.clone(), self.id);
+            poll.health_call = Some(tokio::spawn(async move { hv.guest_health(id).await }));
         }
     }
 

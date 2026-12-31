@@ -639,3 +639,6 @@
 # 계획 196 3·4부: Task replica-recover, 복제의 reuse·failover, 실행 단계의 kind와 준비 단계 sync, 경보 조건 dr_replica_failed(모두 기능 상수
 # dr-replication 뒤에서만 생김), 응답 자료형(백업 세션의 VM 설정, 복구 지점의 kind) — 같은 번호
 1 6266f2a3edee559d80824ccd88770d86200830965d7f86e49267aa1923f8fb11
+# 계획 202: 리소스 RecoveryProof·RecoveryReport, 복구 시험의 wait app과 시도의 decided_at·level, 경보 조건 recovery_proof_*(모두 기능 상수
+# recovery-proof 뒤에서만 생김) — 같은 번호
+1 89fc39173fc8311faf4e97d3c52745f1998da860c90f00bcd9843e67908327ce

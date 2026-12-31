@@ -49,6 +49,7 @@ mod pdu;
 mod port_mirror;
 mod power;
 mod recovery_check;
+mod recovery_proof;
 mod rehearse;
 mod routing;
 mod san;

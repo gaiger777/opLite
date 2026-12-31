@@ -650,6 +650,11 @@ pub enum AlertCondition {
     /// 복구 시험이 `failed`로 끝남 — 모든 백업 후보가 부팅 검증에 실패함(계획 108 §6 — 기능 `recovery-check`, 리더, 대상
     /// 복구 시험 — 시험을 지우면 풀림). 기본 규칙은 없다.
     RecoveryCheckFailed,
+    /// 복구 증명 일정이 맡는 VM 가운데 마지막 시험이 실패한 것이 있음(계획 202 — 기능 `recovery-proof`, 리더, 대상 일정). 그 VM을 다시
+    /// 증명하면 풀린다. 값 글은 VM과 까닭.
+    RecoveryProofFailed,
+    /// 복구 증명의 기한(`max_age_days`)이 지난 VM이 있음(계획 202 — 기능 `recovery-proof`, 리더, 대상 일정). 값 글은 VM 이름.
+    RecoveryProofOverdue,
     /// 노드가 불안정함(계획 117 §b — 기능 `ha-flap`, 리더가 노드 상태 `unstable`로 평가, 대상 노드): 플랩 창 안의 리스 끊김이
     /// 문턱(설정 `ha_flap`, 기본 10분에 3번) 이상이다. 창이 지나 끊김이 문턱 아래로 줄면 풀린다. 값 글은 끊김 수.
     NodeUnstable,
@@ -1013,6 +1018,8 @@ impl AlertCondition {
             Self::OsSecurityUpdates => "os_security_updates",
             Self::DhcpFailing => "dhcp_failing",
             Self::RecoveryCheckFailed => "recovery_check_failed",
+            Self::RecoveryProofFailed => "recovery_proof_failed",
+            Self::RecoveryProofOverdue => "recovery_proof_overdue",
             Self::NodeUnstable => "node_unstable",
             Self::RemoteTokenExpiring { .. } => "remote_token_expiring",
             Self::RealmCredentialExpiring { .. } => "realm_credential_expiring",
@@ -1401,6 +1408,16 @@ impl AlertCondition {
         matches!(self, Self::RecoveryCheckFailed)
     }
 
+    /// 계획 202 조건(기능 `recovery-proof`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_recovery_proof(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_recovery_proof());
+        }
+        matches!(self, Self::RecoveryProofFailed | Self::RecoveryProofOverdue)
+    }
+
     /// 계획 117 조건(기능 `ha-flap`)인지. 트리면 잎 가운데 하나라도
     pub fn is_ha_flap(&self) -> bool {
         if self.is_tree() {
@@ -1606,6 +1623,8 @@ impl AlertCondition {
             | Self::OsSecurityUpdates
             | Self::DhcpFailing
             | Self::RecoveryCheckFailed
+            | Self::RecoveryProofFailed
+            | Self::RecoveryProofOverdue
             | Self::NodeUnstable
             | Self::RemoteTokenExpiring { .. }
             | Self::RealmCredentialExpiring { .. }
@@ -1699,6 +1718,7 @@ impl AlertCondition {
             | Self::S3GatewayDown => SubjectKind::Node,
             Self::GpuPoolExhausted => SubjectKind::GpuPool,
             Self::RecoveryCheckFailed => SubjectKind::RecoveryCheck,
+            Self::RecoveryProofFailed | Self::RecoveryProofOverdue => SubjectKind::RecoveryProof,
             // 노드·풀의 예측도 울리지만(대상 종류는 경보마다) 규칙의 대표 대상은 클러스터다.
             Self::CapacityRunway { .. } | Self::S3Down => SubjectKind::Cluster,
             Self::SdnQuorumLost | Self::SdnSyncFailed => SubjectKind::Sdn,
@@ -1796,6 +1816,7 @@ impl AlertCondition {
             || self.is_declarative()
             || self.is_dr()
             || self.is_recovery_check()
+            || self.is_recovery_proof()
             || self.is_ft()
             || matches!(
                 self,
@@ -2169,6 +2190,8 @@ pub enum SubjectKind {
     GpuPool,
     /// 복구 시험(계획 108 `recovery_check_failed`)
     RecoveryCheck,
+    /// 복구 증명 일정(계획 202 `recovery_proof_*`)
+    RecoveryProof,
     /// 원격 클러스터(계획 122 `remote_token_expiring`)
     Remote,
     /// 인증 영역(계획 193 `realm_credential_expiring`)
@@ -2199,6 +2222,7 @@ impl SubjectKind {
             Self::ApiToken => "api_token",
             Self::GpuPool => "gpu_pool",
             Self::RecoveryCheck => "recovery_check",
+            Self::RecoveryProof => "recovery_proof",
             Self::Remote => "remote",
             Self::Realm => "realm",
             Self::SharedFolder => "shared_folder",
@@ -3235,6 +3259,14 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             ),
         ),
         (
+            "default-recovery-proof-failed",
+            rule(AlertCondition::RecoveryProofFailed, Severity::Warning, 0),
+        ),
+        (
+            "default-recovery-proof-overdue",
+            rule(AlertCondition::RecoveryProofOverdue, Severity::Warning, 0),
+        ),
+        (
             "default-backup-suspicious",
             rule(AlertCondition::BackupSuspicious, Severity::Critical, 0),
         ),
@@ -4090,6 +4122,28 @@ mod tests {
         );
     }
 
+    /// 계획 202: 복구 증명 조건 둘은 리더가 일정마다 평가하고, 일정이 있으면 바로 쓸모가 있으므로 기본 규칙이 있다.
+    #[test]
+    fn recovery_proof_conditions() {
+        for (c, kind) in [
+            (AlertCondition::RecoveryProofFailed, "recovery_proof_failed"),
+            (
+                AlertCondition::RecoveryProofOverdue,
+                "recovery_proof_overdue",
+            ),
+        ] {
+            assert_eq!(serde_json::to_value(&c).unwrap(), json!({ "kind": kind }));
+            assert_eq!(c.kind(), kind);
+            assert!(c.is_recovery_proof() && !c.is_event());
+            assert_eq!(c.evaluator(), Evaluator::Leader);
+            assert_eq!(c.subject_kind(), SubjectKind::RecoveryProof);
+            let rules = default_safety_rules();
+            let rule = rules.iter().find(|(_, r)| r.condition == c);
+            assert_eq!(rule.unwrap().1.severity, Severity::Warning);
+        }
+        assert_eq!(SubjectKind::RecoveryProof.as_str(), "recovery_proof");
+    }
+
     /// 계획 105: 호스트 신뢰 조건 둘은 리더가 노드마다 보고 기능 `host-trust`다. 기본 규칙은 untrusted가 critical,
     /// unapproved가 warning이고 곧바로다.
     #[test]
@@ -4393,7 +4447,7 @@ mod tests {
             }
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 66);
+        assert_eq!(rules.len(), 68);
         assert_eq!(
             rules
                 .iter()
@@ -4433,6 +4487,7 @@ mod tests {
             || s.condition.is_share()
             || s.condition.is_bucket()
             || s.condition.is_dr_replication()
+            || s.condition.is_recovery_proof()
             || s.condition.is_memory_reclaim()
             || *n == "default-node-memory-low"
             || PLAN79_DEFAULT_RULES.contains(n)

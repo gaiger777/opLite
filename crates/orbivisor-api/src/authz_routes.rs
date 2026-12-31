@@ -1076,6 +1076,24 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         "/recovery-checks/{key}/actions/promote",
         Root(BackupRestore),
     ),
+    // 복구 증명(계획 202): 회차는 클러스터가 하므로 폴더 권한으로는 만들 수 없다.
+    ("GET", "/recovery-proofs", Root(ClusterRead)),
+    ("POST", "/recovery-proofs", Root(ClusterAdmin)),
+    ("GET", "/recovery-proofs/{key}", Root(ClusterRead)),
+    ("PUT", "/recovery-proofs/{key}", Root(ClusterAdmin)),
+    ("DELETE", "/recovery-proofs/{key}", Root(ClusterAdmin)),
+    (
+        "POST",
+        "/recovery-proofs/{key}/actions/run",
+        Root(ClusterAdmin),
+    ),
+    ("GET", "/recovery-proofs/{key}/coverage", Root(ClusterRead)),
+    ("GET", "/recovery-proofs/{key}/reports", Root(ClusterRead)),
+    (
+        "GET",
+        "/recovery-proofs/{key}/reports/{number}",
+        Root(ClusterRead),
+    ),
     // 이동 입장 제어·클러스터 업그레이드(계획 118): 읽기 `cluster.read`, 바꾸기 `cluster.admin`
     ("GET", "/migrations", Root(ClusterRead)),
     ("GET", "/update-bundles", Root(ClusterRead)),

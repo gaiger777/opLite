@@ -319,6 +319,7 @@ struct Services {
     /// 리더가 DR 실행(시험·장애 조치·뒷정리)을 진행한다(계획 76).
     dr_scheduler: orbivisor_api::DrScheduler,
     recovery_checks: orbivisor_api::RecoveryCheckScheduler,
+    recovery_proofs: orbivisor_api::RecoveryProofScheduler,
     upgrades: orbivisor_api::UpgradeManager,
     /// 리더가 ACME 인증서를 주문한다(계획 73).
     acme: orbivisor_api::acme::AcmeRenewer,
@@ -451,6 +452,7 @@ impl Services {
         self.dr_replicas.shutdown().await;
         self.dr_replica_agent.shutdown().await;
         self.dr_scheduler.shutdown().await;
+        self.recovery_proofs.shutdown().await;
         self.recovery_checks.shutdown().await;
         self.upgrades.shutdown().await;
         self.acme.shutdown().await;
@@ -2164,6 +2166,10 @@ impl Member {
         let recovery_checks = on(&rt.work, || {
             orbivisor_api::RecoveryCheckScheduler::spawn(state.clone(), Default::default())
         });
+        // 복구 증명(계획 202 — 리더가 10초마다)
+        let recovery_proofs = on(&rt.work, || {
+            orbivisor_api::RecoveryProofScheduler::spawn(state.clone(), Default::default())
+        });
         // 클러스터 업그레이드(계획 118 — 리더가 2초마다)
         let upgrades = on(&rt.work, || {
             orbivisor_api::UpgradeManager::spawn(state.clone(), Default::default())
@@ -2242,6 +2248,7 @@ impl Member {
                 dr_replica_agent,
                 dr_scheduler,
                 recovery_checks,
+                recovery_proofs,
                 upgrades,
                 acme,
                 drift,

@@ -13984,7 +13984,7 @@ echo \"$@\" > '{}'\nexit 1\n",
         );
     }
 
-    /// 계획 158: 실패한 검사의 이름만 다듬어 내고(출력은 버림), 검사가 없으면 None, 모르는 명령은 오류다.
+    /// 계획 158: 실패한 검사의 이름만 다듬어 내고(출력은 버림), 검사가 없거나 돌릴 줄 모르는 에이전트면 None이다.
     #[tokio::test]
     async fn guest_health_names_only_the_failed_checks() {
         let tmp = short_tempdir();
@@ -14010,11 +14010,17 @@ echo \"$@\" > '{}'\nexit 1\n",
         // 검사마다 시간 제한이 따로인 옛 에이전트에는 부르지 않는다.
         std::fs::remove_file(&sock).unwrap();
         let seen = fake_agent(&sock, |_| Some(json!({ "return": { "results": [] } })));
-        assert!(hv.guest_health(id).await.is_err());
+        assert_eq!(hv.guest_health(id).await.unwrap(), None);
         assert_eq!(*seen.lock().unwrap(), ["orbivisor-hello"]);
         std::fs::remove_file(&sock).unwrap();
         let _seen = fake_agent(&sock, |_| {
             Some(json!({ "error": { "class": "CommandNotFound", "desc": "no" } }))
+        });
+        assert_eq!(hv.guest_health(id).await.unwrap(), None);
+        // 다른 오류는 검사가 없는 것이 아니라 모르는 것이다.
+        std::fs::remove_file(&sock).unwrap();
+        let _seen = fake_agent(&sock, |_| {
+            Some(json!({ "error": { "class": "GenericError", "desc": "no" } }))
         });
         assert!(hv.guest_health(id).await.is_err());
     }

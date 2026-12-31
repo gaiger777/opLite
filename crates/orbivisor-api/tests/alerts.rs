@@ -2236,6 +2236,8 @@ async fn failed_recovery_checks_fire_until_deleted() {
             guest: None,
             detail: "guest agent did not answer within 15m".into(),
             boot_recorded: true,
+            decided_at: Some(3),
+            level: None,
         }];
         c
     };
@@ -2281,6 +2283,82 @@ async fn failed_recovery_checks_fire_until_deleted() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     panic!("the recovery check alert did not resolve");
+}
+
+/// 계획 202: 마지막 시험에 실패한 VM과 기한이 지난 VM이 일정마다 하나씩 울리고, 까닭을 적으며, 일정을 끄면 풀린다.
+#[tokio::test]
+async fn recovery_proofs_fire_for_failed_and_overdue_vms() {
+    use orbivisor_types::alert::AlertRuleSpec;
+    use orbivisor_types::recovery_check::CheckWait;
+    use orbivisor_types::recovery_proof::{
+        ProofOutcome, ProofResult, Proven, RecoveryProof, RecoveryProofSpec,
+    };
+    use orbivisor_types::vm::Vm;
+
+    let rig = Rig::start().await;
+    rig.target("ops", "json").await;
+    for (name, kind) in [
+        ("failed", "recovery_proof_failed"),
+        ("late", "recovery_proof_overdue"),
+    ] {
+        rig.rule(
+            name,
+            json!({"condition": {"kind": kind}, "severity": "warning", "targets": ["ops"]}),
+        )
+        .await;
+    }
+    let mut ids = vec![];
+    for name in ["web", "new"] {
+        let spec = serde_json::from_value(common::vm_request(name)["spec"].clone()).unwrap();
+        let vm: Vm = Resource::new(name, spec);
+        rig.env.cluster.create(&vm).await.unwrap();
+        ids.push(vm.id);
+    }
+    let spec: RecoveryProofSpec = serde_json::from_value(
+        json!({ "vms": { "all": true }, "schedule": { "at": "18:00" }, "pool": "local" }),
+    )
+    .unwrap();
+    let mut proof: RecoveryProof = Resource::new("weekly", spec);
+    let why = "the guest agent did not answer in 900 s";
+    (proof.status.last).insert(ids[0], ProofOutcome::unchecked(ProofResult::Failed, 2, why));
+    (proof.status.proven).insert(
+        ids[0],
+        Proven {
+            at: 1,
+            point_at: 1,
+            level: CheckWait::Agent,
+            secs: 60,
+        },
+    );
+    rig.env.cluster.create(&proof).await.unwrap();
+    let _engine = rig.engine();
+    let hits = rig.hook.wait(2).await;
+    for hit in &hits {
+        let text = hit.json().to_string();
+        assert!(text.contains("weekly") && text.contains(why), "{text}");
+        assert!(!text.contains("- new"), "방금 만든 VM: {text}");
+    }
+    let active = |rule: &str| {
+        (rig.env.cluster.get_by_name::<AlertRuleSpec>(rule))
+            .unwrap()
+            .unwrap()
+            .status
+            .active
+    };
+    assert_eq!((active("failed").len(), active("late").len()), (1, 1));
+    proof.spec.enabled = false;
+    (rig.env.cluster)
+        .update_spec(proof.id, None, proof.labels.clone(), &proof.spec)
+        .await
+        .unwrap();
+    for _ in 0..200 {
+        rig.clock.advance(RESOLVE_AFTER_MS + 1);
+        if active("failed").is_empty() && active("late").is_empty() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the recovery proof alerts did not resolve");
 }
 
 /// 계획 76: DR 조건은 모든 노드가 `dr-plans`를 알 때만 받는다. 1단계에는 아무 노드도 알리지 않으므로 늘 409다.
@@ -3350,6 +3428,8 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
             "default-pool-path-down",
             "default-port-mirror-failed",
             "default-realm-credential-expiring",
+            "default-recovery-proof-failed",
+            "default-recovery-proof-overdue",
             "default-remote-token-expiring",
             "default-router-bgp-down",
             "default-s3-down",
@@ -3371,7 +3451,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(names(&rig.env).len(), 52);
+    assert_eq!(names(&rig.env).len(), 54);
     engine.shutdown().await;
 }
 
@@ -3448,6 +3528,8 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
             "default-pool-path-down",
             "default-port-mirror-failed",
             "default-realm-credential-expiring",
+            "default-recovery-proof-failed",
+            "default-recovery-proof-overdue",
             "default-remote-token-expiring",
             "default-router-bgp-down",
             "default-s3-down",
@@ -3505,8 +3587,8 @@ async fn hardware_defaults_wait_for_every_node() {
             .count()
     };
     // 하드웨어 넷만 기다린다(이 시험의 옛 노드는 `overcommit`·`lvm-shared-identity`·`sdn-builtin`·`dpm`·`san-connect`는 안다 — 계획
-    // 86·91-4·92·93·181 규칙 하나씩과 94-6 GPU 다섯·103-4 키 공급자 하나는 깔린다).
-    assert_eq!(default_rules(&rig.env).len(), 60 + host_trust_defaults());
+    // 86·91-4·92·93·181 규칙 하나씩과 94-6 GPU 다섯·103-4 키 공급자 하나, 202 정기 복구 테스트 둘은 깔린다).
+    assert_eq!(default_rules(&rig.env).len(), 62 + host_trust_defaults());
     assert_eq!(hw(&rig.env), 0);
     assert!(
         !defaults_listed(&rig.env)
@@ -3535,10 +3617,10 @@ async fn hardware_defaults_wait_for_every_node() {
         .await
         .unwrap();
     until("the hardware defaults", || {
-        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 64 + host_trust_defaults()
+        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 66 + host_trust_defaults()
     })
     .await;
-    assert_eq!(default_rules(&rig.env).len(), 64 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 66 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3572,7 +3654,7 @@ async fn lockdown_default_waits_for_the_last_node() {
             .count()
     };
     until("the other defaults", || {
-        default_rules(&rig.env).len() == 63 + host_trust_defaults()
+        default_rules(&rig.env).len() == 65 + host_trust_defaults()
     })
     .await;
     assert_eq!(lockdown(&rig.env), 0);
@@ -3590,7 +3672,7 @@ async fn lockdown_default_waits_for_the_last_node() {
         .await
         .unwrap();
     until("the lockdown default", || lockdown(&rig.env) == 1).await;
-    assert_eq!(default_rules(&rig.env).len(), 64 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 66 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3644,7 +3726,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
             .filter(|r| r.spec.condition.is_host_trust())
             .count()
     };
-    until("the other defaults", || default_rules(&rig.env).len() == 64).await;
+    until("the other defaults", || default_rules(&rig.env).len() == 66).await;
     assert_eq!(trust(&rig.env), 0);
     let mut status = rig
         .env
@@ -3660,7 +3742,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
         .await
         .unwrap();
     until("the host trust defaults", || trust(&rig.env) == 2).await;
-    assert_eq!(default_rules(&rig.env).len(), 66);
+    assert_eq!(default_rules(&rig.env).len(), 68);
     let severity = |name: &str| {
         default_rules(&rig.env)
             .into_iter()
@@ -4082,6 +4164,8 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-pool-path-down",
             "default-port-mirror-failed",
             "default-realm-credential-expiring",
+            "default-recovery-proof-failed",
+            "default-recovery-proof-overdue",
             "default-remote-token-expiring",
             "default-router-bgp-down",
             "default-s3-down",
@@ -4119,7 +4203,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 62 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 64 + host_trust_defaults());
     assert!(
         admin
             .get("/alert-rules/default-node-joined")
@@ -4886,8 +4970,8 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     .await;
     // 용량 둘과 하드웨어 넷(계획 82), 오버커밋 하나(계획 86), host_id 겹침 하나(계획 91-4), SDN 자동 관리 하나(계획 92),
     // 깨우기 실패 하나(계획 93), 키 공급자 하나(계획 103-4), 내장 DHCP 하나(계획 107), 노드 불안정 하나(계획 117),
-    // 무중단 이중화 셋(계획 177), 노드 간 암호화 하나(계획 182), 포트 미러링 하나(계획 183), 라우터 BGP 하나(계획 184), EVPN 하나(계획 185), USB 하나(계획 187), FC 포트 하나(계획 189), CephFS 둘과 공유 폴더 둘(계획 194), S3 버킷 둘(계획 195), 연속 복제 하나(계획 196)
-    assert_eq!(default_rules(&rig.env).len(), 64 + host_trust_defaults());
+    // 무중단 이중화 셋(계획 177), 노드 간 암호화 하나(계획 182), 포트 미러링 하나(계획 183), 라우터 BGP 하나(계획 184), EVPN 하나(계획 185), USB 하나(계획 187), FC 포트 하나(계획 189), CephFS 둘과 공유 폴더 둘(계획 194), S3 버킷 둘(계획 195), 연속 복제 하나(계획 196), 정기 복구 테스트 둘(계획 202)
+    assert_eq!(default_rules(&rig.env).len(), 66 + host_trust_defaults());
     let (_, ha) = admin
         .get("/alert-rules/default-ha-capacity-insufficient")
         .await;
@@ -4910,7 +4994,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 63 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 65 + host_trust_defaults());
     assert!(!has(&rig.env, "default-capacity-runway"));
     engine.shutdown().await;
 }

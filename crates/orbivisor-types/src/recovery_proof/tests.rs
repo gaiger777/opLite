@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use serde_json::json;
 
 use super::report::{ChainFault, OpenReport, ReportBody, ReportError, SignedReport, check_chain};
@@ -73,20 +71,42 @@ fn defaults_and_limits() {
     }
 }
 
+fn tried(at: u64) -> ProofOutcome {
+    ProofOutcome::unchecked(ProofResult::Failed, at, "why")
+}
+
 /// 한 적 없는 VM과 오래된 VM이 먼저다. 늘 실패하는 VM도 차례를 양보한다.
 #[test]
 fn the_longest_unproven_vms_go_first() {
     let mut p = proof(json!({ "per_run": 2 }));
     let vms = ["a", "b", "c", "d"].map(vm);
-    p.status.tried = [(vms[0].id, NOW - 10), (vms[1].id, NOW - 500)].into();
+    p.status.last = [(vms[0].id, tried(NOW - 10)), (vms[1].id, tried(NOW - 500))].into();
     let backups: Vec<Backup> = vms.iter().map(|v| backup(v, &v.name, NOW - 60)).collect();
     let names = |p: &RecoveryProof| -> Vec<String> {
-        let items = choose(&p.spec, &p.status, &vms, &backups, NOW);
+        let items = choose(p, &vms, &backups, NOW);
         items.into_iter().map(|i| i.name).collect()
     };
     assert_eq!(names(&p), ["c", "d"]);
-    p.status.tried.extend([(vms[2].id, NOW), (vms[3].id, NOW)]);
+    p.status
+        .last
+        .extend([(vms[2].id, tried(NOW)), (vms[3].id, tried(NOW))]);
     assert_eq!(names(&p), ["b", "a"]);
+    // 사람이 청한 VM은 차례와 상관없이 그것만 한다.
+    p.status.wanted = vec![vms[3].id];
+    assert_eq!(names(&p), ["d"]);
+}
+
+/// 템플릿과 시험이 잠깐 만든 VM은 증명할 것이 아니다.
+#[test]
+fn templates_and_test_vms_are_not_covered() {
+    let p = proof(json!({}));
+    let mut vms = ["web", "tpl", "check", "drill"].map(vm);
+    vms[1].spec.template = true;
+    vms[2]
+        .labels
+        .insert(RECOVERY_CHECK_LABEL.into(), "x".into());
+    vms[3].labels.insert(DR_TEST_LABEL.into(), "x".into());
+    assert_eq!(vms.map(|vm| p.covers(&vm)), [true, false, false, false]);
 }
 
 /// 믿을 백업이 없는 VM도 까닭과 함께 보고서에 남는다.
@@ -97,7 +117,7 @@ fn a_vm_without_a_trusted_backup_is_recorded() {
     let mut broken = backup(&vms[1], "bad-1", NOW - 60);
     broken.status.suspicion =
         Some(serde_json::from_value(json!({ "at": NOW, "reason": "80% changed", "change": 0.8, "ratio": 0.9, "baseline_change": 0.1, "baseline_ratio": 0.4 })).unwrap());
-    let items = choose(&p.spec, &p.status, &vms, &[broken], NOW);
+    let items = choose(&p, &vms, &[broken], NOW);
     let why: Vec<(&str, ProofResult, &str)> = items
         .iter()
         .map(|i| {
@@ -111,6 +131,11 @@ fn a_vm_without_a_trusted_backup_is_recorded() {
     );
     assert_eq!((why[0].0, why[0].1), ("bad", ProofResult::NoPoint));
     assert!(why[0].2.contains("bad-1") && why[0].2.contains("80% changed"));
+    // 까닭은 VM의 마지막 결과로도 남는다.
+    let mut status = p.status.clone();
+    status.begin(items, NOW);
+    assert_eq!(status.last[&vms[0].id].result, ProofResult::NoPoint);
+    assert_eq!(status.run.unwrap().number, 1);
 }
 
 #[test]
@@ -133,7 +158,7 @@ fn a_run_goes_one_check_at_a_time() {
     p.status.run = Some(ProofRun {
         number: 1,
         started_at: at,
-        items: choose(&p.spec, &p.status, &vms, &backups, at),
+        items: choose(&p, &vms, &backups, at),
     });
     obs.busy = true;
     assert_eq!(plan(&p, &obs), ProofAction::Wait);
@@ -180,10 +205,7 @@ fn a_run_goes_one_check_at_a_time() {
     p.status.record(2, outcome);
     assert_eq!(plan(&p, &obs), ProofAction::Finish);
     p.status.run = None;
-    assert_eq!(
-        choose(&p.spec, &p.status, &vms, &backups, obs.now)[0].name,
-        "c"
-    );
+    assert_eq!(choose(&p, &vms, &backups, obs.now)[0].name, "c");
 }
 
 /// `app`을 청한 일정은 검사가 없는 게스트를 증명된 것으로 치지 않는다. `auto`는 확인한 단계를 적는다.
@@ -210,6 +232,21 @@ fn a_disabled_schedule_finishes_its_run_and_stops() {
     assert_eq!(plan(&p, &obs), ProofAction::Wait);
     p.status.next_run = Some(NOW - 5);
     assert_eq!(plan(&p, &obs), ProofAction::Schedule(None));
+    let a = vm("a");
+    p.status.run = Some(ProofRun {
+        number: 1,
+        started_at: NOW,
+        items: choose(
+            &p,
+            std::slice::from_ref(&a),
+            &[backup(&a, "a-1", NOW - 60)],
+            NOW,
+        ),
+    });
+    let ProofAction::Record { outcome, .. } = plan(&p, &obs) else {
+        panic!("not stopped");
+    };
+    assert_eq!(outcome.result, ProofResult::Skipped);
     p.status.run = Some(ProofRun {
         number: 1,
         started_at: NOW,
@@ -222,10 +259,9 @@ fn a_disabled_schedule_finishes_its_run_and_stops() {
 fn deleted_vms_are_forgotten() {
     let mut p = proof(json!({}));
     let (a, b) = (Uuid::now_v7(), Uuid::now_v7());
-    p.status.tried = [(a, 1), (b, 2)].into();
-    let left = HashSet::from([b]);
-    p.status.forget(|id| left.contains(&id));
-    assert_eq!(p.status.tried, [(b, 2)].into());
+    p.status.last = [(a, tried(1)), (b, tried(2))].into();
+    p.status.forget(|id| id == b);
+    assert_eq!(p.status.last, [(b, tried(2))].into());
 }
 
 fn body(number: u64, previous: Option<String>) -> ReportBody {
@@ -262,6 +298,7 @@ fn a_changed_report_does_not_open() {
     let open = report.open(Some(&ours.pem)).unwrap();
     assert_eq!(open.body, body(1, None));
     assert_eq!(report.open(None).unwrap(), open);
+    assert_eq!(report.hash(), Some(open.hash));
 
     let mut changed = report.clone();
     let text = String::from_utf8(

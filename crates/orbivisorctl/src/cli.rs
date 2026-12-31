@@ -299,6 +299,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: crate::recovery_check::RecoveryCheckCmd,
     },
+    /// 복구 증명(계획 202): 지정한 시각마다 백업을 격리된 네트워크에서 시작해 보고 결과를 서명한 보고서로 남긴다. 보고서 파일은
+    /// `recovery-proof verify`로 서버 없이 확인한다.
+    RecoveryProof {
+        #[command(subcommand)]
+        cmd: crate::recovery_proof::RecoveryProofCmd,
+    },
     /// 라이브 마이그레이션 동시 실행 제한(계획 118): 실행·대기 중인 마이그레이션과 노드별 마이그레이션 네트워크,
     /// 설정(동시 수·비율·마이그레이션 네트워크)
     Migrations {
@@ -4584,7 +4590,7 @@ enum BackupJobCmd {
 
 /// 백업할 VM 선택. 3개 중 하나만 지정한다.
 #[derive(Args)]
-struct VmsArgs {
+pub(crate) struct VmsArgs {
     /// 모든 VM
     #[arg(long)]
     all: bool,
@@ -4766,7 +4772,7 @@ fn parse_label(s: &str) -> Result<(String, String), String> {
 }
 
 /// VM 고르기(`vms` 값). 주지 않았으면 `None`이다.
-fn vms_value(args: &VmsArgs) -> Option<Value> {
+pub(crate) fn vms_value(args: &VmsArgs) -> Option<Value> {
     if args.all {
         Some(json!({ "all": true }))
     } else if !args.vms.is_empty() {
@@ -9337,6 +9343,14 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         return crate::audit_verify::verify_path(path, trust, cli.output == Output::Json, out);
     }
 
+    // 서버 없이 받아 둔 복구 증명 보고서를 확인한다(계획 202).
+    if let Cmd::RecoveryProof {
+        cmd: crate::recovery_proof::RecoveryProofCmd::Verify { files, ca },
+    } = &cli.cmd
+    {
+        return crate::recovery_proof::verify(files, ca.as_deref(), out);
+    }
+
     let server = server.context("not logged in; run `orbivisorctl login --server <url>`")?;
     let client = Client::new(&server, config.token.clone(), config.ca_pem.clone())?;
     let json_out = cli.output == Output::Json;
@@ -9964,6 +9978,12 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         }
         Cmd::Migrations { cmd } => {
             Box::pin(crate::upgrade::migrations(&client, cmd, json_out, out)).await?
+        }
+        Cmd::RecoveryProof { cmd } => {
+            Box::pin(crate::recovery_proof::recovery_proof(
+                &client, cmd, json_out, out,
+            ))
+            .await?
         }
         Cmd::RecoveryCheck { cmd } => {
             Box::pin(crate::recovery_check::recovery_check(

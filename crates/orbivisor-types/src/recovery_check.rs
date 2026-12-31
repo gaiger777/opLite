@@ -1161,7 +1161,7 @@ fn waiting(check: &RecoveryCheck, a: &CheckAttempt, obs: &CheckObservation) -> C
             CheckWait::Agent => answered,
             CheckWait::App => match checked {
                 true => format!("{answered}; app health checks passed"),
-                false => format!("{answered}; the guest has no app health checks"),
+                false => format!("{answered}; the guest agent has no app health checks to run"),
             },
             CheckWait::Ip => format!(
                 "guest reported address {}",

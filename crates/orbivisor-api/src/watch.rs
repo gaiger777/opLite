@@ -20,7 +20,7 @@ use orbivisor_cluster::types::RawResource;
 use orbivisor_types::authz::Privilege;
 
 /// 구독할 수 있는 종류. 사용자와 토큰은 해시를 담고 있어 내보내지 않는다.
-const WATCHABLE: [Kind; 47] = [
+const WATCHABLE: [Kind; 48] = [
     Kind::Vm,
     Kind::Volume,
     Kind::StoragePool,
@@ -90,6 +90,8 @@ const WATCHABLE: [Kind; 47] = [
     Kind::NetworkZone,
     // 계획 108: 복구 시험(루트 — system.read, 비밀 없음 — 백업의 복구 시험 탭이 본다)
     Kind::RecoveryCheck,
+    // 계획 202: 복구 증명 일정(루트 — cluster.read, 비밀 없음). 보고서는 커서 보내지 않는다.
+    Kind::RecoveryProof,
     // 계획 118: 클러스터 업그레이드(루트 — cluster.read, 비밀 없음 — 설정 › 업데이트가 단계를 본다)
     Kind::ClusterUpgrade,
 ];

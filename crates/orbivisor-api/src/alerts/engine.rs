@@ -1302,6 +1302,18 @@ impl Engine {
                         None => continue,
                     }
                 }
+                AlertCondition::RecoveryProofFailed | AlertCondition::RecoveryProofOverdue => {
+                    match proof_findings(
+                        self.cluster(),
+                        &rule.spec.condition,
+                        crate::auth::unix_now(),
+                    ) {
+                        Some(f) => {
+                            self.subject_rule(now, &rule, f, "The recovery proof was deleted.")
+                        }
+                        None => continue,
+                    }
+                }
                 AlertCondition::BackupStoreUnavailable => {
                     match store_findings(self.cluster(), nodes) {
                         Some(f) => {
@@ -1684,6 +1696,7 @@ impl Engine {
         let shares = all_have(nodes, orbivisor_types::node::SHARED_FOLDERS);
         let buckets = all_have(nodes, orbivisor_types::node::S3_BUCKETS);
         let replication = all_have(nodes, orbivisor_types::node::DR_REPLICATION);
+        let proofs = all_have(nodes, orbivisor_types::node::RECOVERY_PROOF);
         let reclaim = all_have(nodes, orbivisor_types::node::MEMORY_RECLAIM);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
@@ -1718,6 +1731,7 @@ impl Engine {
                 && (shares || !spec.condition.is_share())
                 && (buckets || !spec.condition.is_bucket())
                 && (replication || !spec.condition.is_dr_replication())
+                && (proofs || !spec.condition.is_recovery_proof())
                 && (reclaim || !spec.condition.is_memory_reclaim())
                 && (vm_ft || !spec.condition.is_ft())
         };
@@ -2875,6 +2889,68 @@ pub(super) fn recovery_check_findings(
                 };
                 (subject, failed, detail)
             })
+            .collect(),
+    )
+}
+
+/// 켜 둔 복구 증명 일정마다(계획 202): 마지막 시험이 실패한 VM이나 기한이 지난 VM이 있으면 참(이름과 까닭을 자세히).
+pub(super) fn proof_findings(
+    c: &Cluster,
+    condition: &AlertCondition,
+    now: u64,
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::recovery_proof::{ProofResult, RecoveryProof, RecoveryProofSpec, overdue};
+    /// 글에 적는 VM 수
+    const NAMED: usize = 20;
+    let vms = c.list::<VmSpec>().ok()?.1;
+    let proofs = c.list::<RecoveryProofSpec>().ok()?.1;
+    let failed = |p: &RecoveryProof| -> Vec<String> {
+        (vms.iter().filter(|vm| p.covers(vm)))
+            .filter_map(|vm| {
+                let last = p.status.last.get(&vm.id)?;
+                (last.result == ProofResult::Failed)
+                    .then(|| format!("{}: {}", vm.name, last.detail))
+            })
+            .collect()
+    };
+    let finding = |p: &RecoveryProof| {
+        let (what, lines) = match condition {
+            AlertCondition::RecoveryProofFailed => ("could not be recovered in a test", failed(p)),
+            _ => {
+                let late = overdue(p, &vms, now);
+                (
+                    "have no recent proof of recovery",
+                    (late.iter())
+                        .map(|vm| match p.status.last.get(&vm.id) {
+                            Some(last) => format!("{}: {}", vm.name, last.detail),
+                            None => format!("{}: not tested yet", vm.name),
+                        })
+                        .collect(),
+                )
+            }
+        };
+        let detail = (!lines.is_empty()).then(|| {
+            let mut d = format!("Recovery proof {}: {} VMs {what}", p.name, lines.len());
+            for line in lines.iter().take(NAMED) {
+                d.push_str(&format!("\n- {line}"));
+            }
+            d
+        });
+        let subject = AlertSubject {
+            kind: SubjectKind::RecoveryProof,
+            id: p.id,
+            name: p.name.clone(),
+            node: None,
+            port: None,
+            component: None,
+        };
+        (subject, detail.is_some(), detail)
+    };
+    Some(
+        proofs
+            .iter()
+            .filter(|p| p.spec.enabled)
+            .map(finding)
             .collect(),
     )
 }

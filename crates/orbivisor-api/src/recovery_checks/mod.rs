@@ -16,7 +16,7 @@ use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::backup::{Backup, BackupPhase, BackupSpec, default_backup_name};
 use orbivisor_types::network::{NetworkSpec, USER_NETWORK};
-use orbivisor_types::node::RECOVERY_CHECK;
+use orbivisor_types::node::{RECOVERY_CHECK, RECOVERY_PROOF};
 use orbivisor_types::recovery_check::{
     BackupSeen, CheckWait, ERR_BUSY, ERR_INVALID, ERR_LEFTOVERS, ERR_NETWORK_REQUIRED,
     ERR_NOT_ISOLATED, ERR_NOT_KEPT, MAX_ACTIVE, MAX_CANDIDATES, PromoteRequest,
@@ -179,7 +179,29 @@ pub async fn create_check(
     state
         .authz
         .require_networks(&principal, req.networks.values().map(String::as_str))?;
-    crate::backups::find_pool(&state, &req.pool)?;
+    let names: Vec<String> = backups.iter().map(|b| b.name.clone()).collect();
+    let check = Box::pin(start_check(&state, backups, &req, BTreeMap::new())).await?;
+    audit.detail(format!(
+        "recovery-check create {} (backups {})",
+        check.name,
+        names.join(", ")
+    ));
+    Ok((StatusCode::ACCEPTED, Json(check)))
+}
+
+/// 후보 `backups`의 시험을 만든다(권한은 부르는 쪽이 본다). 검사는 [`create_check`]에 적은 차례다. 복구 증명(계획 202)도
+/// 이 길로 만든다.
+pub(crate) async fn start_check(
+    state: &AppState,
+    backups: Vec<Backup>,
+    req: &CreateRecoveryCheck,
+    labels: BTreeMap<String, String>,
+) -> Result<RecoveryCheck, ApiError> {
+    let c = &state.cluster;
+    if req.wait == Some(CheckWait::App) {
+        require_feature(c, RECOVERY_PROOF)?;
+    }
+    crate::backups::find_pool(state, &req.pool)?;
     let first = &backups[0];
     if let Some(b) = backups.iter().find(|b| b.spec.vm != first.spec.vm) {
         return Err(invalid(format!(
@@ -243,26 +265,7 @@ pub async fn create_check(
         ));
     }
     if !spec.allow_routed_networks {
-        let mut targets: Vec<&str> = spec.networks.values().map(String::as_str).collect();
-        // 사용자 모드 NAT는 밖으로 나간다.
-        let user = targets.contains(&USER_NETWORK);
-        targets.retain(|n| *n != USER_NETWORK);
-        let mut routed = crate::bubble::routed(&state, targets)?;
-        if user {
-            routed.push(USER_NETWORK.to_string());
-        }
-        if !routed.is_empty() {
-            let mut e = ApiError::new(
-                StatusCode::BAD_REQUEST,
-                ERR_NOT_ISOLATED,
-                format!(
-                    "network {} can reach other networks (bridge, provider uplink, router or user NAT); the test VM comes up with production addresses and names — map isolated networks, or give allow_routed_networks",
-                    routed.join(", ")
-                ),
-            );
-            e.details = Some(serde_json::json!({ "networks": routed }));
-            return Err(e);
-        }
+        check_isolated(state, &spec.networks)?;
     }
     let checks = c.list::<RecoveryCheckSpec>()?.1;
     let active: Vec<&RecoveryCheck> = checks
@@ -299,6 +302,7 @@ pub async fn create_check(
     }
     let at = now();
     let mut check: RecoveryCheck = Resource::new(check_name(&first.spec.vm_name, at, 1), spec);
+    check.labels = labels;
     for n in 2.. {
         match c.create(&check).await {
             Ok(revision) => {
@@ -311,16 +315,35 @@ pub async fn create_check(
             Err(e) => return Err(e.into()),
         }
     }
-    audit.detail(format!(
-        "recovery-check create {} (backups {})",
-        check.name,
-        backups
-            .iter()
-            .map(|b| b.name.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
-    ));
-    Ok((StatusCode::ACCEPTED, Json(check)))
+    Ok(check)
+}
+
+/// 원본 → 격리 네트워크 맵의 대상이 밖과 닿지 않는지. 닿으면 400 `recovery_check_not_isolated`.
+pub(crate) fn check_isolated(
+    state: &AppState,
+    networks: &BTreeMap<String, String>,
+) -> Result<(), ApiError> {
+    let mut targets: Vec<&str> = networks.values().map(String::as_str).collect();
+    // 사용자 모드 NAT는 밖으로 나간다.
+    let user = targets.contains(&USER_NETWORK);
+    targets.retain(|n| *n != USER_NETWORK);
+    let mut routed = crate::bubble::routed(state, targets)?;
+    if user {
+        routed.push(USER_NETWORK.to_string());
+    }
+    if !routed.is_empty() {
+        let mut e = ApiError::new(
+            StatusCode::BAD_REQUEST,
+            ERR_NOT_ISOLATED,
+            format!(
+                "network {} can reach other networks (bridge, provider uplink, router or user NAT); the test VM comes up with production addresses and names — map isolated networks, or give allow_routed_networks",
+                routed.join(", ")
+            ),
+        );
+        e.details = Some(serde_json::json!({ "networks": routed }));
+        return Err(e);
+    }
+    Ok(())
 }
 
 // ---- 읽기 ----

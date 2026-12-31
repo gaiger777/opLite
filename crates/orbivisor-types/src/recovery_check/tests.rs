@@ -1169,7 +1169,11 @@ fn app_wait_needs_passing_health_checks() {
         (a.result, a.level),
         (Some(BootState::Ok), Some(CheckWait::Agent))
     );
-    assert!(a.detail.ends_with("no app health checks"), "{}", a.detail);
+    assert!(
+        a.detail.ends_with("no app health checks to run"),
+        "{}",
+        a.detail
+    );
     let CheckAction::RecordBoot { boot, .. } = plan(&bare, &see(None, up + 5)) else {
         panic!("no boot result");
     };

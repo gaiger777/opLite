@@ -12,8 +12,9 @@ use orbivisor_driver::GuestAnswer;
 use orbivisor_driver::StopMode;
 use orbivisor_reconciler::{FirmwareCopy, FirmwareError, FirmwareFetcher, GuestInfoSink};
 use orbivisor_types::firmware::tpm_unavailable;
-use orbivisor_types::guest::{GuestInfo, GuestOs};
+use orbivisor_types::guest::{GuestHealth, GuestInfo, GuestOs};
 use orbivisor_types::node::{FirmwareCaps, Node, NodeSpec};
+use orbivisor_types::recovery_check::RECOVERY_CHECK_LABEL;
 use orbivisor_types::replication::ReplicationTarget;
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::RuntimeTpm;
@@ -369,6 +370,40 @@ async fn an_answering_agent_is_polled_and_shuts_the_vm_down() {
         .await;
     assert_eq!(env.hv.stop_requests(v.id), [StopMode::Agent]);
     wait_for(|| sink.last(v.id) == Some(None)).await;
+}
+
+/// 복구 시험 VM(계획 202)만 앱 검사를 돌려 정보에 싣는다. 모르는 답은 비워 둔다.
+#[tokio::test]
+async fn the_app_checks_of_a_recovery_check_vm_are_reported() {
+    let sink = Arc::new(Sink::default());
+    let s: Arc<dyn GuestInfoSink> = sink.clone();
+    let env = Env::start_with(|c| c.guest_info = Some(s)).await;
+    let health = |id| sink.last(id).flatten().and_then(|info| info.health);
+    let mut check = vm("web-check", env.node);
+    check.spec.guest_agent = Some(GuestAgentSpec::default());
+    let mut plain = vm("web", env.node);
+    plain.spec.guest_agent = Some(GuestAgentSpec::default());
+    check
+        .labels
+        .insert(RECOVERY_CHECK_LABEL.into(), "some-check".into());
+    for v in [&check, &plain] {
+        env.hv.set_guest_agent(v.id, GuestAnswer::Ok);
+        env.hv
+            .set_guest_health(v.id, Some(vec!["db".into()]), Duration::ZERO);
+        env.create(v).await;
+        env.wait(v.id, "running", running).await;
+    }
+    let seen = |checked, failed: &[&str]| {
+        let failed = failed.iter().map(|f| f.to_string()).collect();
+        Some(GuestHealth { checked, failed })
+    };
+    wait_for(|| health(check.id) == seen(true, &["db"])).await;
+    env.hv
+        .set_guest_health(check.id, Some(vec![]), Duration::ZERO);
+    wait_for(|| health(check.id) == seen(true, &[])).await;
+    env.hv.set_guest_health(check.id, None, Duration::ZERO);
+    wait_for(|| health(check.id) == seen(false, &[])).await;
+    assert_eq!(health(plain.id), None);
 }
 
 /// 에이전트가 알린 OS 이름은 VM status(`guest_os`)에 남아 꺼진 뒤에도 보인다(이름에 버전이 없으면 버전을 붙인다 — 웹

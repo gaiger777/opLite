@@ -157,6 +157,7 @@ pub mod proxy;
 mod quota;
 pub mod realms;
 mod recovery_checks;
+mod recovery_proofs;
 mod rehearsals;
 pub mod remote_client;
 mod remote_login;
@@ -299,6 +300,7 @@ pub use placement_board::{PlacementBoard, PlacementStatusSource};
 pub use power_fence::{FenceStatusSource, Fencer, PowerFence, PowerOff, power_off};
 pub use power_manager::{PowerManager, PowerManagerConfig, PowerTicker};
 pub use recovery_checks::{RecoveryCheckScheduler, RecoveryCheckSchedulerConfig};
+pub use recovery_proofs::{RecoveryProofScheduler, RecoveryProofSchedulerConfig};
 pub use remotes::RemotePoller;
 pub use replica_receive::{IncomingReplicas, REPLICA_SWEEP_INTERVAL, ReplicaConfig};
 pub use replication::{ReplicationScheduler, ReplicationSchedulerConfig};
@@ -345,7 +347,9 @@ use crate::resources as r;
     security(("token" = []), ("session" = [])),
     // 오류 본문 `details`에만 나오는 모양(계획 76 리뷰 2 — 웹이 타입으로 쓴다)
     // 미리 보기(`dry_run`) 답의 타입: 같은 끝점의 202(Task)와 한 응답 타입으로 묶이지 않게 스키마로만 싣는다.
+    // `ReportBody`는 서명한 보고서(`SignedReport.payload`)의 base64 안에 있다.
     components(schemas(
+        orbivisor_types::recovery_proof::report::ReportBody,
         dr::PreflightProblem,
         vms::VmActionPreview,
         vms::VmMigratePreview,
@@ -1107,6 +1111,20 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(recovery_checks::cancel_check))
         .routes(routes!(recovery_checks::cleanup_check))
         .routes(routes!(recovery_checks::promote_check))
+        // 복구 증명(계획 202)
+        .routes(routes!(
+            recovery_proofs::list_proofs,
+            recovery_proofs::create_proof
+        ))
+        .routes(routes!(
+            recovery_proofs::get_proof,
+            recovery_proofs::update_proof,
+            recovery_proofs::delete_proof
+        ))
+        .routes(routes!(recovery_proofs::run_proof))
+        .routes(routes!(recovery_proofs::proof_coverage))
+        .routes(routes!(recovery_proofs::list_proof_reports))
+        .routes(routes!(recovery_proofs::get_proof_report))
         .routes(routes!(vm_exports::export_vm))
         .routes(routes!(r::list_vm_exports))
         .routes(routes!(r::get_vm_export, vm_exports::delete_export))

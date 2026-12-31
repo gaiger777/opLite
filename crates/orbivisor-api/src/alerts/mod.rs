@@ -229,6 +229,9 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
         require_feature(&state.cluster, orbivisor_types::node::KERNEL_IPAM)?;
     }
     // 복구 시험 조건(계획 108)도 옛 노드가 풀지 못한다.
+    if spec.condition.is_recovery_proof() {
+        require_feature(&state.cluster, orbivisor_types::node::RECOVERY_PROOF)?;
+    }
     if spec.condition.is_recovery_check() {
         require_feature(&state.cluster, orbivisor_types::node::RECOVERY_CHECK)?;
     }
@@ -1193,6 +1196,7 @@ pub(crate) fn subject_owner(
         | SubjectKind::ApiToken
         | SubjectKind::GpuPool
         | SubjectKind::RecoveryCheck
+        | SubjectKind::RecoveryProof
         | SubjectKind::Remote
         | SubjectKind::Realm => None,
     };

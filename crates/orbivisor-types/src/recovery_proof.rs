@@ -12,9 +12,11 @@ use uuid::Uuid;
 
 use crate::backup::Backup;
 use crate::backup_job::{BackupJobError, JobSchedule, VmSelector, next_run};
+use crate::dr::DR_TEST_LABEL;
+use crate::guest_tools::clip;
 use crate::recovery_check::{
     BootState, CheckState, CheckWait, DEFAULT_SETTLE_SECS, DEFAULT_TIMEOUT_SECS, MAX_SETTLE_SECS,
-    MAX_TIMEOUT_SECS, MIN_TIMEOUT_SECS, RecoveryCheck, recovery_points,
+    MAX_TIMEOUT_SECS, MIN_TIMEOUT_SECS, RECOVERY_CHECK_LABEL, RecoveryCheck, recovery_points,
 };
 use crate::resource::{Kind, NameError, Resource, ResourceSpec, validate_name};
 use crate::vm::Vm;
@@ -23,7 +25,7 @@ pub mod report;
 
 pub type RecoveryProof = Resource<RecoveryProofSpec, RecoveryProofStatus>;
 
-/// 회차가 만든 복구 시험에 다는 라벨(값은 일정 id)
+/// 회차가 만든 복구 시험에 다는 라벨(값은 `<일정 id>/<회차>`)
 pub const RECOVERY_PROOF_LABEL: &str = "orbivisor.io/recovery-proof";
 
 pub const MAX_PER_RUN: u32 = 100;
@@ -34,6 +36,8 @@ pub const DEFAULT_AGE_DAYS: u32 = 30;
 pub const WINDOW_SECS: u64 = 6 * 3600;
 
 const DAY: u64 = 86_400;
+/// 상태에 남기는 까닭의 최대 바이트
+const MAX_DETAIL: usize = 500;
 
 /// 어디까지 확인하나
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,10 +207,14 @@ pub struct RecoveryProofStatus {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub proven: BTreeMap<Uuid, Proven>,
-    /// VM id → 마지막 시도(성공이든 아니든). 늘 실패하는 VM이 다른 VM의 차례를 막지 않게 한다.
+    /// VM id → 마지막 시도의 결과(건너뛴 것은 뺀다). 늘 실패하는 VM이 다른 VM의 차례를 막지 않게 한다.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
-    pub tried: BTreeMap<Uuid, u64>,
+    pub last: BTreeMap<Uuid, ProofOutcome>,
+    /// 다음 회차가 차례와 상관없이 시험할 VM(사람이 청한 것). 비면 차례대로 고른다.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub wanted: Vec<Uuid>,
 }
 
 /// 증명된 VM
@@ -294,20 +302,48 @@ pub enum ProofResult {
     Failed,
     /// 믿을 백업이 없음
     NoPoint,
-    /// 회차 시간이 모자라 시험하지 못함
+    /// 시험하지 못함(회차 시간·풀의 여유가 모자람, 일정을 끔). 다음 회차의 처음이다.
     Skipped,
 }
 
-/// 회차에 시험할 VM을 고른다: 마지막 시도가 오래된 것부터(한 적 없는 것이 먼저, 같으면 이름) `per_run`대.
-pub fn choose(
-    spec: &RecoveryProofSpec,
-    status: &RecoveryProofStatus,
-    vms: &[Vm],
-    backups: &[Backup],
-    now: u64,
-) -> Vec<ProofItem> {
-    let mut mine: Vec<&Vm> = vms.iter().filter(|vm| spec.vms.matches(vm)).collect();
-    mine.sort_by_key(|vm| (status.tried.get(&vm.id).copied().unwrap_or(0), &vm.name));
+impl ProofOutcome {
+    /// 켜 보지 못하고 정한 결과
+    pub fn unchecked(result: ProofResult, now: u64, detail: impl Into<String>) -> Self {
+        Self {
+            result,
+            at: now,
+            level: None,
+            secs: None,
+            slow: false,
+            detail: detail.into(),
+        }
+    }
+}
+
+impl RecoveryProof {
+    /// 이 일정이 맡는 VM인지. 템플릿과 복구 시험·DR 시험이 잠깐 만든 VM은 뺀다.
+    pub fn covers(&self, vm: &Vm) -> bool {
+        self.spec.vms.matches(vm)
+            && !vm.spec.template
+            && ![RECOVERY_CHECK_LABEL, DR_TEST_LABEL]
+                .iter()
+                .any(|l| vm.labels.contains_key(*l))
+    }
+
+    /// 회차 `number`의 복구 시험에 다는 라벨 값
+    pub fn label(&self, number: u64) -> String {
+        format!("{}/{number}", self.id)
+    }
+}
+
+/// 회차에 시험할 VM을 고른다: 마지막 시도가 오래된 것부터(한 적 없는 것이 먼저, 같으면 이름) `per_run`대. 사람이 청한 VM이
+/// 있으면 그것만.
+pub fn choose(proof: &RecoveryProof, vms: &[Vm], backups: &[Backup], now: u64) -> Vec<ProofItem> {
+    let (spec, status) = (&proof.spec, &proof.status);
+    let mut mine: Vec<&Vm> = (vms.iter().filter(|vm| proof.covers(vm)))
+        .filter(|vm| status.wanted.is_empty() || status.wanted.contains(&vm.id))
+        .collect();
+    mine.sort_by_key(|vm| (status.last.get(&vm.id).map_or(0, |o| o.at), &vm.name));
     mine.truncate(spec.per_run as usize);
     mine.into_iter()
         .map(|vm| {
@@ -316,13 +352,8 @@ pub fn choose(
                 .points
                 .iter()
                 .find(|p| Some(p.backup) == found.recommended);
-            let none = |detail: String| ProofOutcome {
-                result: ProofResult::NoPoint,
-                at: now,
-                level: None,
-                secs: None,
-                slow: false,
-                detail,
+            let none = |detail: String| {
+                ProofOutcome::unchecked(ProofResult::NoPoint, now, clip(&detail, MAX_DETAIL))
             };
             let outcome = match (point, found.points.first()) {
                 (Some(_), _) => None,
@@ -353,7 +384,7 @@ pub fn overdue<'a>(proof: &RecoveryProof, vms: &'a [Vm], now: u64) -> Vec<&'a Vm
     let since = now.saturating_sub(u64::from(proof.spec.max_age_days) * DAY);
     let mut late: Vec<&Vm> = vms
         .iter()
-        .filter(|vm| proof.spec.vms.matches(vm))
+        .filter(|vm| proof.covers(vm))
         .filter(|vm| match proof.status.proven.get(&vm.id) {
             Some(p) => p.at < since,
             None => created_at(vm.id).is_some_and(|at| at < since),
@@ -417,18 +448,14 @@ pub fn plan(proof: &RecoveryProof, obs: &ProofObservation) -> ProofAction {
     };
     let undecided = |result, detail: &str| ProofAction::Record {
         index,
-        outcome: ProofOutcome {
-            result,
-            at: now,
-            level: None,
-            secs: None,
-            slow: false,
-            detail: detail.into(),
-        },
+        outcome: ProofOutcome::unchecked(result, now, detail),
     };
     let Some(check) = item.check else {
         if now >= run.started_at + WINDOW_SECS {
             return undecided(ProofResult::Skipped, "the run took longer than 6 hours");
+        }
+        if !spec.enabled {
+            return undecided(ProofResult::Skipped, "the schedule was turned off");
         }
         return match obs.busy {
             true => ProofAction::Wait,
@@ -465,11 +492,24 @@ fn judged(spec: &RecoveryProofSpec, check: &RecoveryCheck, now: u64) -> ProofOut
         level,
         secs,
         slow: passed && spec.target_rto_secs.is_some_and(|max| secs > Some(max)),
-        detail: attempt.map_or_else(String::new, |a| a.detail.clone()),
+        detail: attempt.map_or_else(String::new, |a| clip(&a.detail, MAX_DETAIL)),
     }
 }
 
 impl RecoveryProofStatus {
+    /// 고른 VM들로 회차를 시작한다. 켜 볼 백업이 없는 VM은 결과를 곧바로 남긴다.
+    pub fn begin(&mut self, items: Vec<ProofItem>, now: u64) {
+        let decided = (items.iter()).filter_map(|i| Some((i.vm, i.outcome.clone()?)));
+        self.last.extend(decided);
+        self.run = Some(ProofRun {
+            number: self.runs + 1,
+            started_at: now,
+            items,
+        });
+        self.wanted.clear();
+        self.next_run = None;
+    }
+
     /// `items[index]`의 결과를 적고 VM의 마지막 시도·증명을 고친다.
     pub fn record(&mut self, index: usize, outcome: ProofOutcome) {
         let Some(item) = self.run.as_mut().and_then(|r| r.items.get_mut(index)) else {
@@ -488,7 +528,7 @@ impl RecoveryProofStatus {
         }
         // 건너뛴 VM은 다음 회차의 처음이다.
         if outcome.result != ProofResult::Skipped {
-            self.tried.insert(item.vm, outcome.at);
+            self.last.insert(item.vm, outcome.clone());
         }
         item.outcome = Some(outcome);
     }
@@ -496,7 +536,7 @@ impl RecoveryProofStatus {
     /// 없어진 VM의 기록을 지운다.
     pub fn forget(&mut self, exists: impl Fn(Uuid) -> bool) {
         self.proven.retain(|id, _| exists(*id));
-        self.tried.retain(|id, _| exists(*id));
+        self.last.retain(|id, _| exists(*id));
     }
 }
 

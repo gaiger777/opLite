@@ -153,6 +153,12 @@ impl SignedReport {
         serde_json::from_slice(bytes).map_err(|e| ReportError::Malformed(e.to_string()))
     }
 
+    /// 본문의 SHA-256(확인하지 않음)
+    pub fn hash(&self) -> Option<String> {
+        let bytes = BASE64.decode(self.payload.as_bytes()).ok()?;
+        Some(sha256_hex(&bytes))
+    }
+
     /// 서명과 인증서를 확인하고 본문을 연다. `ca`가 없으면 보고서 안의 CA로 확인한다. 그때는 다른 클러스터가 새로 만든 보고서를
     /// 가려내지 못하므로 부르는 쪽이 CA의 지문을 사람에게 보여야 한다.
     pub fn open(&self, ca: Option<&str>) -> Result<OpenReport, ReportError> {

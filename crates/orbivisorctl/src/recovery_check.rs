@@ -27,6 +27,8 @@ pub(crate) enum WaitFor {
     Running,
     /// 추가로 게스트 에이전트가 응답함
     Agent,
+    /// 게스트 에이전트가 응답하고 게스트의 앱 상태 검사가 모두 통과함(검사가 없으면 에이전트까지)
+    App,
     /// 추가로 게스트가 전역 주소를 보고함
     Ip,
 }
@@ -36,6 +38,7 @@ impl WaitFor {
         match self {
             Self::Running => "running",
             Self::Agent => "agent",
+            Self::App => "app",
             Self::Ip => "ip",
         }
     }
@@ -288,6 +291,7 @@ fn resting(c: &Value) -> bool {
 fn wait_word(w: &Value) -> &'static str {
     match w.as_str() {
         Some("agent") => "guest agent",
+        Some("app") => "app health checks",
         Some("ip") => "address",
         _ => "running",
     }

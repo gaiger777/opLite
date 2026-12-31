@@ -392,12 +392,17 @@ pub async fn hooks(session: &mut Session) -> Result<Hooks, QgaError> {
 /// 없는 글이므로 보이는 ASCII만 남겨 자르고, 검사의 출력은 비밀이 섞일 수 있어 버린다.
 ///
 /// 검사 모두의 시간 제한을 알리지 않는 옛 에이전트는 검사마다 30초를 쓰며 그동안 답하지 못해 멈춘 게스트로 보이므로 부르지 않는다.
+/// 이 에이전트와 명령을 모르는 배포판 에이전트도 돌릴 검사가 없는 것(None)이다.
 pub async fn health(session: &mut Session) -> Result<Option<Vec<String>>, QgaError> {
-    let hello = session
+    let hello = match session
         .execute("orbivisor-hello", None, AGENT_TIMEOUT)
-        .await?;
+        .await
+    {
+        Err(QgaError::Command { class, .. }) if class == "CommandNotFound" => return Ok(None),
+        hello => hello?,
+    };
     if hello["health_secs"].as_u64().is_none() {
-        return Err(QgaError::BadReply("orbivisor-hello (old agent)".into()));
+        return Ok(None);
     }
     let answer = session
         .execute("orbivisor-health", None, HEALTH_TIMEOUT)
