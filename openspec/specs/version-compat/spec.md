@@ -1,6 +1,6 @@
 # version-compat
 
-> 기준 main `439f0bb0` (2026-12-31) · 도메인 cluster · 계보 계획 32, 74, 79, 88, 177, 179, 178, 182, 183, 184, 186, 185, 187, 188, 189, 190, 192, 193, 194, 199 · 안내서 `docs/guide/patching.md#스키마-판-규칙`
+> 기준 main `1100a375` (2026-12-31) · 도메인 cluster · 계보 계획 32, 74, 79, 88, 177, 179, 178, 182, 183, 184, 186, 185, 187, 188, 189, 190, 192, 193, 194, 199, 200 · 안내서 `docs/guide/patching.md#스키마-판-규칙`
 
 ## Purpose
 
@@ -111,6 +111,12 @@ API(합류의 거절, 이 빌드의 판으로 막기, 원격 요약의 가장 �
 
 API는 클러스터 전체를 보는 공통 기능 검사로 막는 요청에서 그 기능을 `features`에 적지 않은 노드가 위트니스와 오프라인 노드를 포함해 하나라도 있으면
 409 `cluster_upgrading`으로 거절하고, 메시지에 그 노드의 이름을 이름 순으로 적어야 한다(SHALL).
+
+#### Scenario: 역할별 메뉴를 지원하지 않는 노드가 남았다
+
+- **WHEN** 순차 업그레이드 중 새 노드가 `role-menus`를 알리지만 아직 이 기능을 모르는 노드가 있다
+- **THEN** 새 노드의 `PATCH /settings`에서 `hidden_menus`를 쓰면 409 `cluster_upgrading`으로 거절한다. 판 문자열이 같아도 기능 목록을 확인한다
+- **AND** 숨김 설정이 없으면 이 필드를 기록하지 않는다. 기존 데이터 형식 번호 1을 유지하면서 기능 공지로 쓰기를 제어한다
 
 #### Scenario: 공유 폴더와 OS 패치의 두 독립 기능
 
@@ -374,7 +380,7 @@ VM 만들기·지우기를 받아야 한다(SHALL).
 | 노드는 등록할 때 판과 아는 기능을 알린다 | `crates/orbivisord/src/bootstrap.rs::register_node` `crates/orbivisord/src/bootstrap.rs::register_witness` `crates/orbivisor-types/src/node.rs::FEATURES` | `crates/orbivisord/src/bootstrap.rs::registration_records_the_build_version` `crates/orbivisord/src/bootstrap.rs::witness_registration_records_only_the_role_and_architecture` | 시험 |
 | 노드의 형편에 달린 기능은 그 노드만 알린다 | `crates/orbivisord/src/bootstrap.rs::feature_list` `crates/orbivisord/src/bootstrap.rs::node_features` | `crates/orbivisord/src/bootstrap.rs::the_layout_feature_follows_the_node_layout` `crates/orbivisord/src/bootstrap.rs::kernel_dhcp_is_announced_on_linux_only` | 시험 |
 | 지워진 기능 표시를 되살린다 | `crates/orbivisord/src/bootstrap.rs::refresh_features` `crates/orbivisord/src/member.rs::BRIDGE_REFRESH` | `crates/orbivisord/src/bootstrap.rs::refresh_restores_features_erased_by_an_old_leader` | 시험 |
-| 새 기능은 모든 노드가 알릴 때만 받는다 | `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/cluster.rs::missing_feature` `crates/orbivisor-api/src/cluster.rs::lacking_feature` `crates/orbivisor-types/src/node.rs::all_have` `crates/orbivisor-types/src/node.rs::LB_METRICS` `crates/orbivisor-api/src/load_balancers/metrics.rs::ask` `crates/orbivisor-api/src/alerts/mod.rs::check_rule` `crates/orbivisor-api/src/alerts/mod.rs::create_sdn_default_rules` `crates/orbivisor-api/src/settings.rs::check_storage_balance` `crates/orbivisor-api/src/san.rs::grow_volume_group` `crates/orbivisor-api/src/volumes.rs::reclaim_volume` `crates/orbivisor-types/src/node.rs::SAML_SCIM` `crates/orbivisor-api/src/realms.rs::require_role_features` `crates/orbivisor-api/src/scim_tokens.rs::create_scim_token` `crates/orbivisor-types/src/node.rs::CEPH_FS` `crates/orbivisor-api/src/resources.rs::create_pool` `crates/orbivisor-types/src/node.rs::SHARED_FOLDERS` `crates/orbivisor-types/src/node.rs::OS_PATCHING` | `crates/orbivisor-api/tests/drain.rs::drain_needs_every_node_to_support_it` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` `crates/orbivisor-types/src/node.rs::status_features_round_trip_and_are_omitted_when_empty` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade` `crates/orbivisor-api/tests/scim.rs::tokens_open_only_the_scim_paths_of_their_realm` `crates/orbivisor-api/tests/saml_login.rs::realms_are_checked_and_show_what_to_register` `crates/orbivisord/src/bootstrap.rs::registration_records_the_build_version` `crates/orbivisor-api/tests/pools.rs::cephfs_pools_are_always_shared` | 시험 |
+| 새 기능은 모든 노드가 알릴 때만 받는다 | `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/cluster.rs::missing_feature` `crates/orbivisor-api/src/cluster.rs::lacking_feature` `crates/orbivisor-types/src/node.rs::all_have` `crates/orbivisor-types/src/node.rs::LB_METRICS` `crates/orbivisor-api/src/load_balancers/metrics.rs::ask` `crates/orbivisor-api/src/alerts/mod.rs::check_rule` `crates/orbivisor-api/src/alerts/mod.rs::create_sdn_default_rules` `crates/orbivisor-api/src/settings.rs::check_storage_balance` `crates/orbivisor-api/src/san.rs::grow_volume_group` `crates/orbivisor-api/src/volumes.rs::reclaim_volume` `crates/orbivisor-types/src/node.rs::SAML_SCIM` `crates/orbivisor-api/src/realms.rs::require_role_features` `crates/orbivisor-api/src/scim_tokens.rs::create_scim_token` `crates/orbivisor-types/src/node.rs::CEPH_FS` `crates/orbivisor-api/src/resources.rs::create_pool` `crates/orbivisor-types/src/node.rs::SHARED_FOLDERS` `crates/orbivisor-types/src/node.rs::OS_PATCHING` `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-types/src/node.rs::ROLE_MENUS` `crates/orbivisord/src/bootstrap.rs` `crates/orbivisord/src/data-format.txt` | `crates/orbivisor-api/tests/drain.rs::drain_needs_every_node_to_support_it` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` `crates/orbivisor-types/src/node.rs::status_features_round_trip_and_are_omitted_when_empty` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade` `crates/orbivisor-api/tests/scim.rs::tokens_open_only_the_scim_paths_of_their_realm` `crates/orbivisor-api/tests/saml_login.rs::realms_are_checked_and_show_what_to_register` `crates/orbivisord/src/bootstrap.rs::registration_records_the_build_version` `crates/orbivisor-api/tests/pools.rs::cephfs_pools_are_always_shared` `crates/orbivisor-api/tests/settings.rs::hidden_menus_are_checked_admin_only_and_wait_for_the_feature` | 시험 |
 | 기능으로 막을 때는 판을 보지 않는다 | `crates/orbivisor-api/src/cluster.rs::require_feature` | `crates/orbivisor-api/tests/drain.rs::drain_needs_every_node_to_support_it` | 시험 |
 | 기능 이름이 없는 새 칸은 이 빌드보다 낮은 노드가 없을 때만 쓴다 | `crates/orbivisor-api/src/cluster.rs::require_current` `crates/orbivisor-api/src/cluster.rs::upgrading` | `crates/orbivisor-api/tests/subscription.rs::subscription_waits_until_every_node_runs_this_build` `crates/orbivisor-api/tests/telemetry.rs::telemetry_waits_until_every_node_runs_this_build` | 시험 |
 | 판의 유무로 막을 때는 판을 적지 않은 노드만 본다 | `crates/orbivisor-api/src/cluster.rs::require_upgraded` `crates/orbivisor-api/src/updates.rs::refresh_updates` `crates/orbivisor-api/src/updates.rs::upgrade_node` `crates/orbivisor-api/src/settings.rs::patch_settings` | `crates/orbivisor-api/tests/settings.rs::settings_wait_until_every_node_is_upgraded` `crates/orbivisor-api/tests/telemetry.rs::telemetry_waits_until_every_node_runs_this_build` | 시험 |
@@ -390,6 +396,8 @@ VM 만들기·지우기를 받아야 한다(SHALL).
 | USB와 메모리 회수의 전환 조건 | `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-api/src/usb.rs::check` `crates/orbivisor-api/src/alerts/mod.rs::check_rule` | — | 코드 |
 
 ## 확인 메모
+
+- **1100a375 대조** — 역할별 메뉴 지원을 알리지 않은 노드가 있을 때의 거절 조건을 대조했다. 혼합 판 시험에서 role-menus가 새 기능으로 감지됐고 이전 빌드가 남아 있을 때 409를 확인했다.
 
 - **439f0bb0 대조** — 노드에 등록하는 두 기능과 저장 형식 번호를 대조했다. 혼용 시험은 구버전과 새 빌드의 기능 차이에 따라 거절을 검사한다. 실제 운영 클러스터의 전환은 미확인이다.
 

@@ -1,6 +1,6 @@
 # user-preferences
 
-> 기준 main `79184548` (2026-12-27) · 도메인 web · 계보 계획 161 · 안내서 `docs/guide/web-ui.md#내-화면-설정`
+> 기준 main `1100a375` (2026-12-31) · 도메인 web · 계보 계획 161, 200 · 안내서 `docs/guide/web-ui.md#내-화면-설정`
 
 ## Purpose
 
@@ -165,6 +165,12 @@ API는 사용자를 지울 때 그 설정도 삭제하고 남아 있는 주인 �
 
 웹은 이름이나 값의 개별 상한을 넘은 항목을 건너뛰고 여러 항목의 전송이 `preferences_too_large`로 실패하면 이름별로 나누어 보내야 한다(SHALL).
 
+#### Scenario: 서랍 폭과 설명 표시의 소유자를 구분한다
+
+- **WHEN** 로그인한 사용자가 도우미, 알림 센터, 작업 상세의 폭을 바꾸거나 설명 표시를 전환한다
+- **THEN** 브라우저의 사용자별 키에서 사용자 접두어를 뗀 `sheet.assistant`, `sheet.center`, `sheet.task`를 동기화한다. 폭을 초기화하면 해당 값만 지운다
+- **AND** `guides`는 공용 사본이지만 다른 사용자의 값이 넘어가지 않게 소유자를 확인한다. 화면 안내와 사용자 메뉴가 같은 변경을 구독한다
+
 #### Scenario: 큰 항목 하나와 테마
 
 - **WHEN** 두 항목의 전송이 400 `preferences_too_large`로 실패하고 개별 전송에서 테마만 성공한다
@@ -214,10 +220,12 @@ API는 사용자를 지울 때 그 설정도 삭제하고 남아 있는 주인 �
 | 처음 동기화할 때만 기존 사본을 가져온다 | `web/src/auth/AuthProvider.tsx::loadMe` `web/src/lib/prefsSync.ts::applyPrefs` `web/src/lib/prefsSync.ts::merge` | `web/src/lib/prefsSync.test.ts` | 시험 |
 | 다른 계정의 사본을 보호한다 | `web/src/lib/prefsSync.ts::applyPrefs` `web/src/lib/prefsSync.ts::send` | `web/src/lib/prefsSync.test.ts` | 시험 |
 | 미전송 변경은 서버가 그대로일 때 재시도한다 | `web/src/lib/prefsSync.ts::fetchPrefs` `web/src/lib/prefsSync.ts::applyPrefs` `web/src/lib/prefsSync.ts::merge` `web/src/lib/prefsSync.ts::settle` | `web/src/lib/prefsSync.test.ts` | 시험 |
-| 전송할 수 있는 변경만 묶어 보낸다 | `web/src/lib/prefsSync.ts::send` `web/src/lib/prefsSync.ts::fits` `web/src/lib/prefsSync.ts::flushPrefs` `web/src/lib/prefsSync.ts::settle` | `web/src/lib/prefsSync.test.ts` | 시험 |
+| 전송할 수 있는 변경만 묶어 보낸다 | `web/src/lib/prefsSync.ts::send` `web/src/lib/prefsSync.ts::fits` `web/src/lib/prefsSync.ts::flushPrefs` `web/src/lib/prefsSync.ts::settle` `web/src/components/ResizableSheet.tsx::ResizableSheetContent` `web/src/components/ResizableSheet.tsx::Edge` `web/src/lib/guides.ts::useGuides` `web/src/lib/prefsSync.ts` | `web/src/lib/prefsSync.test.ts` `web/src/components/ResizableSheet.test.tsx` `web/src/lib/guides.test.tsx` | 시험 |
 | 전송 시점을 제한한다 | `web/src/lib/prefsSync.ts::schedule` `web/src/lib/prefsSync.ts::flushPrefs` `web/src/lib/prefsSync.ts::send` `web/src/lib/prefsSync.ts::fetchPrefs` `web/src/auth/AuthProvider.tsx::logout` `web/src/lib/prefsSync.ts::settle` | — | 코드 |
 
 ## 확인 메모
+
+- **1100a375 대조** — 서랍 폭과 설명 표시의 저장 키 및 동기화 조건을 대조했다. 서랍을 다른 장치에서 다시 여는 과정은 확인하지 않았다.
 
 - **계보** — 계획 161로 브라우저의 화면 설정을 사용자별 클러스터 리소스와 동기화한다.
 - **문서와 코드의 차이** — 안내서의 ‘내 화면 설정’에서 추가 차이를 찾지 못했다.

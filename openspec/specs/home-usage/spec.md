@@ -1,12 +1,11 @@
 # home-usage
 
-> 기준 main `a4202cbb` (2026-12-30) · 도메인 web · 계보 계획 80, 85, 86, 147, 161, 177 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`
+> 기준 main `1100a375` (2026-12-31) · 도메인 web · 계보 계획 80, 85, 86, 147, 161, 177 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`
 
 ## Purpose
 
 홈(`/`)의 두 위젯이 클러스터의 자원을 얼마나 나눠 주었고 지금 얼마나 쓰는지 보인다. 자원 줄은 CPU·메모리·스토리지·네트워크를 카드 하나씩으로, VM별 사용량은
-많이 쓰는 VM을 전체나 노드별로 보인다. 할당은 숫자로, 지금 쓰는 양은 막대와 차트로 나누어 운영자가 둘을 헷갈리지 않게 한다. 값은 서버가 센 것이고, 이 스펙은 홈이
-그것을 무엇으로 세어 어떻게 보이는지를 다룬다.
+많이 쓰는 VM을 전체나 노드별로 보인다. 할당은 숫자로, 지금 쓰는 양은 막대와 차트로 나누어 운영자가 둘을 헷갈리지 않게 한다. 이 스펙은 서버에서 받은 값과 홈이 노드별 표본을 모아 계산한 값을 어떻게 표시하는지 다룬다.
 
 ## Requirements
 
@@ -399,7 +398,7 @@
 
 ### Requirement: 큰 차트는 카드와 같은 기간과 자료를 그린다
 
-웹의 자원 카드는 제목을 누르면 그 자원의 큰 차트를 대화상자로 열고, 카드와 한 기간을 함께 쓰며 같은 원자료로 각 계열을 그리고, 닫으면 누른 제목으로 초점을 돌려야 한다(SHALL).
+웹의 자원 카드는 제목을 누르면 카드와 같은 기간과 원자료를 쓰는 큰 차트를 대화상자로 열고, 자료가 있으면 자원별 산출 방법과 노드별 값을 함께 보이며, 닫으면 누른 제목으로 초점을 돌려야 한다(SHALL).
 
 #### Scenario: 큰 차트에서 기간을 바꾼다
 
@@ -414,6 +413,33 @@
 - **THEN** 받기 3 MiB/s와 보내기 2 MiB/s가 각각 한 계열로 보인다
 - **AND** 디스크는 읽기와 쓰기, 메모리는 사용과 전체를 따로 그린다
 
+#### Scenario: 메모리 차트의 산출 방법을 확인한다
+
+- **GIVEN** 1시간 차트의 끝 묶음에서 모든 온라인 일반 노드가 세 눈금 모두에 응답했다. 사용량은 8 GiB, 전체는 16 GiB다
+- **WHEN** 메모리 카드 제목을 누른다
+- **THEN** 대화상자는 기간과 지표 이름을 쓰고, 차트 아래에 측정 대상, 노드와 클러스터의 계산식, 점 하나의 간격, 현재·평균·최대와 카드 숫자의 의미를 안내한다
+- **AND** 노드의 사용량은 `MemTotal`에서 `MemAvailable`을 뺀 값이고 5초 표본 세 개를 15초로 묶는다고 안내한다. 노드별 현재 값 표에는 사용량과 전체를 따로 더한 8 GiB와 16 GiB가 나온다
+
+#### Scenario: 한 시간의 노드별 CPU를 계산한다
+
+- **GIVEN** 온라인인 일반 노드 세 대의 논리 코어 수가 8, 24, 64이고 같은 끝 묶음에서 각각 CPU 사용률이 10%, 30%, 모름이다
+- **WHEN** 1시간 CPU 차트의 노드별 현재 값 표를 본다
+- **THEN** 사용 중인 코어를 0.80, 7.20, "—"로 적고 마지막 노드의 논리 코어 64개는 그 행에만 보인다
+- **AND** 클러스터 행은 값을 아는 두 노드의 사용 중인 코어 8.00개를 논리 코어 32개로 나눈 25%를 표시한다
+
+#### Scenario: 기록에서 노드 일부만 돌아온다
+
+- **GIVEN** 1주 네트워크 차트의 `GET /metrics/cluster` 응답이 `step_ms=5400000`, `node_count=30`이고 `nodes`에는 평균 CPU 사용률 상위 20대가 있다
+- **WHEN** 산출 방법을 확인한다
+- **THEN** 점 하나가 1.5시간 평균임을 안내하고 노드별 평균 표에는 응답의 `avg`에서 수신과 송신을 각 열로 표시한다
+- **AND** 30대를 집계하고 그중 20대만 표시한다고 알리며 클러스터 합계 행은 생략한다. 모든 노드 행이 있으면 합계를 보이고 기록이 없는 구간에 따라 차트 평균과 다를 수 있음을 알린다
+
+#### Scenario: 아직 계열이나 노드별 값이 없다
+
+- **WHEN** 창 높이가 1,000px일 때 큰 차트를 열었지만 아직 계열을 받지 못했다
+- **THEN** 차트 높이를 400px로 지정하고 산출 방법은 표시하지 않는다. 높이는 창 높이의 40%를 220~560px 안에서 반올림해 정한다
+- **AND** 계열은 있지만 노드 행이 없으면 산출 방법만 표시하고 노드별 표는 생략한다
+
 #### Scenario: 닫는다
 
 - **WHEN** Esc로 닫는다
@@ -421,13 +447,13 @@
 
 ### Requirement: 큰 차트의 지금 값에는 시간 제한이 있다
 
-웹의 큰 차트는 계열별로 끝 두 칸에서 찾은 최근 값이 현재 시각에서 세 칸 간격 이내일 때만 지금 값으로 보여야 한다(SHALL).
+웹의 큰 차트 머리 통계는 계열별로 끝 두 칸에서 찾은 최근 값이 현재 시각에서 세 칸 간격 이내일 때만 지금 값으로 보여야 한다(SHALL).
 
 #### Scenario: 한 칸 전 값만 있다
 
 - **GIVEN** 간격이 15초이고 끝 두 칸이 37과 빈 값이다
-- **WHEN** 37을 기록한 뒤 45초가 지났다
-- **THEN** 지금 값은 37이고 45초를 넘기면 "—"다. 끝 두 칸이 모두 비면 그 앞 값도 쓰지 않는다
+- **WHEN** 37이 있는 칸의 시작과 화면의 판정 시각 사이가 45초다
+- **THEN** 지금 값은 37이고 판정 시각이 45초를 넘기면 "—"다. 판정에는 `useNow(30_000)`의 시각을 쓴다. 끝 두 칸이 모두 비면 그 앞 값도 쓰지 않는다
 
 #### Scenario: 메모리 통계를 펼친다
 
@@ -771,7 +797,7 @@
 | 넣지 못한 노드를 이름으로 적는다 | `web/src/dashboard/ResourcesWidget.tsx::ResourcesWidget` `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget` | `web/src/dashboard/ClusterDashboard.test.tsx` | 시험 |
 | 나아가지 않는 1시간 선은 갱신 멈춤이라 한다 | `web/src/dashboard/ResourcesWidget.tsx::isLiveFresh` `web/src/dashboard/ResourcesWidget.tsx::LIVE_STALE_MS` `web/src/dashboard/ChartRange.tsx::RefreshNote` `web/src/api/queryClient.ts::createQueryClient` | `web/src/dashboard/ClusterDashboard.test.tsx` | 시험 |
 | 기간은 차트마다 고르고 사용자별로 기억한다 | `web/src/dashboard/usage.ts::useChartRange` `web/src/dashboard/usage.ts::readChartRange` `web/src/dashboard/usage.ts::homeRangeOf` `web/src/dashboard/usage.ts::useVmTrendHistory` `web/src/charts/metrics.ts::useClusterHistory` `web/src/dashboard/ChartRange.tsx::ChartRange` `web/src/dashboard/VmUsageWidget.tsx::nowOf` `web/src/dashboard/usage.ts::lastValue` `web/src/lib/prefsSync.ts::merge` | `web/src/dashboard/ClusterDashboard.test.tsx` `web/src/dashboard/Home.test.tsx` `web/src/dashboard/usage.test.ts` | 시험 |
-| 큰 차트는 카드와 같은 기간과 자료를 그린다 | `web/src/dashboard/ResourcesWidget.tsx::BigChart` `web/src/dashboard/usage.ts::liveSeries` `web/src/charts/metrics.ts::pointTimes` | `web/src/dashboard/ClusterDashboard.test.tsx` `web/src/dashboard/usage.test.ts` | 시험 |
+| 큰 차트는 카드와 같은 기간과 자료를 그린다 | `web/src/dashboard/ResourcesWidget.tsx::BigChart` `web/src/dashboard/ChartBasis.tsx::ChartBasis` `web/src/dashboard/ChartBasis.tsx::Parts` `web/src/dashboard/usage.ts::livePart` `web/src/dashboard/usage.ts::liveSeries` `web/src/charts/metrics.ts::pointTimes` `web/src/i18n/ko.json` `crates/orbivisor-api/src/metrics_history.rs::merge_digest` | `web/src/dashboard/ClusterDashboard.test.tsx` `web/src/dashboard/ChartBasis.test.tsx` `web/src/dashboard/usage.test.ts` `crates/orbivisor-api/src/metrics_history.rs::more_than_twenty_nodes_keep_the_busiest_rows` | 시험 |
 | 오버커밋 한도가 꺼진 클러스터에는 켜기를 한 줄로 권한다 | `web/src/dashboard/OvercommitNudge.tsx::OvercommitNudge` `web/src/overcommit/model.ts::useNudge` `web/src/settings/OvercommitSection.tsx::OvercommitSection` | `web/src/dashboard/ClusterDashboard.test.tsx` | 시험 (실기 미확인) |
 | 전체 보기는 고른 자원을 많이 쓰는 VM 여덟을 보인다 | `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget` `web/src/dashboard/VmUsageWidget.tsx::LIST_SORT` | `web/src/dashboard/Home.test.tsx` | 시험 |
 | 노드별 보기는 VM이 없는 노드까지 노드마다 묶는다 | `web/src/dashboard/VmUsageWidget.tsx::groupByNode` `web/src/dashboard/VmUsageWidget.tsx::hostsOf` `web/src/dashboard/VmUsageWidget.tsx::countsText` `web/src/dashboard/VmUsageWidget.tsx::useView` `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget` `web/src/dashboard/usage.ts::fetchVmUsage` | `web/src/dashboard/Home.test.tsx` `web/src/dashboard/vmUsageGroups.test.ts` `web/src/dashboard/usage.test.ts` | 시험 |
@@ -789,13 +815,17 @@
 
 ## 확인 메모
 
+- `Q-2053`은 마지막 메모리 표본의 시각보다 60초 뒤로 시계를 맞춰 재현했다. 큰 차트의 현재 값은 모두 —이지만 노드별 표의 합계는 8 GiB와 16 GiB였다. [재현 기록](../../reviews/1100a375/reproduction.md)
+
 [차이 대장](../../README.md#6-차이-대장) · `D-1343`~`D-1351`·`D-1414` · `Q-1875`~`Q-1896` · `Q-1960`·`Q-1961`
 
 - **계보**: 계획 80(80-5가 VM별 사용량과 실시간 홈), 85(빈 줄로 자리를 지키는 것과 큰 차트의 높이), 86(86-4 권유, 86-5 한도 줄), 147(덧붙임의 호스트 예약)과 오버커밋 설계 `docs/superpowers/specs/2026-12-03-overcommit-design.md`
   §3.3·§8에서 이 동작에 닿는 줄만 읽었다. 할당의 뜻(꺼진 VM까지)과 5초 선, 노드별 보기는 계획 문서가 아니라 커밋 `1290c858`·`27df5706`·`f9a035ca`·`c9eb32e7`·`0b6fbd0b`에서 정해졌다.
+- **확대 차트 근거** — `ff962ce4`에서 산출 방법을 추가했다. 1시간은 온라인 노드 중 위트니스를 뺀 각 노드에 대해 마지막 1분을 클러스터와 같은 5초 눈금으로 맞추고, 해당 노드 값만 남겨 15초로 묶은 뒤 마지막 칸을 읽는다. 긴 기간에는 `GET /metrics/cluster`의 노드별 평균을 쓴다. `web/src/components/tables.test.ts`에 추가된 항목은 공용 표를 직접 쓰는 위치만 확인한다.
 - **실기 미확인**: 계획 86은 완료 기준의 실험실 확인(설계 §8의 차례)이 남았다고 적었다. 그 차례에 "권유 보임"과 "대시보드 분모 바뀜"이 있어 두 요구사항에만 표시했다(대장 `U-1`). "초과" 꼬리표는 그 차례에 없어
   붙이지 않았다. 뒤의 `docs/superpowers/plans/2026-12-04-remaining-work.md`는 실험실에서 CPU ×4를 켜 두었다고만 적었고 화면을 확인했다는 글은 아니다.
 - **문서와 코드의 차이**:
+  - `docs/guide/web-ui.md` ‘홈과 첫 걸음’은 노드별 값과 그 합을 보인다고 요약한다. `crates/orbivisor-api/src/metrics_history.rs::merge_digest`는 시작 시각과 간격, 기록 층이 맞는 노드의 값을 합친 뒤 노드별 행은 20개까지만 돌려준다. `web/src/dashboard/ChartBasis.tsx::Parts`는 받은 행보다 `node_count`가 크면 합계를 생략한다.
   - `D-1414` — `LIVE_BRIDGE_SLOTS`의 주석을 양쪽 표본의 간격 12칸, 사이의 빈 눈금 최대 11개로 고쳤다. 보간 동작은 그대로다.
   - `docs/guide/web-ui.md` 홈과 첫 걸음 "VM별 사용량" — 노드마다 상위 3대다 — 노드 하나를 고르면 최대 8대다. `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget`
   - 같은 절 "VM별 사용량" — 둘째 줄에는 노드와 IP가 있다 — 노드별 보기에서 노드 이름은 머리에만 있다. `web/src/dashboard/VmUsageWidget.tsx::SubLine`
@@ -809,6 +839,7 @@
   - `docs/guide/capacity.md` 오버커밋의 "새 클러스터와 업그레이드한 클러스터" — 홈 용량 카드가 추천값을 넣고 미리 보기를 권한다 — 자원 줄 아래의 한 줄이고 설정으로 가는 링크만 있다. `web/src/dashboard/OvercommitNudge.tsx::OvercommitNudge`
 - **시험이 없는 시나리오**(저장소의 시험에서 개별 조건을 직접 확인하지 않는 경우):
   - "꺼진 VM의 보조 자리"에서 주와 보조의 정의량을 합쳐 카드에 반영하는 과정. 웹 시험은 `/capacity` 응답의 합을 정해 두고 화면을 확인한다.
+  - 큰 차트의 높이 상·하한, 계열·행이 없을 때의 구분, 위트니스·오프라인 제외와 한국어 설명은 코드로 대조했다. 서버 시험은 30대 중 20대만 반환하는 조건을, 화면 시험은 40대 중 1대만 받은 모의 응답에서 합계 행을 생략하는 동작을 확인한다. 이 조합을 실제 브라우저에서 확인하지 않았다.
   - 사라진 노드 ID가 남은 할당, 720개 창의 첫 묶음, 큰 차트의 자원별 계열, 8.5rem 경계와 게스트 OS 표시 조합은 코드로 확인했다.
   - 저장소 시험은 4칸·20칸 누락의 메모리 전체를 본다. 앞뒤 간격 12칸·13칸의 경계와 돌아오기 전의 합, CPU·디스크·네트워크 값 유지, 시각 차이 16초가 3칸인 경우는 별도 Vitest에서 확인했다. 저장소의 회귀 시험에는 포함되지 않는다.
   - 한 방향만 있는 기록, 기간 재선택과 로그인 시 덮어쓰기, 설정에서 권유 닫기, 노드 필터와 요약의 범위, 장기 기록 실패, 볼륨 측정 시각 누락, 옛 순위와 현재 목록의 차이는 코드로 확인했다.
@@ -829,6 +860,8 @@
   - 위젯의 배치와 권한에 따라 빼는 것, 클러스터 부하 차트·용량 여유 카드 — `home-dashboard`, 노드 카드·노드 자세히와 그 할당 글, 작은 차트의 그리기 — `home-nodes`, 상태 띠의 VM·저장소 타일 — `home-attention`
   - 권유가 여는 설정 카드 — `settings-ui`, "모두 보기"가 여는 목록의 사용 열 — `metrics`, 볼륨의 실제 사용을 재는 것 — `volumes`, 주소와 게스트 OS를 알아내는 것 — `guest-agent`
 - **남은 의문**(별도 표시가 없으면 코드로만 확인, 재현하지 않음):
+  - 결함 의심 — 1시간 차트의 끝 묶음 중간에 노드가 합류하면 노드별 표의 ‘클러스터’ 합계와 선의 차이가 반올림 범위를 넘는다. `web/src/dashboard/usage.ts::clusterLive`와 `smoothLive`는 각 눈금에서 먼저 노드들을 합친 뒤 평균하지만, `livePart`와 `web/src/dashboard/ChartBasis.tsx::Parts`는 노드마다 값이 있는 눈금만 평균한 뒤 합친다. 격리한 임시 Vitest에서 8코어 노드가 0·5·10초에 각각 1,000 MiB와 10%를, 24코어 노드가 10초에만 1,000 MiB와 30%를 보고했을 때 선은 1,333.33 MiB·15%, 표의 계산식은 2,000 MiB·25%였다. 계산 함수와 표의 합산식을 확인했고 화면은 실측하지 않았다.
+  - 결함 의심 — 큰 차트 머리의 ‘지금’과 표의 ‘노드별 현재 값’이 서로 다른 시점을 쓸 수 있다. `web/src/charts/MetricChart.tsx::nowValue`는 끝 두 칸과 세 칸 간격의 시간 상한을 보지만 `web/src/dashboard/ResourcesWidget.tsx::BigChart`는 시각을 확인하지 않고 마지막 칸만 읽는다. 1시간 차트의 마지막 칸이 45초보다 오래되면 머리에서 사라진 값이 표에 남을 수 있다.
   - 결함 의심: 카드와 큰 차트의 시각이 어긋난다. 지금 동작 — 카드에는 묶음의 마지막 시각을 쓰고 큰 차트에는 시작 시각을 쓴다. 의심하는 까닭 — 같은 사용 값의 시각이 최대 10초 차이 난다. 이번 증분의 임시 Vitest에서도 0·5·10·15·20초의 점을 모았을 때 카드의 10·20초가 큰 차트에서 0·15초로 계산됐다. 브라우저 표시는 미확인이다. 앵커 — `web/src/dashboard/usage.ts::smoothLive`, `web/src/dashboard/usage.ts::liveSeries`.
   - `Q-1960` — 스토리지 카드에서 VM 디스크의 실제 사용이 할당을 넘으면 한국어 도움말의 "할당의" 뒤에 "할당 초과"가 붙는다. 이번 [별도 시험](../../reviews/93aabc94/reproduction.md)에서 실제 3 GiB·할당 2 GiB로 [이전 테스트 환경](../../reviews/834cb920/README.md)의 중복이 “할당의 할당 초과”로 남는 것을 확인했다. 사용량 계측의 정확성은 이 문구로 판단할 수 없다. 앵커 — `web/src/dashboard/ResourcesWidget.tsx::ResourcesWidget`, `web/src/dashboard/ResourcesWidget.tsx::fillText`, `web/src/i18n/ko.json`의 `disk.vmUsedHint`와 `home.usedOverAlloc`.
   - `Q-1961` 결함 의심 — 별도 jsdom 시험에서 할당 2 GiB·사용 3 GiB를 각각 주면 홈 VM 표는 비율을 숨기고 휴대폰 VM 카드, 노드별 보기의 VM 디스크 합계와 VM 하드웨어 탭의 개별 볼륨에는 150 %가 남는다. 앞선 `0f8586d5` 시험은 2 GiB 사용 시 표의 100 %도 확인했다. 표시 비교로 사용량 측정의 정확성은 판단할 수 없다. 앵커 — `web/src/dashboard/VmUsageWidget.tsx::UsageCell`, `web/src/dashboard/VmUsageWidget.tsx::VmCard`, `web/src/dashboard/VmUsageWidget.tsx::HostDisk`, `web/src/vms/detail/HardwareTab.tsx::ActualUse`, `web/src/components/UsageMeter.tsx::percentText`.

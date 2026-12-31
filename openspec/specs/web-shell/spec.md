@@ -1,6 +1,6 @@
 # web-shell
 
-> 기준 main `f07d1b9c` (2026-12-31) · 도메인 web · 계보 계획 61, 77, 80, 85, 110, 116, 151, 161, 194, 198, 199, 200 · 안내서 `docs/guide/web-ui.md#메뉴사이드바`
+> 기준 main `1100a375` (2026-12-31) · 도메인 web · 계보 계획 61, 77, 80, 85, 110, 116, 151, 161, 194, 198, 199, 200 · 안내서 `docs/guide/web-ui.md#메뉴사이드바`
 
 ## Purpose
 
@@ -34,6 +34,18 @@
 
 웹은 사용자가 볼 수 있는 화면이 하나라도 있는 항목만 메뉴에 두어 그 항목의 보이는 첫 화면으로 잇고, 보이는 항목이 없는 묶음은 감춰야 한다(SHALL).
 
+#### Scenario: 기능 확인과 고정 탭
+
+- **WHEN** 관리자가 메뉴를 편집할 때 노드 조회 결과가 아직 없거나 빈 목록이다
+- **THEN** 결과가 아직 없으면 기능 확인만으로 편집을 막지 않는다. 빈 목록은 지원하지 않는 것으로 본다
+- **AND** 숨김은 사이드바와 팔레트의 이동 항목에 적용한다. 휴대폰의 고정 하단 탭은 그대로 둔다
+
+#### Scenario: 편집 중 서버 설정이 바뀐다
+
+- **WHEN** 편집을 시작하고 저장 전에 설정 조회 결과의 리비전이 7에서 8로 바뀐다
+- **THEN** 웹은 현재 조회한 8을 `If-Match`로 쓰지만 네 역할의 설정은 기존 초안에서 가져온다. 다른 역할에 새로 추가된 숨김 값도 빠질 수 있다
+- **AND** 이 판의 메뉴 목록에 없는 id는 초안을 만들 때 빠지므로 다른 역할만 수정해도 저장 본문에 실리지 않는다
+
 #### Scenario: 운영자
 
 - **WHEN** 루트에 감사 읽기나 클러스터 관리자 권한이 없는 `operator`가 메뉴를 본다
@@ -57,7 +69,7 @@
 
 - **WHEN** 관리자가 `/settings/menus`에서 조회자의 메뉴를 숨기고 저장한다
 - **THEN** `PATCH /settings`에 현재 리비전과 `hidden_menus` 전체 선택을 보낸다. 조회한 노드 중 `role-menus`를 지원하지 않는 노드가 있으면 편집을 막고 서버도 기능이 공통이 아니면 409로 거절한다
-- **AND** 모든 역할의 목록이 비어 있으면 설정을 비운다. 화면은 `cluster.admin`이 없는 사용자에게 관리자 전용 안내를 표시한다
+- **AND** 모든 역할의 목록이 비어 있으면 설정을 비운다. 화면 틀은 관리자 전용 주소의 접근 권한을 먼저 확인한다. 편집기도 `cluster.admin`을 검사한다.
 
 #### Scenario: 숨길 항목의 한계
 
@@ -252,7 +264,7 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 #### Scenario: 네트워크
 
 - **WHEN** `/floating-ips`를 연다
-- **THEN** 탭은 네트워크, 네트워크 구성도, 라우터, 유동 IP, 부하 분산, SDN 상태의 차례이고 유동 IP가 지금 탭이다
+- **THEN** 탭은 네트워크, 네트워크 구성도, 라우터, 유동 IP, 부하 분산, TLS 인증서, 포트 미러링, SDN 상태의 차례이고 유동 IP가 지금 탭이다
 - **AND** SDN 네트워크가 하나도 없어도 같다
 
 #### Scenario: 상세 화면
@@ -648,13 +660,14 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 
 #### Scenario: 설명을 감춘다
 
-- **WHEN** 설명 감추기를 고른다
+- **WHEN** 사용자 메뉴에서 설명 숨기기를 누른다
 - **THEN** 모든 화면의 소개 띠, "이 화면" 안내, 빈 화면의 그림이 사라지고 ⓘ는 남는다
+- **AND** 저장에 성공하면 같은 자리의 설명 표시로 다시 켤 수 있다
 
 #### Scenario: 저장소를 쓸 수 없다
 
 - **WHEN** 브라우저가 저장소를 막는다
-- **THEN** 처음 값으로 열리고 고른 것은 페이지를 새로 읽을 때까지만 이어진다
+- **THEN** 처음 값으로 열린다. 설명은 쓰기에 실패해도 화면에서 감춰지지만 단추는 저장소에서 읽은 켜짐 상태에 머물 수 있다
 
 #### Scenario: 운영체제의 밝기
 
@@ -778,7 +791,7 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 메뉴는 할 일 네 묶음과 아래에 고정된 관리로 나뉜다 | `web/src/layout/nav.ts::GROUPS` `web/src/layout/nav.ts::ADMIN_GROUP` `web/src/layout/Sidebar.tsx::NavTree` `web/src/layout/UserMenu.tsx::UserMenu` | `web/src/layout/AppLayout.test.tsx` `web/src/layout/nav.test.ts` | 시험 |
-| 메뉴는 볼 수 있는 화면만 잇는다 | `web/src/layout/nav.ts::pageVisible` `web/src/layout/nav.ts::visibleItems` `web/src/layout/nav.ts::visibleGroups` `web/src/layout/nav.ts::itemHome` `web/src/layout/menuGate.ts::useMenuGate` `web/src/layout/nav.ts::readsAudit` `web/src/activity/ActivityPage.tsx::ActivityPage` `web/src/auth/permissions.ts::perObject` `web/src/App.tsx` `web/src/roleMenus/RoleMenusPage.tsx::RoleMenusPage` `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-types/src/settings.rs::HiddenMenus::checked` | `web/src/layout/nav.test.ts` `web/src/layout/AppLayout.test.tsx` `web/src/roleMenus/RoleMenusPage.test.tsx` `crates/orbivisor-api/tests/settings.rs::hidden_menus_are_checked_admin_only_and_wait_for_the_feature` | 시험 |
+| 메뉴는 볼 수 있는 화면만 잇는다 | `web/src/layout/nav.ts::pageVisible` `web/src/layout/nav.ts::visibleItems` `web/src/layout/nav.ts::visibleGroups` `web/src/layout/nav.ts::itemHome` `web/src/layout/menuGate.ts::useMenuGate` `web/src/layout/nav.ts::readsAudit` `web/src/activity/ActivityPage.tsx::ActivityPage` `web/src/auth/permissions.ts::perObject` `web/src/App.tsx` `web/src/roleMenus/RoleMenusPage.tsx::RoleMenusPage` `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-types/src/settings.rs::HiddenMenus::checked` `web/src/roleMenus/RoleMenusPage.tsx::normal` `web/src/layout/menuGate.ts` `web/src/layout/AppLayout.tsx::PhoneTabBar` | `web/src/layout/nav.test.ts` `web/src/layout/AppLayout.test.tsx` `web/src/roleMenus/RoleMenusPage.test.tsx` `crates/orbivisor-api/tests/settings.rs::hidden_menus_are_checked_admin_only_and_wait_for_the_feature` | 시험 |
 | 클러스터에 없는 기능은 메뉴에서만 빠진다 | `web/src/layout/menuGate.ts::useMenuGate` `web/src/layout/nav.ts::visibleItems` `web/src/layout/PageTabs.tsx::areaTabs` | `web/src/usage/UsagePage.test.tsx` `web/src/kubernetes/chip.test.tsx` `web/src/routes.test.tsx` | 시험 |
 | 지금 항목은 주소에 맞는 가장 긴 앞부분으로 정한다 | `web/src/layout/nav.ts::placeOf` `web/src/layout/Sidebar.tsx::NavTree` `web/src/layout/Sidebar.tsx::RailNav` `web/src/layout/nav.ts::navOf` `web/src/layout/nav.ts::isCurrentItem` | `web/src/layout/nav.test.ts` `web/src/layout/AppLayout.test.tsx` | 시험 |
 | 메뉴는 보지 않은 경보와 실패를 점으로 알린다 | `web/src/layout/badges.ts::useNavBadges` `web/src/layout/badges.ts::recentFailures` `web/src/layout/badges.ts::unseenAlerts` `web/src/layout/badges.ts::markFailuresSeen` `web/src/layout/badges.ts::markAlertsSeen` `web/src/layout/Sidebar.tsx::BadgeCount` `web/src/layout/Sidebar.tsx::ItemLink` | `web/src/layout/AppLayout.test.tsx` | 시험 |
@@ -803,12 +816,14 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 | `g` 다음 키는 1초 안에 눌러야 옮겨 간다 | `web/src/lib/shortcuts.ts::createSequence` `web/src/lib/shortcuts.ts::SEQUENCE_MS` `web/src/layout/AppLayout.tsx::GO_TARGETS` | `web/src/lib/shortcuts.test.ts` `web/src/layout/HeaderTools.test.tsx` | 시험 |
 | 한 글자 단축키는 글을 쓰는 곳에서 받지 않는다 | `web/src/lib/shortcuts.ts::useShortcuts` `web/src/lib/shortcuts.ts::isTyping` `web/src/lib/shortcuts.ts::dialogOpen` `web/src/lib/shortcuts.ts::dndHeld` `web/src/lib/shortcuts.ts::letterKey` | `web/src/layout/HeaderTools.test.tsx` `web/src/lib/shortcuts.test.ts` | 시험 |
 | 단축키 도움말은 단축키 표를 묶음으로 보인다 | `web/src/layout/ShortcutsHelp.tsx::ShortcutsHelp` `web/src/lib/shortcuts.ts::SHORTCUTS` `web/src/lib/shortcuts.ts::keyLabel` | `web/src/layout/HeaderTools.test.tsx` `web/src/lib/shortcuts.test.ts` | 시험 |
-| 모양 설정은 브라우저에 남고 바로 바뀐다 | `web/src/lib/density.tsx::DensityProvider` `web/src/lib/theme.tsx::ThemeProvider` `web/src/lib/guides.ts::useGuides` `web/src/i18n/index.ts::setLanguage` `web/src/lib/prefs.ts::readPref` `web/src/layout/UserMenu.tsx::UserMenu` `web/src/lib/prefsSync.ts::applyPrefs` | `web/src/layout/AppLayout.test.tsx` `web/src/lib/density.test.tsx` `web/src/lib/guides.test.tsx` `web/src/lib/prefsSync.test.ts` | 시험 |
+| 모양 설정은 브라우저에 남고 바로 바뀐다 | `web/src/lib/density.tsx::DensityProvider` `web/src/lib/theme.tsx::ThemeProvider` `web/src/lib/guides.ts::useGuides` `web/src/i18n/index.ts::setLanguage` `web/src/lib/prefs.ts::readPref` `web/src/layout/UserMenu.tsx::UserMenu` `web/src/lib/prefsSync.ts::applyPrefs` `web/src/lib/prefsSync.ts` | `web/src/layout/AppLayout.test.tsx` `web/src/lib/density.test.tsx` `web/src/lib/guides.test.tsx` `web/src/lib/prefsSync.test.ts` | 시험 |
 | 옛 판이 남긴 메뉴 기억은 옮기거나 지운다 | `web/src/layout/AppLayout.tsx::useMenuChangedNotice` `web/src/layout/Sidebar.tsx::dropLastTabs` `web/src/lib/prefs.ts::readUserPref` | `web/src/layout/AppLayout.test.tsx` | 시험 |
 | 메뉴 화면은 "이 화면" 안내를 펼친 채 시작한다 | `web/src/guide/PageGuide.tsx::PageGuide` `web/src/guide/steps.ts::GUIDE_STEPS` `web/src/components/PageHeader.tsx::PageHeader` `web/src/components/PageHeader.tsx::useGuideClosed` `web/src/help/pageTopic.ts::useRegisterGuideDiagram` `web/src/components/EmptyState.tsx::EmptyState` `web/src/guide/path.ts::chapterOf` `web/src/guide/manualEntry.tsx::openManual` `web/src/guide/PageGuide.tsx::StepRow` | `web/src/guide/PageGuide.test.tsx` `web/src/help/HelpPanel.test.tsx` | 시험 |
 | 도움말은 패널 하나에 정해진 차례로 보인다 | `web/src/help/HelpPanel.tsx::HelpPanel` `web/src/help/HelpBody.tsx::HelpBody` `web/src/help/help.ts::openHelp` `web/src/help/pageTopic.ts::useIsPageTopic` `web/src/components/InfoButton.tsx::InfoButton` `web/src/components/EmptyState.tsx::EmptyState` | `web/src/help/HelpPanel.test.tsx` `web/src/guide/PageGuide.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **1100a375 대조** — 역할별 숨김의 범위와 저장 본문, 설명 표시의 저장 실패를 확인했다. 모의 시험에서 요청까지 대조했다. 실제 관리자 두 명의 동시 저장 결과는 확인하지 않았다.
 
 - **병합 대조** — `f07d1b9c`의 메뉴와 매뉴얼 진입점에 한정했다. `RoleMenusPage.test.tsx`의 화면 시험을 실행하고 서버의 한도와 저장 조건은 코드 및 시험 본문과 대조했다.
 
@@ -837,17 +852,16 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
   - 같은 절의 메뉴 표 — 사용량, 쿠버네티스, 장애 미리보기(`/ha-preview`), 설정의 상태 백업(`/settings/state-backup`)이 없다 — 메뉴 표에 있다(상태 백업은
     같은 안내서의 설정 절을 다룬 `D-460`과 같은 갈래). `web/src/layout/nav.ts::GROUPS`
   - 같은 절 — 묶음 머리는 접는 단추가 아니다 — 창 높이 879px 이하에서는 접기 단추다. `web/src/layout/Sidebar.tsx::NavSection`
-  - 같은 절의 "창 높이"와 "이동 경로" — 960px 이하에서 한 줄이 28px이고 위 메뉴는 16개이며, 768px보다 좁으면 마지막 둘만 보인다 — 한 줄은 26px이고 위 메뉴는 17개이며, 좁으면 마지막
+  - 같은 절의 "창 높이"와 "이동 경로" — 960px 이하에서 한 줄이 28px이고 위 메뉴는 16개이며, 768px보다 좁으면 마지막 둘만 보인다 — 한 줄은 26px이고 위 메뉴는 최대 18개이며, 좁으면 마지막
     하나와 위 단계로 가는 단추만 보인다. `web/src/layout/Sidebar.tsx::ItemLink`, `web/src/layout/Breadcrumbs.tsx::Breadcrumbs`
-  - 같은 문서의 화면 개편과 설계 `2026-12-16-ux-redesign-design.md` D4 — 설명 보기는 사용자별로 저장한다 — 브라우저에 하나이고 같은 브라우저를 쓰는 사용자가
-    함께 쓴다. `web/src/lib/guides.ts::useGuides`
+  - 같은 문서의 화면 개편과 설계 `2026-12-16-ux-redesign-design.md` D4 — 설명 보기는 사용자별로 저장한다 — 브라우저 사본의 이름은 공통이지만 로그인할 때 사용자별 서버 값과 맞춘다. `web/src/lib/prefsSync.ts`
   - 같은 문서의 휴대폰과 당직 보기·단축키·한계 — 아래 막대와 `g` `a`는 작업으로 가고 마지막 탭을 기억한다 — 둘 다 활동으로 가고, 옛 마지막 탭의
     기억은 지운다. `web/src/layout/AppLayout.tsx::PhoneTabBar`, `web/src/layout/Sidebar.tsx::dropLastTabs`
   - 같은 문서의 머리줄 — 실시간 표시가 있고 만들기 판의 종류는 28가지다 — 실시간 표시는 화면 읽기 프로그램에만 있고 종류는 30가지다.
     `web/src/layout/AppLayout.tsx::LiveBadge`, `web/src/composer/catalog.ts::CATALOG`
-  - 같은 문서의 메뉴 표 — 사용자·권한의 탭은 사용자·그룹·역할·권한·영역의 차례다 — 사용자·그룹·영역·권한·역할이다. `web/src/layout/nav.ts::GROUPS`
+  - 같은 문서의 메뉴 표 — 사용자·권한의 탭은 사용자·그룹·역할·역할별 메뉴·권한·영역의 차례다 — 관리자는 사용자·그룹·영역·권한·역할·역할별 메뉴 차례다. `web/src/layout/nav.ts::GROUPS`
   - 같은 문서의 메뉴 "내 것은 사용자 메뉴에"와 머리줄 — 사용자 메뉴는 오른쪽 위이고 머리줄에 도우미 단추가 없다 — 768px 이상에서는 왼쪽 메뉴의 맨 아래이고(메뉴 절
-    첫머리는 맞다) 만들기 단추 옆에 도우미 단추가 있다. `web/src/layout/AppLayout.tsx::AppLayout`
+    첫머리는 맞다) 만들기 다음에 도우미와 도움말 단추가 있다. `web/src/layout/AppLayout.tsx::AppLayout`
   - 같은 문서의 메뉴 "권한" — 루트에서 읽을 수 없으면 보안 그룹 항목을 숨긴다 — 객체마다 거르는 종류라 누구에게나 방화벽이 보인다.
     `web/src/auth/permissions.ts::perObject`
   - 같은 문서의 메뉴 "상세 화면은 그 항목에 속한다" — 이동 경로가 이전 › 이전·가져오기이고 `/remotes/dr`은 원격 클러스터·복제다 — 가상 머신 › 이전·가져오기와 복제·재해

@@ -474,6 +474,8 @@ uses = [
   "feature:shared-folders",
   "feature:os-patching",
   "kind:shared-folder",
+  "feature:role-menus",
+  "setting:hidden_menus",
 ]
 plans = [
   32,
@@ -496,6 +498,7 @@ plans = [
   193,
   194,
   199,
+  200,
 ]
 docs = [
   "docs/guide/patching.md#스키마-판-규칙",
@@ -508,6 +511,7 @@ docs = [
   "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
   "docs/superpowers/specs/2026-12-30-plan199-os-patching-design.md",
+  "docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md",
 ]
 code = [
   "crates/orbivisor-types/src/version.rs",
@@ -1073,6 +1077,8 @@ code = [
   "crates/orbivisor-api/src/tasks/sdn.rs",
   "crates/orbivisor-api/src/ceph.rs",
   "crates/orbivisor-api/src/ceph_fs.rs",
+  "web/src/components/ResizableSheet.tsx",
+  "web/src/dashboard/attentionItems.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/tasks.rs",
@@ -1108,6 +1114,7 @@ tests = [
   "crates/orbivisor-api/tests/ceph.rs",
   "crates/orbivisor-api/tests/ceph_tasks.rs",
   "crates/orbivisor-api/tests/guest_patches.rs",
+  "web/src/components/ResizableSheet.test.tsx",
 ]
 
 [[capability]]
@@ -1260,12 +1267,15 @@ uses = [
   "setting:memory_reclaim",
   "setting:storage_balance",
   "feature:storage-balance",
+  "feature:role-menus",
+  "setting:hidden_menus",
 ]
-plans = [32, 182, 188, 192]
+plans = [32, 182, 188, 192, 200]
 docs = [
   "docs/guide/getting-started.md",
   "docs/superpowers/specs/2026-11-05-install-update-subscription-design.md",
   "docs/superpowers/specs/2026-12-30-plan192-storage-balance-design.md",
+  "docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/audit.rs",
@@ -1951,6 +1961,9 @@ code = [
   "web/src/layout/nav.ts",
   "web/src/vmBuilder/model/cli.ts",
   "web/src/vmBuilder/model/state.ts",
+  "web/src/vmBuilder/Summary.tsx",
+  "web/src/vmBuilder/labels.ts",
+  "web/src/vmBuilder/model/parts.ts",
 ]
 tests = [
   "web/src/vmBuilder/BuilderPage.test.tsx",
@@ -8385,6 +8398,7 @@ uses = [
   "error:container_unsupported",
   "feature:containers",
   "feature:usb-redirect",
+  "web:/",
 ]
 plans = [20, 21, 79, 143, 148, 175, 176, 187]
 docs = [
@@ -8430,6 +8444,11 @@ code = [
   "web/src/vms/migrate.ts",
   "crates/orbivisor-api/src/containers.rs",
   "crates/orbivisor-api/src/usb_agent.rs",
+  "web/src/clusterMap/InfraMap.tsx",
+  "web/src/clusterMap/MapScene.tsx",
+  "web/src/clusterMap/sceneMove.ts",
+  "web/src/components/data-table/DataTable.tsx",
+  "web/src/dnd/core.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/ai_proposals.rs",
@@ -11849,6 +11868,17 @@ code = [
   "web/src/folders/create/folder.tsx",
   "web/src/inventory/FolderActions.tsx",
   "web/src/inventory/InventoryPage.tsx",
+  "web/src/folders/folders.ts",
+  "web/src/lb/LoadBalancersPage.tsx",
+  "web/src/lb/create/LbCreate.tsx",
+  "web/src/lb/tls/TlsCertificatesPage.tsx",
+  "web/src/networks/create/NetworkCreate.tsx",
+  "web/src/networks/create/common.tsx",
+  "web/src/routing/FloatingIpsPage.tsx",
+  "web/src/routing/RoutersPage.tsx",
+  "web/src/routing/create/RouterCreate.tsx",
+  "web/src/vms/VmListPage.tsx",
+  "web/src/vms/detail/VmHeader.tsx",
 ]
 tests = [
   "crates/orbivisor-api/tests/declarative.rs",
@@ -11864,6 +11894,7 @@ tests = [
   "terraform/internal/resources/convert_test.go",
   "web/e2e/inventory.spec.ts",
   "web/src/inventory/InventoryPage.test.tsx",
+  "web/src/folders/folders.test.ts",
 ]
 
 [[capability]]
@@ -12089,6 +12120,8 @@ code = [
   "web/src/inventory/ContentsPane.tsx",
   "web/src/inventory/InventoryPage.tsx",
   "web/src/inventory/model.ts",
+  "web/src/inventory/InventoryTree.tsx",
+  "web/src/inventory/SidePanel.tsx",
 ]
 tests = [
   "crates/orbivisor-api/tests/inventory.rs",
@@ -13062,6 +13095,7 @@ code = [
   "web/src/settings/SettingsPage.tsx",
   "web/src/vms/container.ts",
   "web/src/nodes/NodeSecurity.tsx",
+  "web/src/i18n/ko.json",
 ]
 tests = [
   "crates/orbivisor-api/src/host_trust.rs",
@@ -15009,8 +15043,12 @@ uses = [
   "kind:realm",
   "feature:shared-folders",
   "kind:shared-folder",
+  "feature:role-menus",
+  "setting:hidden_menus",
+  "api:PATCH /settings",
+  "priv:cluster.admin",
 ]
-plans = [73, 77, 102, 178, 184, 185, 188, 192, 193, 194]
+plans = [73, 77, 102, 178, 184, 185, 188, 192, 193, 194, 200]
 docs = [
   "docs/guide/declarative.md#매니페스트",
   "docs/guide/declarative.md#적용비교계획내보내기",
@@ -15019,6 +15057,7 @@ docs = [
   "docs/superpowers/specs/2026-12-30-plan192-storage-balance-design.md",
   "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+  "docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/declarative/mod.rs",
@@ -15045,6 +15084,9 @@ code = [
   "crates/orbivisor-api/src/declarative/kinds/tls_certificate.rs",
   "crates/orbivisor-api/src/declarative/kinds/realm.rs",
   "crates/orbivisor-api/src/declarative/kinds/shared_folder.rs",
+  "crates/orbivisor-api/src/settings.rs",
+  "web/src/declarative/ApplyYamlDialog.tsx",
+  "web/src/declarative/api.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/declarative.rs",
@@ -15062,6 +15104,7 @@ tests = [
   "crates/orbivisor-types/src/task.rs",
   "crates/orbivisorctl/src/declarative.rs",
   "crates/orbivisor-api/tests/shares.rs",
+  "web/src/declarative/ApplyYamlDialog.test.tsx",
 ]
 
 [[capability]]
@@ -15089,8 +15132,9 @@ uses = [
   "setting:storage_balance",
   "kind:realm",
   "kind:storage-pool",
+  "setting:hidden_menus",
 ]
-plans = [73, 82, 88, 177, 178, 181, 184, 185, 188, 192, 193, 194]
+plans = [73, 82, 88, 177, 178, 181, 184, 185, 188, 192, 193, 194, 200]
 docs = [
   "docs/guide/declarative.md#매니페스트",
   "docs/guide/declarative.md#적용비교계획내보내기",
@@ -15098,6 +15142,7 @@ docs = [
   "docs/superpowers/specs/2026-12-30-plan192-storage-balance-design.md",
   "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+  "docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/alerts/mod.rs",
@@ -15135,6 +15180,12 @@ code = [
   "crates/orbivisor-api/src/declarative/kinds/network_zone.rs",
   "crates/orbivisor-api/src/declarative/kinds/router.rs",
   "crates/orbivisor-api/src/declarative/kinds/tls_certificate.rs",
+  "crates/orbivisor-types/src/settings.rs",
+  "web/src/declarative/ApplyYamlDialog.tsx",
+  "web/src/declarative/YamlEditor.tsx",
+  "web/src/declarative/documents.ts",
+  "web/src/declarative/readYaml.ts",
+  "web/src/declarative/toYaml.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/declarative.rs",
@@ -15151,6 +15202,9 @@ tests = [
   "crates/orbivisor-api/src/declarative/kinds/mod.rs",
   "crates/orbivisorctl/src/declarative.rs",
   "crates/orbivisor-types/src/manifest.rs",
+  "crates/orbivisorctl/src/web_cross.rs",
+  "web/src/declarative/ApplyYamlDialog.test.tsx",
+  "web/src/declarative/readYaml.test.ts",
 ]
 
 [[capability]]
@@ -15198,14 +15252,16 @@ uses = [
   "kind:realm",
   "feature:shared-folders",
   "kind:shared-folder",
+  "web:/apply-sets",
 ]
-plans = [73, 77, 88, 91, 102, 178, 181, 184, 185, 193, 194]
+plans = [73, 77, 88, 91, 102, 178, 181, 184, 185, 193, 194, 200]
 docs = [
   "docs/guide/declarative.md#매니페스트",
   "docs/guide/declarative.md#적용비교계획내보내기",
   "docs/superpowers/specs/2026-11-25-declarative-design.md",
   "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+  "docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/declarative/mod.rs",
@@ -15250,6 +15306,12 @@ code = [
   "crates/orbivisor-api/src/declarative/kinds/tls_certificate.rs",
   "crates/orbivisor-api/src/declarative/kinds/realm.rs",
   "crates/orbivisor-api/src/declarative/kinds/shared_folder.rs",
+  "web/src/declarative/ApplySetsPage.tsx",
+  "web/src/declarative/ApplyYamlDialog.tsx",
+  "web/src/declarative/ExportLiveDialog.tsx",
+  "web/src/declarative/LivePicker.tsx",
+  "web/src/declarative/api.ts",
+  "web/src/declarative/documents.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/declarative.rs",
@@ -15303,12 +15365,16 @@ uses = [
   "error:invalid_request",
   "error:not_found",
   "error:plan_blocked",
+  "error:plan_stale",
+  "error:plan_not_found",
+  "kind:shared-folder",
 ]
-plans = [73, 77]
+plans = [73, 77, 200]
 docs = [
   "docs/guide/declarative.md#적용-묶음과-가지치기",
   "docs/guide/declarative.md#드리프트",
   "docs/superpowers/specs/2026-11-25-declarative-design.md",
+  "docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md",
 ]
 code = [
   "crates/orbivisor-types/src/apply_set.rs",
@@ -15333,6 +15399,8 @@ code = [
   "web/src/declarative/compare.ts",
   "web/src/history/api.ts",
   "crates/orbivisorctl/src/main.rs",
+  "web/src/declarative/ApplyYamlDialog.tsx",
+  "web/src/declarative/documents.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/declarative.rs",
@@ -15342,6 +15410,8 @@ tests = [
   "crates/orbivisor-api/tests/alerts.rs",
   "crates/orbivisord/tests/declarative.rs",
   "web/src/declarative/ApplySetPage.test.tsx",
+  "crates/orbivisor-api/src/declarative/plan.rs",
+  "web/src/declarative/ApplyYamlDialog.test.tsx",
 ]
 
 [[capability]]
@@ -15811,6 +15881,7 @@ code = [
   "web/src/assistant/text.tsx",
   "web/src/assistant/useConversation.ts",
   "web/src/layout/assistantEntry.tsx",
+  "web/src/components/ResizableSheet.tsx",
 ]
 tests = [
   "crates/orbivisor-api/src/ai/service.rs",
@@ -15828,6 +15899,7 @@ tests = [
   "web/src/nodes/NodeHeader.test.tsx",
   "web/src/vms/detail/VmDetail.test.tsx",
   "crates/orbivisor-api/src/ai/prompt.rs",
+  "web/src/components/ResizableSheet.test.tsx",
 ]
 
 [[capability]]
@@ -16427,7 +16499,7 @@ tests = [
 id = "web-shell"
 domain = "web"
 title = "화면 틀(메뉴·화면 탭·머리줄·단축키·옛 주소·없는 주소)"
-status = "draft"
+status = "verified"
 owns = [
   "web:/settings/menus",
   "feature:role-menus",
@@ -16691,8 +16763,10 @@ uses = [
   "web:/capacity-planning",
   "priv:audit.read",
   "priv:cluster.admin",
+  "setting:hidden_menus",
+  "web:/settings/menus",
 ]
-plans = [61, 62, 70, 77, 78, 80, 83, 84, 87, 88, 110]
+plans = [61, 62, 70, 77, 78, 80, 83, 84, 87, 88, 110, 200]
 docs = [
   "docs/guide/web-ui.md#명령-팔레트",
   "docs/guide/web-ui.md#메뉴사이드바",
@@ -16700,6 +16774,7 @@ docs = [
   "docs/guide/web-ui.md#클러스터-지도-화면",
   "docs/guide/web-ui.md#한계",
   "docs/superpowers/specs/2026-11-18-ui-ux-redesign-design.md",
+  "docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md",
 ]
 code = [
   ".github/workflows/ci.yml",
@@ -16736,6 +16811,7 @@ code = [
   "web/src/vms/guest.ts",
   "web/src/vms/migrate.ts",
   "web/src/lib/prefsSync.ts",
+  "web/src/guide/manualEntry.tsx",
 ]
 tests = [
   "crates/orbivisord/tests/web.rs",
@@ -16749,6 +16825,7 @@ tests = [
   "web/src/palette/CommandPalette.test.tsx",
   "web/src/palette/parse.test.ts",
   "web/src/palette/rank.test.ts",
+  "web/src/guide/Manual.test.tsx",
 ]
 
 [[capability]]
@@ -16925,6 +17002,8 @@ code = [
   "web/src/i18n/en.json",
   "web/src/storage/san.ts",
   "web/src/vms/detail/OverviewTab.tsx",
+  "crates/orbivisor-api/src/metrics_history.rs",
+  "web/src/dashboard/ChartBasis.tsx",
 ]
 tests = [
   "web/src/dashboard/ClusterDashboard.test.tsx",
@@ -16937,6 +17016,8 @@ tests = [
   "web/src/charts/MetricChart.test.ts",
   "web/src/vms/VmListPage.test.tsx",
   "web/src/vms/detail/VmDetail.test.tsx",
+  "crates/orbivisor-api/src/metrics_history.rs",
+  "web/src/dashboard/ChartBasis.test.tsx",
 ]
 
 [[capability]]
@@ -17223,6 +17304,7 @@ code = [
   "web/src/lib/prefsSync.ts",
   "web/src/components/data-table/DataTable.tsx",
   "web/src/components/iso/iso.ts",
+  "web/src/clusterMap/i18n/ko.json",
 ]
 tests = [
   "web/src/clusterMap/ClusterMapPage.test.tsx",
@@ -17388,6 +17470,7 @@ code = [
   "web/src/vms/VmMenu.tsx",
   "web/src/vms/VmPeek.tsx",
   "web/src/vms/actions.ts",
+  "web/src/clusterMap/i18n/ko.json",
 ]
 tests = [
   "web/src/clusterMap/selection.test.ts",
@@ -17654,6 +17737,8 @@ code = [
   "crates/orbivisor-api/src/restore_hold.rs",
   "web/src/i18n/ko.json",
   "web/src/vms/container.ts",
+  "web/src/vmBuilder/i18n/en.json",
+  "web/src/vmBuilder/i18n/ko.json",
 ]
 tests = [
   "crates/orbivisor-api/tests/containers.rs",
@@ -17705,11 +17790,12 @@ uses = [
   "setting:os_patches",
   "feature:os-patching",
 ]
-plans = [152, 169, 179, 199]
+plans = [152, 169, 179, 199, 200]
 docs = [
   "docs/guide/patching.md",
   "docs/guide/patching.md#되돌리기",
   "docs/superpowers/specs/2026-12-30-plan199-os-patching-design.md",
+  "docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/update_bundles.rs",
@@ -17722,11 +17808,16 @@ code = [
   "crates/orbivisor-api/src/rollback_check.rs",
   "web/src/settings/UpdateBundles.tsx",
   "crates/orbivisor-api/src/os_patch_files.rs",
+  "scripts/update-bundle.sh",
+  "web/src/releases/ReleaseNotes.tsx",
+  "web/src/releases/notes.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/update_bundles.rs",
   "crates/orbivisor-types/src/update_bundle.rs",
   "web/src/settings/ClusterUpgradeSection.test.tsx",
+  "packaging/tests/update-bundle-test.sh",
+  "web/src/releases/notes.test.ts",
 ]
 
 [[capability]]
@@ -17740,9 +17831,10 @@ uses = [
   "error:rate_limited",
   "error:user_changed",
 ]
-plans = [161]
+plans = [161, 200]
 docs = [
   "docs/guide/web-ui.md",
+  "docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/user_prefs.rs",
@@ -17752,11 +17844,15 @@ code = [
   "crates/orbivisor-api/src/users.rs",
   "crates/orbivisor-types/src/user_prefs.rs",
   "web/src/auth/AuthProvider.tsx",
+  "web/src/components/ResizableSheet.tsx",
+  "web/src/lib/guides.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/user_prefs.rs",
   "web/src/lib/prefsSync.test.ts",
   "crates/orbivisor-types/src/user_prefs.rs",
+  "web/src/components/ResizableSheet.test.tsx",
+  "web/src/lib/guides.test.tsx",
 ]
 
 [[capability]]
@@ -19780,7 +19876,7 @@ tests = [
 id = "screen-learning"
 domain = "web"
 title = "화면별 도움말 매뉴얼과 상태 설명"
-status = "draft"
+status = "verified"
 owns = ["web:/learn"]
 uses = [
   "api:GET /storage-pools",
@@ -19823,6 +19919,8 @@ code = [
   "web/src/layout/nav.ts",
   "web/src/remotes/unreachableHint.tsx",
   "web/src/stateHints/stateHint.tsx",
+  "web/src/layout/menuGate.ts",
+  "web/src/palette/CommandPalette.tsx",
 ]
 tests = [
   "web/src/components/base.test.tsx",

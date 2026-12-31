@@ -1,6 +1,6 @@
 # containers
 
-> 기준 main `a4202cbb` (2026-12-30) · 도메인 compute · 계보 계획 175, 176, 189 · 안내서 `docs/guide/containers.md`
+> 기준 main `1100a375` (2026-12-31) · 도메인 compute · 계보 계획 175, 176, 189 · 안내서 `docs/guide/containers.md`
 
 ## Purpose
 
@@ -328,6 +328,21 @@ CLI는 `vm create --container`의 격리와 중첩을 생략하면 모든 노드
 - **WHEN** 머신을 지정하고 `--isolation vm`, `--isolation shared`, `--nesting`을 각각 따로 준다
 - **THEN** 격리 선택을 위해 노드를 조회하지 않고 각각 강한 격리, 일반 격리, `nesting: true`인 일반 격리를 보낸다
 
+### Requirement: 만들기 화면은 같은 Ubuntu의 VM과 일반 격리 컨테이너를 비교한다
+
+웹은 컨테이너 만들기 화면에서 사용자가 선택한 격리 방식과 관계없이 Ubuntu VM과 일반 격리 컨테이너의 차이를 일곱 항목으로 안내해야 한다(SHALL).
+
+#### Scenario: 만들기 전에 두 방식을 비교한다
+
+- **WHEN** 컨테이너 만들기 화면을 연다
+- **THEN** 비교표에 메모리, 가상 장치, 커널, 시작 시간, 이미지, 격리 수준, 실행 중 이동이 차례로 나온다
+- **AND** VM은 자체 커널을 부팅하고, 일반 격리 컨테이너는 노드 커널을 공유하며 Ubuntu만 실행한 예에서 약 60 MB를 쓴다고 안내한다
+
+#### Scenario: 강한 격리를 선택한다
+
+- **WHEN** 격리 선택을 강한 격리로 바꾼다
+- **THEN** 표의 두 번째 비교 대상은 여전히 일반 격리다. 격리 수준과 실행 중 이동 행에는 강한 격리에서 격리 수준이 높아지고 실행 중 이동도 가능하다는 설명이 있다
+
 ### Requirement: 웹 화면은 사용할 수 있는 격리 방식을 표시한다
 
 웹 화면은 강한 격리가 준비되면 이를 먼저 선택하고 `vm.container` 권한이 없는 사용자에게 일반 격리 선택을 막아야 한다(SHALL).
@@ -408,15 +423,18 @@ API는 복구 보류 중 `POST /containers`로 즉시 실행을 요청하면 루
 | 지원하지 않는 작업은 실행기에 넘기지 않는다 | `crates/orbivisor-api/src/containers.rs::refuse` `crates/orbivisor-api/src/containers.rs::check_op` `crates/orbivisor-types/src/container.rs::container_allows` `crates/orbivisor-api/src/backup_receive.rs::adapt_spec` | `crates/orbivisor-api/tests/containers.rs::unsupported_actions_say_so` `crates/orbivisor-api/src/containers.rs::tasks_that_a_container_cannot_do_are_not_created` `crates/orbivisor-api/tests/containers.rs::containers_are_not_received_from_other_clusters` | 시험 |
 | CLI는 노드 기능과 준비 상태로 기본 격리를 정한다 | `crates/orbivisorctl/src/cli.rs::default_isolation` `crates/orbivisorctl/src/cli.rs::container_body` | `crates/orbivisorctl/src/cli.rs::vm_create_container_prefers_strong_isolation` `crates/orbivisorctl/src/cli.rs::vm_create_container_builds_it_from_an_image` | 시험 |
 | 웹은 선택한 격리 방식으로 켤 수 없는 까닭을 노드별로 보인다 | `web/src/vmBuilder/ContainerCreate.tsx::ContainerCreate` `web/src/vms/container.ts::containerReason` `web/src/i18n/ko.json` `crates/orbivisor-driver/src/container/probe.rs::not_ready` `crates/orbivisor-driver/src/container/isolation.rs::probe` | `web/src/vmBuilder/ContainerCreate.test.tsx` | 시험 |
+| 만들기 화면은 같은 Ubuntu의 VM과 일반 격리 컨테이너를 비교한다 | `web/src/vmBuilder/ContainerCreate.tsx::ContainerCreate` `web/src/vmBuilder/i18n/ko.json` `web/src/vmBuilder/i18n/en.json` | `web/src/vmBuilder/ContainerCreate.test.tsx` | 시험 |
 | 웹 화면은 사용할 수 있는 격리 방식을 표시한다 | `web/src/vmBuilder/ContainerCreate.tsx::ContainerCreate` `web/src/vms/container.ts::containerReason` | `web/src/vmBuilder/ContainerCreate.test.tsx` | 시험 |
 | 복구 보류 중 즉시 시작할 컨테이너에는 관리자 권한이 필요하다 | `crates/orbivisor-api/src/containers.rs::create_container` `crates/orbivisor-api/src/restore_hold.rs::check_start` `crates/orbivisor-api/src/restore_hold.rs::allow_start` | — | 코드 |
 
 ## 확인 메모
 
 - **계보**: `docs/superpowers/specs/2026-12-26-plan175-containers-design.md` §§3–7은 일반 격리와 노드에서 만든 루트의 경계를 정한다. `docs/superpowers/specs/2026-12-27-plan176-strong-isolation-design.md` §§4–8은 강한 격리와 `guest-rootfs`를 더하고 권한·배치·이동 조건을 격리별로 나눈다.
+  - `6649f324`에서 추가한 비교표를 `docs/guide/containers.md`의 첫 표와 ‘VM과 다른 점’에 대조했다. 안내서의 약 60 MB는 강한 격리에서 더 드는 양이고, 화면의 약 60 MB는 일반 격리에서 Ubuntu만 실행한 예다. 두 수치는 측정 대상이 다르며 생성 요청의 메모리 기본값이나 하한을 정하지 않는다.
 - **문서와 코드의 차이**:
   - `D-1330` 설계 176 §4는 루트와 스펙을 같은 커밋에 바꾼다고 한다. `crates/orbivisor-api/src/containers.rs::mark_root`가 볼륨을 먼저 저장한 뒤 `crates/orbivisor-api/src/vms.rs::update_vm`이 VM을 별도로 저장한다. 중간에 끊기면 루트만 `guest-rootfs`가 되어 일반 격리로 쓸 수 없다.
   - `D-1331` 안내서 첫 표와 설계 176 §8은 강한 격리로 켤 수 있는 노드가 있으면 웹과 CLI가 이를 고른다고 요약한다. `crates/orbivisorctl/src/cli.rs::default_isolation`은 전체 노드의 기능을 확인하며 `--nesting`이면 일반, 노드 조회가 403이면 강한 격리를 고른다. `web/src/vmBuilder/ContainerCreate.tsx::ContainerCreate`는 노드 자료가 없거나 일반 격리 권한이 없어도 강한 격리를 먼저 고른다.
+- **비교표 검증 범위** — 영어 화면 시험은 표 제목과 메모리·커널 문구를 확인한다. 행 순서와 나머지 다섯 항목, 격리를 바꿔도 비교 대상이 유지되는 조건과 한국어 문구는 코드에서 확인했다. 메모리와 시작 시간을 실측하지 않았다.
 - **시험이 없는 시나리오**: 실행 중 `nesting` 변경의 409, 강한 격리의 장치 모델 충돌, 루트 크기 정렬·RBD 거절, 강한 격리만 준비된 노드의 배치, 노드별 까닭 숨김은 코드에서 확인했다. 묶음 수 상한 시험은 3개와 2개를 사용하며 운영 상한 2,000,000개는 상수에서 확인했다. 만들기 시험은 영어의 중첩 가상화 안내와 crun 1.8 문구를 확인한다. BIOS 안내, 준비된 노드가 섞인 경우, 도우미 이미지·업그레이드와 나머지 접두사 분기는 코드로 확인했다. 별도 모의 시험에서 한국어 KVM 안내와 crun 응답 지연 원문을 확인했다.
 - **다루지 않는 것**: 노드 개요의 컨테이너 안내는 `host-trust`, 전원은 `vm-power`, 콘솔은 `vm-console`, 루트 가져오기는 `volume-import`, 자원 변경은 `vm-hotplug`, 스냅샷과 되돌리기는 `vm-snapshots`, 복제는 `templates-clones`, 백업·복원은 `backups`·`backup-restore`, 클러스터 사이의 백업 전송은 `backup-copies`, 이동은 `cold-move`·`live-migration`이 다룬다.
 - **남은 의문**: `U-154` 설계 176 §§3·10과 계획 176의 작업 12에 KVM 실물 검증이 남았다. 커밋 `bd7b54a7`에 커널 판이 다른 노드 간 이동 확인이 있으나 KVM 사용 여부는 명시하지 않았다. 도우미 이미지와 가속 설정을 검증하는 시험과 KVM 장비에서의 부팅을 구별했다.

@@ -1,6 +1,6 @@
 # command-palette
 
-> 기준 main `79184548` (2026-12-27) · 도메인 web · 계보 계획 61, 62, 70, 77, 78, 80, 83, 84, 87, 88, 110 · 안내서 `docs/guide/web-ui.md#명령-팔레트`
+> 기준 main `1100a375` (2026-12-31) · 도메인 web · 계보 계획 61, 62, 70, 77, 78, 80, 83, 84, 87, 88, 110, 200 · 안내서 `docs/guide/web-ui.md#명령-팔레트`
 
 ## Purpose
 
@@ -202,6 +202,11 @@ IPv4 CIDR이면 그 대역에 드는 주소를 가진 것을 찾아야 한다(SH
 팔레트는 메뉴 지도의 항목, 화면 탭, 폴더 보기를 `묶음 › 항목 › 탭` 이름의 이동 항목으로 내되, 이 사용자의 권한으로 열 수 없는 항목과 화면 탭, 그리고
 기능을 알리지 않는 노드가 있거나 레이블을 단 VM이 없어 메뉴에서 뺀 항목은 빼고, GPU를 알린 노드가 없어 메뉴에서 뺀 GPU 화면은 남겨야 한다(SHALL).
 
+#### Scenario: 전역 역할로 숨긴 로컬 메뉴
+
+- **WHEN** 해당 역할의 메뉴를 숨긴 뒤 이동할 화면을 검색한다
+- **THEN** 숨긴 항목과 그 탭은 이동 결과에 나오지 않는다. 리소스 검색과 직접 주소의 접근 권한은 이 설정으로 바꾸지 않는다
+
 #### Scenario: 화면 탭으로 간다
 
 - **WHEN** 관리자가 `capacity planning`을 치고 "Infrastructure › Nodes & cluster › Capacity planning"을 누른다
@@ -278,8 +283,13 @@ IPv4 CIDR이면 그 대역에 드는 주소를 가진 것을 찾아야 한다(SH
 
 ### Requirement: 명령은 할 수 있는 것만 보인다
 
-팔레트는 테마, 밀도, 단축키 도움말, 로그아웃 명령을 누구나 찾게 하고, 만들기 명령은 그 종류를 만들 권한이 루트나 어느 폴더에든(VM 가져오기, 스토리지 풀,
+팔레트는 테마, 밀도, 단축키 도움말, 매뉴얼, 로그아웃 명령을 누구나 찾게 하고, 만들기 명령은 그 종류를 만들 권한이 루트나 어느 폴더에든(VM 가져오기, 스토리지 풀,
 백업 일정은 루트에) 있을 때만, 인프라 맵 명령은 루트 `cluster.read`가, 처음 설정 도우미 명령은 설정 쓰기 권한이 있을 때만 보여야 한다(SHALL).
+
+#### Scenario: 현재 화면의 매뉴얼을 연다
+
+- **WHEN** 매뉴얼 명령을 고른다
+- **THEN** 현재 경로가 속한 메뉴 화면을 찾아 매뉴얼을 연다. 대응하는 화면이 없으면 대시보드를 쓴다. 단축키 표와는 별도 명령이다
 
 #### Scenario: 만들기
 
@@ -635,10 +645,10 @@ IPv4 CIDR이면 그 대역에 드는 주소를 가진 것을 찾아야 한다(SH
 | 묶음마다 여덟 개까지 보인다 | `web/src/palette/rank.ts::rank` `web/src/palette/rank.ts::GROUP_LIMIT` `web/src/palette/CommandPalette.tsx::usePaletteItems` | `web/src/palette/rank.test.ts` | 시험 |
 | 묶음의 차례는 정해져 있다 | `web/src/palette/CommandPalette.tsx::GROUPS` `web/src/palette/CommandPalette.tsx::usePaletteItems` | — | 코드 |
 | IP와 MAC과 대역으로 찾는다 | `web/src/palette/rank.ts::candidateScore` `web/src/palette/rank.ts::inCidr` `web/src/palette/CommandPalette.tsx::vmAddresses` `web/src/palette/CommandPalette.tsx::hostOf` | `web/src/palette/rank.test.ts` `web/src/palette/CommandPalette.test.tsx` | 시험 |
-| 메뉴 항목과 화면 탭은 열 수 있는 것만 이동 항목으로 낸다 | `web/src/palette/CommandPalette.tsx::usePaletteItems` `web/src/layout/nav.ts::visibleItems` `web/src/layout/nav.ts::pageVisible` `web/src/layout/menuGate.ts::useMenuGate` `web/src/layout/nav.ts::readsAudit` | `web/src/palette/CommandPalette.test.tsx` | 시험 |
+| 메뉴 항목과 화면 탭은 열 수 있는 것만 이동 항목으로 낸다 | `web/src/palette/CommandPalette.tsx::usePaletteItems` `web/src/layout/nav.ts::visibleItems` `web/src/layout/nav.ts::pageVisible` `web/src/layout/menuGate.ts::useMenuGate` `web/src/layout/nav.ts::readsAudit` `web/src/layout/menuGate.ts` | `web/src/palette/CommandPalette.test.tsx` | 시험 |
 | 옛 이름과 다른 이름으로도 화면을 찾는다 | `web/src/palette/CommandPalette.tsx::usePaletteItems` `web/src/layout/nav.ts::GROUPS` | `web/src/palette/CommandPalette.test.tsx` | 시험 |
 | 빈 입력에는 즐겨찾기와 최근 항목부터 보인다 | `web/src/palette/CommandPalette.tsx::usePaletteItems` | `web/src/palette/CommandPalette.test.tsx` | 시험 |
-| 명령은 할 수 있는 것만 보인다 | `web/src/palette/CommandPalette.tsx::usePaletteItems` `web/src/layout/create.ts::createItems` `web/src/layout/create.ts::CREATE_ITEMS` | `web/src/palette/CommandPalette.test.tsx` `web/src/layout/create.test.ts` | 시험 |
+| 명령은 할 수 있는 것만 보인다 | `web/src/palette/CommandPalette.tsx::usePaletteItems` `web/src/layout/create.ts::createItems` `web/src/layout/create.ts::CREATE_ITEMS` `web/src/guide/manualEntry.tsx::openManual` | `web/src/palette/CommandPalette.test.tsx` `web/src/layout/create.test.ts` `web/src/guide/Manual.test.tsx` | 시험 |
 | 동작 문법은 두 언어의 동사를 앞이나 뒤에서 읽는다 | `web/src/palette/parse.ts::parseCommand` `web/src/palette/parse.ts::VERB_ALIASES` `web/src/palette/parse.ts::PHRASES` `web/src/palette/CommandPalette.tsx::byPrefix` | `web/src/palette/parse.test.ts` `web/src/palette/CommandPalette.test.tsx` | 시험 |
 | 동사만 치면 대상 VM을 고르게 한다 | `web/src/palette/parse.ts::verbOnly` `web/src/palette/CommandPalette.tsx::usePaletteItems` | `web/src/palette/CommandPalette.test.tsx` `web/src/palette/parse.test.ts` | 시험 |
 | VM 이름을 그대로 치면 그 VM의 동작을 보인다 | `web/src/palette/CommandPalette.tsx::VM_VERBS` `web/src/palette/CommandPalette.tsx::PaletteBody` | `web/src/palette/CommandPalette.test.tsx` | 시험 |
@@ -656,6 +666,8 @@ IPv4 CIDR이면 그 대역에 드는 주소를 가진 것을 찾아야 한다(SH
 | 없어진 리소스는 빼고 지금 이름으로 보인다 | `web/src/lib/recent.ts::alive` `web/src/palette/CommandPalette.tsx::usePaletteItems` | `web/src/palette/CommandPalette.test.tsx` `web/src/lib/recent.test.ts` | 시험 |
 
 ## 확인 메모
+
+- **1100a375 대조** — 메뉴 숨김에 따른 이동 결과와 매뉴얼 명령을 구분했다. 검색 결과 필터는 코드 대조다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-11-18-ui-ux-redesign-design.md`의 §5.2·§5.7과 계획 61이 팔레트, 점수, 동작 문법, 즐겨찾기, 최근 항목을 만들었다.

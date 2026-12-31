@@ -1,0 +1,57 @@
+기준	종류	실행 대상	통과	실패	제외	범위·제한
+1100a375	Rust 단위	orbivisor-api src/lib.rs	1160	0	3	세 규모 시험은 일반 설정에서 제외한다.
+1100a375	Rust 단위	orbivisor-api src/bin/orbivisor-api-openapi.rs	0	0	0	현재 구성에서 대상 시험이 없다.
+1100a375	Rust 통합	orbivisor-api tests/declarative.rs	15	0	0	원본의 선택한 시험에서 실행했다.
+1100a375	Rust 통합	orbivisor-api tests/declarative_kinds_a.rs	5	0	0	원본의 선택한 시험에서 실행했다.
+1100a375	Rust 통합	orbivisor-api tests/declarative_kinds_b.rs	4	0	0	원본의 선택한 시험에서 실행했다.
+1100a375	Rust 통합	orbivisor-api tests/openapi.rs	1	0	0	원본의 선택한 시험에서 실행했다.
+1100a375	Rust 통합	orbivisor-api tests/settings.rs	14	0	0	원본의 선택한 시험에서 실행했다.
+1100a375	Rust 단위	orbivisor-types src/lib.rs	1678	0	0	원본의 선택한 시험에서 실행했다.
+1100a375	Rust 단위	orbivisorctl src/lib.rs	589	0	0	원본의 선택한 시험에서 실행했다.
+1100a375	Rust 단위	orbivisorctl src/main.rs	0	0	0	현재 구성에서 대상 시험이 없다.
+1100a375	Rust 통합	orbivisorctl tests/catalog.rs	0	0	0	현재 구성에서 대상 시험이 없다.
+1100a375	격리 API	delta1100.rs	2	0	0	Q-2047·Q-2048에 한해 필터링했다. 제품 시험 수와 별개다.
+1100a375	혼합 판	orbivisord tests/upgrade.rs	2	0	0	439f0bb0 → 1100a375, 새 기능 목록의 role-menus와 단계별 409 검사 실행 조건을 확인했다.
+1100a375	웹	TypeScript	1	0	0	pnpm typecheck
+1100a375	웹 원본	src/alerts/AlertsPage.test.tsx	22	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/ceph/CephPage.test.tsx	24	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/clusterMap/ClusterMapDrag.test.tsx	10	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/clusterMap/ClusterMapPage.test.tsx	37	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/components/ResizableSheet.test.tsx	2	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/components/tables.test.ts	1	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/dashboard/ChartBasis.test.tsx	2	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/dashboard/ClusterDashboard.test.tsx	37	0	0	초기 단일 작업자 및 파일 재실행에서 1건 실패했다. 단일 사례와 마지막 원본 파일 전체 재실행에서 통과했다.
+1100a375	웹 원본	src/dashboard/usage.test.ts	25	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/declarative/ApplySetPage.test.tsx	13	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/declarative/ApplyYamlDialog.test.tsx	7	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/declarative/readYaml.test.ts	16	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/dr/PlanPage.test.tsx	35	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/folders/folders.test.ts	4	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/guide/Manual.test.tsx	4	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/guide/PageGuide.test.tsx	10	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/history/HistoryPage.test.tsx	17	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/history/describe.test.ts	6	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/i18n/i18n.test.ts	23	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/inventory/AddResources.test.tsx	6	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/inventory/InventoryPage.test.tsx	21	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/inventory/model.test.ts	4	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/layout/AppLayout.test.tsx	36	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/layout/nav.test.ts	107	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/lib/guides.test.tsx	3	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/lib/prefsSync.test.ts	12	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/nodes/ExecWatchCard.test.tsx	5	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/palette/CommandPalette.test.tsx	35	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/releases/notes.test.ts	11	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/roleMenus/RoleMenusPage.test.tsx	5	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/settings/ClusterUpgradeSection.test.tsx	12	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/tasks/NotificationCenter.test.tsx	13	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/usage/UsagePage.test.tsx	20	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/vmBuilder/ContainerCreate.test.tsx	7	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/vmBuilder/model/model.test.ts	142	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	웹 원본	src/vms/VmListPage.test.tsx	55	0	0	단일 작업자 실행. 재시도 중복 제외.
+1100a375	격리 웹	추가 모의 시험 9개 파일	17	0	0	이전 개별 시험을 포함해 한 번씩 집계했다. 원본 시험을 추가로 집계하지 않았다.
+1100a375	격리 CLI	plan 입력 대조	4	0	0	입력 거절 두 건과 모의 HTTP 수신 본문 두 건을 확인했다.
+1100a375	패키징	packaging/tests/update-bundle-test.sh	27	0	0	시험 스크립트 1개에서 성공한 항목 수다.
+1100a375	스펙 검사	openspec/tools/check.py	1	0	0	주 계약 2,286개 모두 배정. 오류와 경고 없음.
+1100a375	계약 대조	extract_contracts.py --check	1	0	0	격리 빌드의 OpenAPI와 CLI 사용. TSV 변경 없음.
+1100a375	OpenSpec	validate --all --strict	242	0	0	검증 단위는 문서다.
