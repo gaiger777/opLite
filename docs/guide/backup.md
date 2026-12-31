@@ -1935,7 +1935,7 @@ orbivisorctl backup list
     사본이 있으면 복제가 실패하므로 dr에서 지워야 한다.
   - 원격 토큰이 Raft에 평문인 것, 원격 URL이 노드 하나인 것 등 "원격 클러스터"의 한계를 그대로 가진다. 복원은 VM
     스펙을 그대로 쓰므로 네트워크·보안 그룹 이름을 dr에 맞춰 두거나 복원 맵으로 바꾼다. 복구 계획 실행(순서·시험·장애
-    조치)은 [DR 계획](#dr-계획복구-계획)에 있다. 자동 장애 조치·연속(디스크 단위) 복제는 없다.
+    조치)은 [DR 계획](#dr-계획복구-계획)에, 분 단위로 디스크를 잇는 복제는 [연속 복제](#연속-복제)에 있다. 자동 장애 조치는 없다.
 
 ## DR 계획(복구 계획)
 
@@ -1955,8 +1955,55 @@ orbivisorctl backup list
   가운데 출처의 CA 지문(`origin.ca_fingerprint`)이 `source` 원격의 CA 지문이고 백업한 때의 VM 이름이 같은 가장 새 것이다(증분 사본은
   부모 사슬이 모두 `ready`여야 한다). 클러스터 이름이 아니라 CA 지문으로 맞추므로 prod의 이름이 바뀌거나 다른 클러스터와 겹쳐도 된다.
   S3 읽기 전용 붙이기·`backup-store scan`이 만든 사본(위 "S3로 DR")도 출처가 있어 복구 지점이 된다.
-- **RPO = 복제 간격.** 연속(블록) 복제가 아니므로 RPO는 prod 백업 작업의 주기다(증분이면 짧게 할 수 있다). 복구 지점의 나이는 원본
-  백업을 만든 때부터 센다.
+- **RPO = 복제 간격.** 사본을 쓰면 RPO는 prod 백업 작업의 주기다(증분이면 짧게 할 수 있다). 복구 지점의 나이는 원본 백업을 만든 때부터
+  센다. 분 단위 RPO가 필요하면 계획에 [연속 복제](#연속-복제)를 켠다.
+
+### 연속 복제
+
+계획에 `replication`을 두면 dr이 정한 간격(1분~24시간)마다 prod VM의 디스크에서 **바뀐 곳만** 받아 dr의 볼륨에 쓰고, 그때의 상태를
+**복구 지점**으로 남긴다(계획 196). 백업 작업·백업 풀·prod→dr 원격 등록이 필요 없고, dr에 prod를 원격으로 등록하면 된다.
+
+```yaml
+replication:
+  interval_secs: 60        # 60~86400(기본 300). 한 번이 이보다 오래 걸리면 끝나는 대로 다음을 시작한다
+  keep: { last: 6, hourly: 24, daily: 0 }   # 새것 6개, 그 앞은 시간마다 하나씩 24개, 그 앞은 날마다 하나씩
+  bandwidth_mib: 100       # VM 하나를 받는 속도 상한(MiB/s, 없으면 막지 않음)
+  quiesce: true            # 게스트 에이전트가 있으면 시점을 잡을 때 파일 시스템을 얼린다(기본)
+# groups[].vms[]의 replicate: false — 그 VM은 복제하지 않는다
+```
+
+```bash
+orbivisorctl dr plan create small --source prod --pool dr-local --group web=web1,web2 --replicate-every 1m --keep-last 6 --bandwidth 100
+orbivisorctl dr replica list
+# NAME           VM    NODE  STATE  POINTS  NEWEST                LAST           ERROR
+# web1-1f0c2a9b  web1  dr1   ready  30      2026-12-31T09:41:00Z  12.3MiB in 2s
+orbivisorctl dr replica show web1-1f0c2a9b      # 복구 지점마다 때·일관성·바뀐 양·표시
+orbivisorctl dr replica pause|resume|sync-now web1-1f0c2a9b
+```
+
+- **토큰.** prod 원격의 토큰은 그 VM들에 `backup.create`만 있으면 된다. 디스크 내용을 모두 읽을 수 있는 토큰이므로 다른 데 쓰지 않는다.
+- **네트워크.** dr의 노드가 prod **노드마다**의 API 주소(8006)에 닿아야 한다. 데이터는 VM이 있는 노드가 바로 준다. 등록할 때 고정한 CA의
+  인증서가 아니면 아무것도 보내지 않는다.
+- **풀.** dr의 풀은 스냅샷을 지원해야 한다. prod의 풀과 종류가 달라도 된다(Ceph → 로컬 qcow2). 공유 풀이면 받던 노드가 5분 넘게
+  오프라인일 때 다른 노드가 이어받고, 로컬 풀이면 그 노드가 돌아올 때까지 기다린다.
+- **얼마나 받나.** 처음에는 쓰인 곳을 모두 받는다. 그 뒤로는 바뀐 곳만 받는다. prod의 풀이 Ceph면 VM을 껐다 켜거나 옮겨도 이어진다. 다른
+  풀이면 VM을 껐다 켠 다음 한 번은 1 MiB마다의 해시를 견주어 다른 조각만 받는다(prod 노드가 디스크를 한 번 읽는다). 꺼진 채 그대로인
+  VM은 적어도 10분에 한 번만 견준다.
+- **시점은 온전하다.** 받다가 끊기거나 노드가 죽어도 앞의 복구 지점은 바뀌지 않는다. 다음 회차가 같은 구역을 다시 받는다.
+- **펌웨어.** UEFI 변수(부팅 항목)와 vTPM 상태도 같은 시점으로 남는다. prod에서 암호화한 vTPM은 옮기지 못하므로 `warning`으로 알린다 —
+  게스트 디스크 암호화(BitLocker·LUKS)의 복구 키를 따로 둔다.
+- **암호화.** prod의 디스크가 암호화되어 있으면 dr의 볼륨도 dr의 기본 키 공급자로 암호화한다. 키 공급자가 없으면 시작하지 않는다.
+- **갑자기 많이 바뀌면.** 한 회차에 디스크의 30% 넘게 바뀌면 그 복구 지점에 `suspicious`를 달고 바로 앞 복구 지점을 7일 동안 지우지
+  않는다(랜섬웨어가 암호화한 내용이 복제되어도 돌아갈 곳이 남는다).
+- **풀이 차면.** 85%부터는 디스크만 맞추고 새 복구 지점을 만들지 않으며, 95%부터는 복제를 멈춘다. 가득 차서 이미 있는 복구 지점까지
+  망가지는 일을 막는다.
+- **멈추는 때.** prod에 그 VM이 없거나, 같은 이름의 **다른** VM으로 바뀌었거나, 토큰에 권한이 없으면 `failed`가 되고 까닭을 보인다.
+  복구 지점은 그대로 남는다. 닿지 않는 동안은 30초부터 최대 10분 간격으로 다시 시도한다.
+- **지우기.** 계획에서 VM을 빼거나, 풀을 바꾸거나, 복제를 끄거나, 계획을 지우면 복구 지점도 없어지므로 409 `dr_replicas_remain`으로 먼저
+  알린다. 지우려면 `delete_replicas=true`(`--delete-replicas`)로 다시 보낸다. dr의 복제 볼륨은 직접 붙이거나 지울 수 없다(409
+  `replica_volume`).
+- **API.** `GET /api/v1/dr-replicas[/{key}]`(`cluster.read`), `POST …/actions/pause|resume|sync`(`cluster.admin`). 모든 노드가 기능
+  `dr-replication`을 알아야 한다(아니면 409 `cluster_upgrading`).
 
 ### 계획 만들기
 
