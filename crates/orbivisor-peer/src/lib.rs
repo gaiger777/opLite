@@ -95,7 +95,9 @@ pub use migration::{
     MigrateIncomingResponse, MigrationReceiver, Transport,
 };
 pub use monitor::{LEASE_LIVENESS, NodeMonitor, NodeMonitorConfig, renew_liveness};
-pub use os_packages::{OsPackagesReply, OsPackagesRequest, OsPackagesSource};
+pub use os_packages::{
+    OsPackagesReply, OsPackagesRequest, OsPackagesSource, OsPatchesReply, OsPatchesRequest,
+};
 pub use placement::{PlacementRequest, PlacementSource, ShortfallRequest};
 pub use replica::{
     PrepareMode, PrepareVolume, ReplicaAbortRequest, ReplicaError, ReplicaFinishRequest,

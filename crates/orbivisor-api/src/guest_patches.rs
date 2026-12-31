@@ -1225,10 +1225,16 @@ pub(crate) async fn run_many(
 pub struct OsPackageNames {
     pub host: Option<crate::os_patches::OsPatchConfig>,
     pub guests: Option<Arc<GuestPatches>>,
+    /// 노드 자신의 지난 확인
+    pub last: crate::os_patches::LastOsPatches,
 }
 
 #[async_trait::async_trait]
 impl orbivisor_peer::OsPackagesSource for OsPackageNames {
+    async fn patches(&self) -> Option<OsPatchReport> {
+        self.last.lock().unwrap().clone()
+    }
+
     async fn names(&self, os: &str) -> Result<OsPackagesReply, String> {
         let names = match &self.host {
             Some(c) if c.os().is_some_and(|o| o.slug() == os) => c.package_names().await?,

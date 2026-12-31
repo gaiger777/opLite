@@ -1138,6 +1138,19 @@ impl Peer for PeerService {
         Ok(Response::new(reply))
     }
 
+    async fn os_patches(
+        &self,
+        req: Request<crate::os_packages::OsPatchesRequest>,
+    ) -> Result<Response<crate::os_packages::OsPatchesReply>, Status> {
+        self.authorize(&req)?;
+        let source = self
+            .os_packages
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not patch its OS"))?;
+        let report = source.patches().await;
+        Ok(Response::new(crate::os_packages::OsPatchesReply { report }))
+    }
+
     async fn kek_fetch(
         &self,
         req: Request<KekFetchRequest>,

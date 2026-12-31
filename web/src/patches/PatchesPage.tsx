@@ -26,6 +26,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useClusterFeature } from "@/flows/feature";
 import { errorMessage } from "@/i18n/errors";
 import { isIso } from "@/isos/isos";
+import { AdvisoriesSheet } from "@/patches/AdvisoriesSheet";
 import { FilesTab } from "@/patches/FilesTab";
 import {
   guests,
@@ -44,7 +45,7 @@ import {
   vmState,
 } from "@/patches/model";
 import { NodePatchDialog } from "@/patches/NodePatchDialog";
-import { AdvisoriesSheet, Counts, RebootCell, StateCell } from "@/patches/parts";
+import { Counts, RebootCell, StateCell } from "@/patches/parts";
 import { VmPatchDialog } from "@/patches/VmPatchDialog";
 import { Progress, unfinished, useUpgrades } from "@/settings/ClusterUpgradeSection";
 import { trackTask } from "@/tasks/tasks";

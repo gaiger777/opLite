@@ -262,6 +262,12 @@ fn main() {
             "crate::os_packages::OsPackagesReply",
         ))
         .method(json(
+            "os_patches",
+            "OsPatches",
+            "crate::os_packages::OsPatchesRequest",
+            "crate::os_packages::OsPatchesReply",
+        ))
+        .method(json(
             "test_bmc",
             "TestBmc",
             "crate::hardware::BmcTestRequest",

@@ -632,3 +632,5 @@
 1 771a8c330c40e3ff2b3d17fba056fe81c94f5846ed4081e237d318c4b757ebdf
 # CephView.fs_made(`GET /ceph` 응답의 칸) — 저장하지 않는다 → 같은 번호
 1 77205da26e13592e98d34e31f438b89d9f627e14540f37606e630ba35c86d987
+# 보안 공지의 CVE 설명(OsAdvisory.flaws) — 상태에는 쓰지 않고 응답에만 있다 → 같은 번호
+1 e47bf2bb6fc44a39a0658fd429ff5f51df6c879b92a13b04fb362dac7a9aadd4

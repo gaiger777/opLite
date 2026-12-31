@@ -62,9 +62,18 @@ Oracle)와 apt(Debian·Ubuntu)를 쓰는 Linux만 된다. dnf5를 쓰는 Fedora�
 차례로 확인한다. 화면은 심각도별 수, 공지(CVE, 패키지 → 수정된 버전), 재부팅 필요를 보인다. 확인하지 못하면 그 까닭과 할 일이 상태 아래에 나온다. apt는
 심각도를 알려 주지 않으므로 "보안 업데이트 N"으로 센다.
 
+**공지 보기**는 공지를 펼쳐 취약점(CVE)마다 위치(커널의 어느 기능인지, 어느 패키지인지), 문제, 피해, 공지 원문을 보인다. 피해가 큰 것부터 나오고, CVE 번호·
+패키지·설명으로 찾을 수 있다. 원문은 배포판 공지에 적힌 한 줄이라 인터넷이 없어도 보인다(패치 파일에도 들어 있다). 위치와 문제는 그 원문의 낱말로
+분류한 것이고, 분류할 수 없으면 그렇다고 적는다. 공지에 피해가 적혀 있지 않으면 그 종류에서 흔한 피해를 보이고 어림한 것임을 적는다. NVD와 Red Hat 링크는
+화면을 보는 PC가 인터넷에 연결되어 있을 때만 열린다.
+
+설명은 크기 때문에 클러스터의 상태에 저장하지 않고 확인한 노드가 가지고 있다(`GET /nodes/{key}/os-patches`, `GET /vms/{key}/os-patches`의 `flaws`). 노드를
+다시 시작한 직후처럼 설명이 없으면 CVE 번호만 나오고, **지금 확인**을 선택하면 다시 보인다. apt는 CVE와 설명을 주지 않는다.
+
 ```bash
 orbivisorctl patch status                 # 요약과 다음에 할 일
-orbivisorctl patch nodes svc01            # 노드 하나의 공지 목록
+orbivisorctl patch nodes svc01            # 노드 하나의 공지 목록과 CVE별 설명
+orbivisorctl patch nodes svc01 | grep CVE-2025-21737
 orbivisorctl patch vms                    # 게스트
 orbivisorctl patch check --node svc01     # 지금 다시 확인(--vm web-1 [--source <ISO>])
 ```

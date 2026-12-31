@@ -201,6 +201,7 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     // 용량 예측(계획 81): 모든 노드의 용량·기록을 보이므로 루트 `cluster.read`
     ("GET", "/forecast", Root(ClusterRead)),
     ("POST", "/nodes/{key}/upgrade", Root(ClusterAdmin)),
+    ("GET", "/nodes/{key}/os-patches", Read(Node)),
     // 계획 199: 노드의 패키지 저장소에 묻는 명령을 돌린다.
     ("POST", "/nodes/{key}/os-patches/check", Root(ClusterAdmin)),
     // 노드에 설치된 패키지의 목록이 든다.
