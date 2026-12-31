@@ -1,4 +1,4 @@
-import { KeyRound, Lock, Monitor, Moon, ShieldCheck, Sun, User } from "lucide-react";
+import { KeyRound, Lock, Moon, ShieldCheck, Sun, User } from "lucide-react";
 import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
@@ -20,7 +20,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { type Language, setLanguage } from "@/i18n";
-import { type Density, useDensity } from "@/lib/density";
 import { type Theme, useTheme } from "@/lib/theme";
 
 /** 비밀번호 바꾸기는 열 때 받는다(사용자 메뉴는 첫 화면 묶음에 있다) */
@@ -34,7 +33,7 @@ function initials(name: string) {
 }
 
 /**
- * 사용자 메뉴(밀도·언어·테마·단축키·내 토큰·2단계 인증·비밀번호·로그아웃). 768px 이상에서는 사이드바 아래 사용자 줄
+ * 사용자 메뉴(언어·테마·단축키·내 토큰·2단계 인증·비밀번호·로그아웃). 768px 이상에서는 사이드바 아래 사용자 줄
  * (`sidebar`, 접은 레일이면 `rail`)이고, 그 아래 폭에서는 머리줄(`header`)이다(계획 80 §1).
  */
 export function UserMenu({
@@ -48,7 +47,6 @@ export function UserMenu({
   const { logout } = useAuth();
   const me = usePrincipal();
   const navigate = useNavigate();
-  const { density, setDensity } = useDensity();
   const [changing, setChanging] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   return (
@@ -101,21 +99,6 @@ export function UserMenu({
             {me.name} · {t(`roles.${me.role}`)}
           </DropdownMenuLabel>
           <DropdownMenuSeparator />
-          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-            {t("header.density")}
-          </DropdownMenuLabel>
-          <DropdownMenuRadioGroup
-            aria-label={t("header.density")}
-            value={density}
-            onValueChange={(v) => setDensity(v as Density)}
-          >
-            <DropdownMenuRadioItem value="comfortable">
-              {t("header.densityComfortable")}
-            </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="compact">
-              {t("header.densityCompact")}
-            </DropdownMenuRadioItem>
-          </DropdownMenuRadioGroup>
           <LanguageItems />
           <ThemeItems />
           <DropdownMenuItem onSelect={onHelp}>
@@ -185,7 +168,7 @@ function LanguageItems() {
 function ThemeItems() {
   const { t } = useTranslation();
   const { theme, setTheme } = useTheme();
-  const Icon = theme === "dark" ? Moon : theme === "light" ? Sun : Monitor;
+  const Icon = theme === "dark" ? Moon : Sun;
   return (
     <DropdownMenuSub>
       <DropdownMenuSubTrigger>
@@ -198,7 +181,6 @@ function ThemeItems() {
           value={theme}
           onValueChange={(v) => setTheme(v as Theme)}
         >
-          <DropdownMenuRadioItem value="system">{t("header.themeSystem")}</DropdownMenuRadioItem>
           <DropdownMenuRadioItem value="light">{t("header.themeLight")}</DropdownMenuRadioItem>
           <DropdownMenuRadioItem value="dark">{t("header.themeDark")}</DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>

@@ -42,6 +42,7 @@ import { ConsistencyBadge } from "@/components/ConsistencyBadge";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { HintText } from "@/components/Hint";
+import { InfoButton } from "@/components/InfoButton";
 import { ListPending } from "@/components/ListPending";
 import { StatusChip } from "@/components/StatusChip";
 import { type Column, DataTable, type Filter } from "@/components/data-table/DataTable";
@@ -241,6 +242,7 @@ export function BackupTable({
   const opened = backups.find((b) => b.id === openId);
   const lockText = useLockText();
   const now = nowSecs();
+  const guard = state.get("guard");
   const filters: Filter<Backup>[] = [
     {
       id: "guard",
@@ -765,6 +767,18 @@ export function BackupTable({
         state={url ? state : undefined}
         search={url ? (backup) => `${backup.name} ${backup.spec.vm_name}` : undefined}
         filters={url ? filters : undefined}
+        toolbar={
+          url && (
+            <>
+              <InfoButton topic="backups.guard" label={t("backups.filter.label")} />
+              {(guard === "locked" || guard === "suspicious") && (
+                <p className="order-last basis-full text-sm text-muted-foreground">
+                  {t(`backups.filter.${guard}Hint`)}
+                </p>
+              )}
+            </>
+          )
+        }
         keys={url}
         rowProps={(backup) => ({ id: `backup-${backup.id}` })}
       />

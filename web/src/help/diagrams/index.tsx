@@ -988,6 +988,46 @@ function Ransomware() {
   );
 }
 
+/** 백업의 보호 상태(사용자 2026-12-31): 갑자기 많이 바뀐 백업은 랜섬웨어 의심, 그 앞의 정상 백업은 자동 잠금 */
+function BackupGuard() {
+  const d = useD("backupGuard");
+  const bars = [
+    { change: 3, h: 6 },
+    { change: 2, h: 5 },
+    { change: 3, h: 6, mark: "locked" },
+    { change: 62, h: 62, mark: "suspicious" },
+  ];
+  return (
+    <Frame id="backupGuard" h={180}>
+      <L x={10} y={12} anchor="start" size={10} tone="muted">
+        {d("changed")}
+      </L>
+      {bars.map(({ change, h, mark }, i) => {
+        const x = 14 + i * 76;
+        const bad = mark === "suspicious";
+        return (
+          <g key={i}>
+            <rect x={x} y={88 - h} width={64} height={h} rx={3} fill={STROKE[bad ? "bad" : "ok"]} />
+            <L x={x + 32} y={78 - h} size={10.5} bold tone={bad ? "bad" : undefined}>
+              {`${change}%`}
+            </L>
+            <Box x={x} y={96} w={64} h={24} tone={bad ? "bad" : "ok"} label={d(`backup${i + 1}`)} />
+            {mark && (
+              <L x={x + 32} y={133} size={10} bold tone={bad ? "bad" : "brand"}>
+                {d(mark)}
+              </L>
+            )}
+          </g>
+        );
+      })}
+      <Arrow x1={176} y1={44} x2={236} y2={44} tone="bad" label={d("attack")} labelDy={-12} />
+      <Note y={146} plain>
+        {d("note")}
+      </Note>
+    </Frame>
+  );
+}
+
 const DIAGRAMS: Record<Exclude<DiagramId, FlowId>, () => React.ReactNode> = {
   haFencing: HaFencing,
   haCheck: HaCheck,
@@ -1008,6 +1048,7 @@ const DIAGRAMS: Record<Exclude<DiagramId, FlowId>, () => React.ReactNode> = {
   dedupStore: DedupStore,
   quorum: Quorum,
   ransomware: Ransomware,
+  backupGuard: BackupGuard,
 };
 
 export default function Diagram({ id }: { id: DiagramId }) {

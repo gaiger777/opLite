@@ -45,7 +45,6 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   Table,
   TableBody,
@@ -55,7 +54,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { type Density, useDensity } from "@/lib/density";
 import { isTyping, letterKey } from "@/lib/shortcuts";
 
 /** 표의 열 하나 */
@@ -142,20 +140,20 @@ const PHONE = "(max-width: 767px)";
 export const SEARCH_MIN_ROWS = 8;
 /** 표 위(화면 머리·탭·도구 줄·표 머리)와 아래(쪽 넘기기·여백)가 쓰는 높이의 어림 */
 const FIT_CHROME_PX = 330;
-const FIT_ROW_PX = { comfortable: 40, compact: 32 } as const;
+const FIT_ROW_PX = 40;
 const FIT_MIN_ROWS = 5;
 
 /** `pageSize="fit"`의 어림값: 줄 높이(여러 줄 칸이 있는 표)와 표 밖이 쓰는 높이(탭·동작 줄이 더 있는 화면) */
 export interface FitHint {
-  /** 한 줄의 어림 높이(px). 기본은 밀도의 줄 높이(40·32) */
+  /** 한 줄의 어림 높이(px). 기본 40 */
   rowHeight?: number;
   /** 표 위아래가 쓰는 높이(px). 기본 330 */
   chrome?: number;
 }
 
 /** 창 높이에 맞는 한 쪽 줄 수(`pageSize="fit"`): 스크롤 없이 한 화면에 드는 만큼, 적어도 5줄 */
-export function fitRows(viewportHeight: number, density: Density, hint: FitHint = {}): number {
-  const row = hint.rowHeight ?? FIT_ROW_PX[density];
+export function fitRows(viewportHeight: number, hint: FitHint = {}): number {
+  const row = hint.rowHeight ?? FIT_ROW_PX;
   return Math.max(
     FIT_MIN_ROWS,
     Math.floor((viewportHeight - (hint.chrome ?? FIT_CHROME_PX)) / row),
@@ -163,11 +161,10 @@ export function fitRows(viewportHeight: number, density: Density, hint: FitHint 
 }
 
 function useFitRows(enabled: boolean, hint: FitHint | undefined): number {
-  const { density } = useDensity();
   const rowHeight = hint?.rowHeight;
   const chrome = hint?.chrome;
   // 줄 수를 둔다(창 높이가 아니라) — 창을 끄는 동안 줄 수가 바뀔 때만 다시 그린다
-  const count = () => fitRows(window.innerHeight, density, { rowHeight, chrome });
+  const count = () => fitRows(window.innerHeight, { rowHeight, chrome });
   const [rows, setRows] = useState(count);
   useEffect(() => {
     if (!enabled) {
@@ -178,7 +175,7 @@ function useFitRows(enabled: boolean, hint: FitHint | undefined): number {
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, density, rowHeight, chrome]);
+  }, [enabled, rowHeight, chrome]);
   return rows;
 }
 /** 목록 쿼리를 주지 않은 표 */
@@ -244,7 +241,7 @@ interface Props<T> {
   rowProps?(row: T, selected: readonly T[]): HTMLAttributes<HTMLTableRowElement> & { id?: string };
   /** 도구 줄 끝에 더할 것 */
   toolbar?: ReactNode;
-  /** 도구 줄 오른쪽 묶음(열·밀도 앞)에 더할 것 — 표의 보기를 바꾸는 스위치 */
+  /** 도구 줄 오른쪽 묶음(열 앞)에 더할 것 — 표의 보기를 바꾸는 스위치 */
   toolbarEnd?: ReactNode;
   /**
    * 주면 이만큼씩 페이지를 나눈다(계획 77-6 — 긴 목록을 한 쪽에 다 그리지 않게). 단축키·고르기는 지금 페이지 안에서다.
@@ -276,8 +273,6 @@ interface Props<T> {
   viewTabs?: boolean;
   /** 거름을 고르는 칸 대신 칩으로(계획 80-6) */
   chips?: boolean;
-  /** 도구 줄에 밀도(편안·촘촘) 전환을 둔다. */
-  densityToggle?: boolean;
   /** 지금 쪽에 그려진 행이 바뀔 때(보이는 줄만 실시간 값을 묻게) */
   onPageRows?(rows: readonly T[]): void;
   /**
@@ -326,7 +321,6 @@ export function DataTable<T>(props: Props<T>) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const phone = useIsPhone();
-  const { density } = useDensity();
   const { state, filters = [], rowId, peek, rowHref, keys } = props;
   const wide = useWide();
   const docked = !!props.dock && !!peek && wide && !phone;
@@ -782,14 +776,13 @@ export function DataTable<T>(props: Props<T>) {
   }, [flushedN]);
   const colSpan = visible.length + (selectable ? 1 : 0) + (expandable ? 1 : 0);
   const loading = props.query?.isPending === true && props.rows.length === 0;
-  // 열 구성·밀도가 바뀌거나 스켈레톤이 내용으로 바뀌면 폭을 새로 잰다
+  // 열 구성이 바뀌거나 스켈레톤이 내용으로 바뀌면 폭을 새로 잰다
   useStableColumns(
     tableEl,
     // 쪽을 넘기면 새로 잰다(앞 쪽의 넓은 값이 다음 쪽의 최소 폭으로 쌓이지 않게). 언어가 바뀌면 글 폭이 다르다.
     JSON.stringify([
       // 열의 폭 단계도 — 같은 열이 접혔다 펴지면(주소 열) 새로 잰다
       visible.map((c) => [c.id, c.priority ?? 1]),
-      density,
       loading,
       selectable,
       expandable,
@@ -884,7 +877,10 @@ export function DataTable<T>(props: Props<T>) {
               value={state.get(f.id)}
               onChange={(e) => state.set(f.id, e.target.value)}
             >
-              <NativeSelectOption value="">{f.label}</NativeSelectOption>
+              {/* 이름만 두면 조건 하나로 읽힌다("잠금·의심" = 둘 다인 것 — 사용자 2026-12-31) */}
+              <NativeSelectOption value="">
+                {t("table.filterAll", { name: f.label })}
+              </NativeSelectOption>
               {f.options.map((o) => (
                 <NativeSelectOption key={o.value} value={o.value}>
                   {o.label}
@@ -918,7 +914,6 @@ export function DataTable<T>(props: Props<T>) {
             }}
           />
         )}
-        {props.densityToggle && !phone && <DensityToggle />}
       </div>
     </div>
   );
@@ -945,7 +940,8 @@ export function DataTable<T>(props: Props<T>) {
     return props.emptyState;
   }
   // 행은 있는데 검색·거름으로 모두 빠졌을 때의 문장(빈 목록 문장과 구분 — Cloudscape 빈 상태)
-  const empty = props.rows.length > 0 ? t("table.noMatch") : props.empty;
+  const empty =
+    props.rows.length > 0 ? t("table.noMatchOf", { count: props.rows.length }) : props.empty;
 
   const tableRow = ({ row, index, pinned, departed }: (typeof shown)[number]) => {
     const extra = pinned || departed ? undefined : props.rowProps?.(row, chosen);
@@ -1393,28 +1389,5 @@ function DockedTable({ table, panel }: { table: ReactNode; panel: ReactNode }) {
       {side.edge}
       {panel}
     </div>
-  );
-}
-
-/** 표 머리의 밀도 전환(편안·촘촘 — 사용자 메뉴의 것과 같은 값) */
-function DensityToggle() {
-  const { t } = useTranslation();
-  const { density, setDensity } = useDensity();
-  return (
-    <ToggleGroup
-      type="single"
-      variant="outline"
-      size="sm"
-      spacing={0}
-      value={density}
-      onValueChange={(v) => v && setDensity(v as Density)}
-      aria-label={t("table.density")}
-    >
-      {(["comfortable", "compact"] as const).map((d) => (
-        <ToggleGroupItem key={d} value={d} className="px-2.5 text-xs">
-          {t(`table.densityOf.${d}`)}
-        </ToggleGroupItem>
-      ))}
-    </ToggleGroup>
   );
 }

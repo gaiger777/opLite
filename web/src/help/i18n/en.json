@@ -206,6 +206,18 @@
         "note": "With a lock policy on the DR receiving side,",
         "note2": "copies survive even if the source is lost."
       },
+      "backupGuard": {
+        "alt": "Backup protection diagram: when a VM that changes 2 to 3% a day suddenly changes 62%, that backup is marked as possible ransomware and the clean backup just before it is locked so that nobody can delete it.",
+        "changed": "Data changed in each backup",
+        "backup1": "Mon",
+        "backup2": "Tue",
+        "backup3": "Wed",
+        "backup4": "Thu",
+        "attack": "Encryption",
+        "locked": "Locked",
+        "suspicious": "Ransomware?",
+        "note": "Thursday's backup already holds the encrypted files. Restore Wednesday's backup, which is locked."
+      },
       "migrateIn": {
         "alt": "Migration diagram: VMs from VMware, an OVA file, a disk file or another Orbivisor cluster are copied, converted and become VMs in this cluster.",
         "vmware": "VMware",
@@ -828,6 +840,13 @@
         "diagram": "backupChain",
         "caution": "Backups on the same disk are lost with that disk. Keep them on another disk, a NAS or a remote cluster too.",
         "view": "The latest backup and its verification result for each VM. Tell an administrator about VMs without a recent backup."
+      },
+      "guard": {
+        "what": "This filter shows only backups that are 'Locked against deletion' or marked 'Possible ransomware'.\nLocked against deletion: nobody, administrators included, can delete the backup until the date that was set. A padlock is shown next to its name.\nPossible ransomware: the backup seems to have been made after ransomware in the VM encrypted its files. A red shield is shown next to its name.",
+        "how": "An encrypted file has completely different contents and does not compress. Each backup's amount of changed data and compression are therefore compared with earlier clean backups of the same VM. When at least 10% of the disk and at least 3 times the usual amount changed, and the new data hardly compresses, the backup is marked 'Possible ransomware'. The clean backup just before it is then locked for 14 days, so that neither a retention rule nor an intruder can delete it.",
+        "when": "When a backup is marked 'Possible ransomware', select its name to see why, and check in the VM console that files still open. If the VM is infected, disconnect it from the network and restore the locked clean backup. If you caused the change yourself, for example by turning on disk encryption, select 'Mark as false alarm'.",
+        "diagram": "backupGuard",
+        "caution": "Only backups in a backup store are checked. No judgement is made with fewer than 3 clean backups to compare, or for VMs whose data never compresses well (such as video). A backup without a mark is not proof that the VM is clean."
       },
       "target": {
         "what": "What kind of place keeps the backup.",

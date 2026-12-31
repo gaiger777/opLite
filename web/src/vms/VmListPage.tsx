@@ -615,7 +615,6 @@ export function VmListPage() {
         ]}
         viewTabs
         chips
-        densityToggle
         onPageRows={onPageRows}
         sortVersion={rank.data}
         // 이중화한 VM의 Secondary: 다른 노드의 자원을 쓰므로 VM 아래에 한 줄 더 보인다

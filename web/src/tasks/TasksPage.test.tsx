@@ -240,7 +240,7 @@ function many(n: number, state: "failed" | "succeeded" = "succeeded") {
 }
 
 /** 창 높이에 맞춘 한 쪽의 줄 수(jsdom의 창) */
-const perPage = () => fitRows(window.innerHeight, "comfortable", TASK_FIT);
+const perPage = () => fitRows(window.innerHeight, TASK_FIT);
 
 it("shows as many tasks as fit the window, with paging above and below", async () => {
   mockLists({ vm: [{ id: VM, name: "web" }], task: many(51) });

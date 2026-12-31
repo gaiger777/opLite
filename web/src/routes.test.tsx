@@ -10,7 +10,6 @@ import type { Principal } from "@/api/types";
 import { AuthProvider } from "@/auth/AuthProvider";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { LEGACY_REDIRECTS } from "@/layout/nav";
-import { DensityProvider } from "@/lib/density";
 import { ThemeProvider } from "@/lib/theme";
 import { NODE } from "@/test/fixtures";
 import { ADMIN, mockLists } from "@/test/render";
@@ -110,15 +109,13 @@ function renderApp(url: string, as: Principal = ADMIN) {
   const router = createMemoryRouter(appRoutes, { initialEntries: [url] });
   render(
     <ThemeProvider>
-      <DensityProvider>
-        <TooltipProvider>
-          <QueryClientProvider client={createQueryClient()}>
-            <AuthProvider>
-              <RouterProvider router={router} />
-            </AuthProvider>
-          </QueryClientProvider>
-        </TooltipProvider>
-      </DensityProvider>
+      <TooltipProvider>
+        <QueryClientProvider client={createQueryClient()}>
+          <AuthProvider>
+            <RouterProvider router={router} />
+          </AuthProvider>
+        </QueryClientProvider>
+      </TooltipProvider>
     </ThemeProvider>,
   );
   return router;

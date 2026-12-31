@@ -14,7 +14,6 @@ import { AppLayout } from "@/layout/AppLayout";
 import { LEGACY_FOLDER_PATHS, LEGACY_REDIRECTS } from "@/layout/nav";
 import { FolderRedirect, Redirect } from "@/layout/Redirect";
 import { RouteError } from "@/layout/RouteError";
-import { DensityProvider } from "@/lib/density";
 import { ThemeProvider } from "@/lib/theme";
 import { REMOTE_ROUTES } from "@/fleet/remoteRoutes";
 import { DashboardPage } from "@/pages/DashboardPage";
@@ -605,16 +604,14 @@ export function App() {
   const [router] = useState(routes);
   return (
     <ThemeProvider>
-      <DensityProvider>
-        <TooltipProvider delayDuration={300}>
-          <QueryClientProvider client={queryClient}>
-            <AuthProvider>
-              <RouterProvider router={router} />
-            </AuthProvider>
-            <Toaster position="bottom-right" />
-          </QueryClientProvider>
-        </TooltipProvider>
-      </DensityProvider>
+      <TooltipProvider delayDuration={300}>
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider>
+            <RouterProvider router={router} />
+          </AuthProvider>
+          <Toaster position="bottom-right" />
+        </QueryClientProvider>
+      </TooltipProvider>
     </ThemeProvider>
   );
 }

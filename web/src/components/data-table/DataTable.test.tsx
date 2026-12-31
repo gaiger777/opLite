@@ -310,7 +310,9 @@ it("shows the empty state for an empty list and a no-match line for a filtered o
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
   unmount();
   renderPage(<Harness emptyState={<p>No demos yet.</p>} />, { url: "/?q=zzz" });
-  expect(await screen.findByText("Nothing matches the search or filter.")).toBeInTheDocument();
+  expect(
+    await screen.findByText(/^Nothing matches the search or filter \(\d+ items? in all\)\.$/),
+  ).toBeInTheDocument();
   expect(screen.queryByText("No demos yet.")).not.toBeInTheDocument();
 });
 
@@ -451,14 +453,13 @@ describe("plan 85 list rules", () => {
   });
 
   it("fits the page size to the window height, at least five rows", () => {
-    // 1080px 창: 편안 18줄, 촘촘 23줄 — 스크롤 없이 한 화면
-    expect(fitRows(1080, "comfortable")).toBe(18);
-    expect(fitRows(1080, "compact")).toBe(23);
-    expect(fitRows(900, "comfortable")).toBe(14);
-    expect(fitRows(400, "comfortable")).toBe(5);
+    // 1080px 창: 18줄 — 스크롤 없이 한 화면
+    expect(fitRows(1080)).toBe(18);
+    expect(fitRows(900)).toBe(14);
+    expect(fitRows(400)).toBe(5);
     // 여러 줄 칸이 있는 표는 어림 줄 높이를, 탭·동작 줄이 더 있는 화면은 표 밖 높이를 준다
-    expect(fitRows(900, "comfortable", { rowHeight: 58, chrome: 420 })).toBe(8);
-    expect(fitRows(900, "compact", { rowHeight: 58 })).toBe(9);
+    expect(fitRows(900, { rowHeight: 58, chrome: 420 })).toBe(8);
+    expect(fitRows(900, { rowHeight: 58 })).toBe(9);
   });
 
   it("pages by the window height and offers paging above and below the table", async () => {
@@ -602,7 +603,9 @@ describe("plan 85 list rules", () => {
         await userEvent.clear(screen.getByRole("textbox", { name: "Search" }));
         await userEvent.type(screen.getByRole("textbox", { name: "Search" }), "nothing-like-this");
         expect(order()[0]).toBe("zz-builtin");
-        expect(screen.getByText("Nothing matches the search or filter.")).toBeInTheDocument();
+        expect(
+          screen.getByText(/^Nothing matches the search or filter \(\d+ items? in all\)\.$/),
+        ).toBeInTheDocument();
       } finally {
         vi.unstubAllGlobals();
       }

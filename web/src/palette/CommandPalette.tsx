@@ -20,7 +20,6 @@ import { createItems } from "@/layout/create";
 import { openManual } from "@/guide/manualEntry";
 import { useMenuGate } from "@/layout/menuGate";
 import { GROUPS as NAV_GROUPS, navOf, visibleItems, visiblePages } from "@/layout/nav";
-import { useDensity } from "@/lib/density";
 import { alive, type ResourceRef, useRefs } from "@/lib/recent";
 import { keyLabel } from "@/lib/shortcuts";
 import { useTheme } from "@/lib/theme";
@@ -127,7 +126,7 @@ function byPrefix<T extends { name: string }>(list: readonly T[], prefix: string
 }
 
 /**
- * ⌘K 명령 팔레트(설계 §5.2). 리소스 이름·IP, 모든 하위 화면, 만들기·테마·밀도 명령, VM 동작 문법을 한 입력에서
+ * ⌘K 명령 팔레트(설계 §5.2). 리소스 이름·IP, 모든 하위 화면, 만들기·테마 명령, VM 동작 문법을 한 입력에서
  * 찾는다. 확인이 필요한 동작은 `VmActionHost`로 같은 대화상자를 연다. 닫으면 연 곳으로 포커스를 돌려준다.
  */
 export function CommandPalette({
@@ -367,7 +366,6 @@ function usePaletteItems(
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { setTheme } = useTheme();
-  const { setDensity } = useDensity();
   const host = useVmActionHost();
   const { run } = useVmActions();
   const taskIndex = useTaskIndex();
@@ -704,7 +702,7 @@ function usePaletteItems(
         run: go("/settings?guide=1"),
       });
     }
-    for (const theme of ["light", "dark", "system"] as const) {
+    for (const theme of ["light", "dark"] as const) {
       list.push({
         id: `theme:${theme}`,
         group: "commands",
@@ -713,17 +711,6 @@ function usePaletteItems(
         }),
         keywords: [t("header.theme"), "theme"],
         run: () => setTheme(theme),
-      });
-    }
-    for (const density of ["comfortable", "compact"] as const) {
-      list.push({
-        id: `density:${density}`,
-        group: "commands",
-        label: t("palette.density", {
-          density: t(`header.density${density[0]!.toUpperCase()}${density.slice(1)}`),
-        }),
-        keywords: [t("header.density"), "density"],
-        run: () => setDensity(density),
       });
     }
     list.push(

@@ -150,7 +150,7 @@
   --info-fg: oklch(0.43 0.12 240);
   /* 카드 10px(rounded-xl = 7 × 1.4), 컨트롤 7px(rounded-lg), 칩·스위치는 rounded-full */
   --radius: 0.4375rem;
-  /* 밀도(lib/density.tsx): 편안함 기본, html[data-density="compact"]에서 줄인다. */
+  /* 표 행·입력 칸·단추의 높이와 간격 */
   --row-h: 40px;
   --control-h: 36px;
   --gap: 16px;
@@ -237,12 +237,6 @@
   --sidebar-accent-foreground: oklch(0.95 0.004 264);
   --sidebar-border: oklch(1 0 0 / 8%);
   --sidebar-ring: var(--brand);
-}
-
-html[data-density="compact"] {
-  --row-h: 32px;
-  --control-h: 32px;
-  --gap: 12px;
 }
 
 /* 설정 "바꾼 것만"(계획 110-9): 기본값과 다른 줄(`data-setting-changed`)만, 그런 줄이 없는 카드는 통째로 감춘다 */

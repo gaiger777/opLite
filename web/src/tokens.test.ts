@@ -139,15 +139,11 @@ describe.each(Object.entries(THEMES))("%s theme tokens", (_theme, vars) => {
   });
 });
 
-describe("density and motion tokens", () => {
-  it("defines comfortable and compact sizes", () => {
+describe("size and motion tokens", () => {
+  it("defines the row and control sizes", () => {
     expect(root["--row-h"]).toBe("40px");
     expect(root["--control-h"]).toBe("36px");
     expect(root["--gap"]).toBe("16px");
-    const compact = readBlock(css, 'html[data-density="compact"]');
-    expect(compact["--row-h"]).toBe("32px");
-    expect(compact["--control-h"]).toBe("32px");
-    expect(compact["--gap"]).toBe("12px");
   });
 
   it("turns motion off when the user asks for reduced motion", () => {

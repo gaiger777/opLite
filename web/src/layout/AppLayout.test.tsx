@@ -581,22 +581,16 @@ it("opens my API tokens and two-step verification from the account menu", async 
   expect(within(crumbs).getByText("My account")).toBeInTheDocument();
 });
 
-it("switches density, language and theme from the account menu", async () => {
+it("switches language and theme from the account menu", async () => {
   const user = userEvent.setup();
-  const wide = vi
-    .spyOn(window, "matchMedia")
-    .mockImplementation((query) => ({ ...original(query), matches: query.includes("min-width") }));
   shell();
   await user.click(await screen.findByRole("button", { name: "Account (admin)" }));
-  const group = screen.getByRole("group", { name: "Density" });
-  expect(within(group).getByRole("menuitemradio", { name: "Comfortable" })).toBeChecked();
-  await user.click(within(group).getByRole("menuitemradio", { name: "Compact" }));
-  expect(document.documentElement.dataset.density).toBe("compact");
-  expect(localStorage.getItem("opl.density")).toBe("compact");
-  wide.mockRestore();
-
-  await user.click(screen.getByRole("button", { name: "Account (admin)" }));
   await user.click(await screen.findByRole("menuitem", { name: "Theme" }));
+  // 둘 중 하나 — "시스템"은 없다(0.1.63)
+  expect((await screen.findAllByRole("menuitemradio")).map((i) => i.textContent)).toEqual([
+    "Light",
+    "Dark",
+  ]);
   // 포인터를 옮기면 하위 메뉴가 닫히므로 항목만 누른다.
   fireEvent.click(await screen.findByRole("menuitemradio", { name: "Dark" }));
   await vi.waitFor(() => expect(document.documentElement).toHaveClass("dark"));
@@ -610,7 +604,6 @@ it("switches density, language and theme from the account menu", async () => {
   // 머리줄에는 언어·테마 단추가 따로 없다.
   expect(screen.queryByRole("button", { name: /^(언어|테마|Language|Theme)$/ })).toBeNull();
   document.documentElement.classList.remove("dark");
-  document.documentElement.removeAttribute("data-density");
 });
 
 it("has a skip link to the content", async () => {

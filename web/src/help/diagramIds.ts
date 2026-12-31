@@ -19,6 +19,7 @@ export const DIAGRAM_IDS = [
   "dedupStore",
   "quorum",
   "ransomware",
+  "backupGuard",
   // 흐름 그림(계획 198): 자료는 `help/diagrams/flows.ts`
   "migrateIn",
   "migrationSource",

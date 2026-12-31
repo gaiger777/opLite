@@ -184,18 +184,18 @@ it("ignores settings of another user and sends none to them", async () => {
 
 it("follows a newer change from another browser over an old unsent one", async () => {
   answer(409);
-  apply(ANN, { theme: "light", density: "a" });
+  apply(ANN, { theme: "light", "topology.mode": "a" });
   writePref("theme", "dark");
-  writePref("density", "b");
+  writePref("topology.mode", "b");
   await flushPrefs();
   stopPrefs();
 
   answer();
   sent = [];
-  apply(ANN, { theme: "system", density: "a" });
+  apply(ANN, { theme: "system", "topology.mode": "a" });
   expect(readPref("theme")).toBe("system");
   await flushPrefs();
-  expect(sent).toEqual([{ density: "b" }]);
+  expect(sent).toEqual([{ "topology.mode": "b" }]);
 });
 
 it("remembers each user's unsent changes and deletions on a shared browser", async () => {

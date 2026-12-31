@@ -170,6 +170,16 @@ export function BackupSheet({
             )}
           </section>
 
+          {!suspicion && ready && (
+            <section className="flex flex-col gap-2" aria-labelledby="backup-suspicion">
+              <h3 id="backup-suspicion" className="font-medium">
+                {t("backups.suspicion.section")}
+              </h3>
+              <p className="text-sm text-muted-foreground">
+                {t(backup.spec.store ? "backups.suspicion.none" : "backups.suspicion.nonePool")}
+              </p>
+            </section>
+          )}
           {suspicion && (
             <section className="flex flex-col gap-3" aria-labelledby="backup-suspicion">
               <h3 id="backup-suspicion" className="flex items-center gap-2 font-medium">
