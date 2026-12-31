@@ -368,6 +368,8 @@ async fn a_pending_session_is_rejected_on_every_route() {
         "GET /backup-data/{id}",
         "POST /backup-data/{id}/keepalive",
         "GET /backup-data/{id}/disks/{disk}/extents",
+        "GET /backup-data/{id}/disks/{disk}/hashes",
+        "GET /backup-data/{id}/firmware/{kind}",
         "GET /backup-data/{id}/disks/{disk}",
         "PUT /backup-data/{id}/disks/{disk}",
         "POST /backup-data/{id}/disks/{disk}/zero",

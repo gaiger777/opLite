@@ -155,6 +155,23 @@ async fn full_then_incremental_backup_session() {
     assert_eq!(info["disks"][0]["size"], 2 * MIB);
     assert_eq!(info["disks"][1]["size"], MIB);
     assert!(info["expires_in_s"].as_u64().unwrap() > 590);
+    // 자료 경로는 로그인 없이 열리므로(표로만 인증) 틀린 표에는 모두 없는 세션으로 답한다.
+    let (get, post) = (reqwest::Method::GET, reqwest::Method::POST);
+    for (method, path) in [
+        (get.clone(), ""),
+        (post.clone(), "/keepalive"),
+        (get.clone(), "/disks/0/extents?kind=allocated"),
+        (get.clone(), "/disks/0/hashes"),
+        (get.clone(), "/disks/0"),
+        (get, "/firmware/uefi-vars"),
+        (post, "/finish"),
+    ] {
+        let r =
+            data(&env, method, &format!("{id}{path}"), "wrong").json(&json!({ "commit": false }));
+        let (status, e) = json_of(r).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {e}");
+        assert_eq!(e["code"], "session_not_found", "{path}");
+    }
     // 바뀐 구역은 증분에만
     let (status, e) = json_of(data(
         &env,
