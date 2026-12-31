@@ -175,9 +175,14 @@ export function StateBackupSection({ write, order }: { write: boolean; order: nu
   const poolName = chosen && "pool" in chosen.spec.backend ? chosen.spec.backend.pool : null;
   const pool = poolName ? (pools.data ?? []).find((p) => p.name === poolName) : undefined;
   // NFS 풀과 다른 곳의 CephFS, S3는 클러스터 밖이다. 다른 풀(디렉터리·LVM·ZFS·이 클러스터의 Ceph)은 클러스터와 함께 잃을 수 있다.
+  // Ceph를 한 번도 읽지 못했으면 이 클러스터의 것일 수 있으므로 안으로 본다.
   const kind = pool?.spec.backend.kind;
   const inside =
-    pool !== undefined && kind !== "nfs" && (kind !== "cephfs" || isManagedPool(pool, ceph.data));
+    pool !== undefined &&
+    kind !== "nfs" &&
+    (kind !== "cephfs" ||
+      (ceph.data === undefined && ceph.isError) ||
+      isManagedPool(pool, ceph.data));
   const days = saved.schedule.days ?? [];
   const toggle = (id: string) => (next: boolean) => setOpen(next ? id : null);
   const disabled = !write || busy;

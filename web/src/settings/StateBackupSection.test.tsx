@@ -1,10 +1,11 @@
 // 계획 143-2c: 클러스터 상태 백업 카드 — 저장소(클러스터 안 풀이면 밖 저장소 권장)·일정·보관 개수, 키 만들기와 복구 키(복사·
 // 보관 확인 뒤에만 닫힘), 파일 목록·내려받기, 제목 줄 오른쪽 "지금 백업", 마지막 실패
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { toast } from "sonner";
 
+import { CEPH_KEY } from "@/ceph/ceph";
 import i18n from "@/i18n";
 import { SettingsPage } from "@/settings/SettingsPage";
 import { resetTasks } from "@/tasks/tasks";
@@ -104,6 +105,30 @@ it("picks a store, recommends one outside the cluster and saves through the save
     expect(sent).toEqual({ store: "nas", schedule: { at: "02:30", days: [] }, keep: 7 }),
   );
   await expectNoAxeViolations(container, { disable: ["region"] });
+});
+
+it("keeps the advice for a CephFS store when the Ceph state cannot be read", async () => {
+  mock({ ...EMPTY, store: "ours" });
+  server.use(http.get(apiUrl("/ceph"), () => new HttpResponse(null, { status: 500 })));
+  open();
+  expect(await within(await card()).findByRole("note", {}, { timeout: 5000 })).toHaveTextContent(
+    "A store outside the cluster (NFS·S3) is recommended.",
+  );
+});
+
+it("still knows a CephFS of another cluster when a later read of the Ceph state fails", async () => {
+  mock({ ...EMPTY, store: "theirs" });
+  const { queryClient } = open();
+  const c = await card();
+  await waitFor(() => expect(queryClient.getQueryData(CEPH_KEY)).toBeDefined());
+  server.use(http.get(apiUrl("/ceph"), () => new HttpResponse(null, { status: 500 })));
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey: CEPH_KEY, exact: true });
+    // 화면은 조회 결과를 다음 차례에 받는다.
+    await new Promise((done) => setTimeout(done, 50));
+  });
+  expect(queryClient.getQueryState(CEPH_KEY)?.status).toBe("error");
+  expect(within(c).queryByRole("note")).not.toBeInTheDocument();
 });
 
 it("closes the recovery key dialog only after copying and confirming", async () => {
