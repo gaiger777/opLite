@@ -402,7 +402,9 @@ it("lists every kind of resource outside workspaces under shared", async () => {
   const user = userEvent.setup();
   open();
   expect(await screen.findByRole("heading", { name: "Shared", level: 2 })).toBeInTheDocument();
-  expect(screen.getByText(/Every workspace member can see and use them/)).toBeInTheDocument();
+  expect(
+    screen.getByText(/Every workspace member can see and use shared networks/),
+  ).toBeInTheDocument();
   const table = await screen.findByRole("table", { name: "Shared" });
   await waitFor(() =>
     expect(

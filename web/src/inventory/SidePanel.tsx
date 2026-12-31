@@ -72,7 +72,7 @@ export function SidePanel({
   const folder = inv.byId.get(id);
   const label =
     id === CLUSTER
-      ? t("inventory.shared")
+      ? t("folders.root")
       : folder
         ? pathOf(inv, id)
         : t(`inventory.section.${rootKind(id)}`);

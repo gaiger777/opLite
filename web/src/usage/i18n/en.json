@@ -67,7 +67,7 @@
     "deleted": "deleted",
     "template": "template",
     "deletedFolder": "deleted folder",
-    "root": "/ (all)",
+    "root": "All",
     "totals": "Total",
     "totalsOf_one": "Total of {{count}} VM",
     "totalsOf_other": "Total of {{count}} VMs",

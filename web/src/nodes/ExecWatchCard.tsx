@@ -82,6 +82,9 @@ export function ExecWatchCard({ node, watch }: { node: Node; watch: ExecWatch })
     const shown = g.files.filter((f) => f.path.toLowerCase().includes(q) || f.sha256.startsWith(q));
     return q === "" ? [g] : shown.length > 0 ? [{ ...g, files: shown }] : [];
   });
+  // 폴더마다 일부만 오므로 "전체"는 지금 보이는(검색하면 맞는) 파일이다.
+  const listed = groups.flatMap((g) => g.files);
+  const chosen = listed.filter((f) => picked.has(f.sha256)).length;
   const pick = (of: UnknownFile[], on: boolean) => {
     const next = new Set(picked);
     for (const f of of) {
@@ -177,6 +180,26 @@ export function ExecWatchCard({ node, watch }: { node: Node; watch: ExecWatch })
                   onChange={(e) => setQuery(e.target.value)}
                 />
               </div>
+              {admin && listed.length > 0 && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <Checkbox
+                    id="exec-pick-all"
+                    checked={chosen === listed.length ? true : chosen > 0 && "indeterminate"}
+                    onCheckedChange={(v) => pick(listed, v === true)}
+                  />
+                  <Label htmlFor="exec-pick-all" className="font-medium">
+                    {n("pickAll")}
+                  </Label>
+                  {total > unknown.length && (
+                    <span className="break-keep text-muted-foreground">
+                      {n("pickRest", { count: total - unknown.length })}
+                    </span>
+                  )}
+                  <span className="ml-auto text-muted-foreground tabular-nums">
+                    {n("picked", { chosen, count: listed.length })}
+                  </span>
+                </div>
+              )}
               {groups.length === 0 ? (
                 <p className="text-muted-foreground">{n("noMatch")}</p>
               ) : (

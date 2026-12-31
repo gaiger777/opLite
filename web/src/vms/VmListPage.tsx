@@ -28,7 +28,7 @@ import { Button } from "@/components/ui/button";
 import { cpuPending } from "@/cpu/cpu";
 import { useVmUsageSupport, type VmUsage } from "@/dashboard/usage";
 import { LockChip } from "@/encryption/LockChip";
-import { folderPath, folderTree, membersOf } from "@/folders/folders";
+import { folderLabel, folderPath, folderTree, membersOf } from "@/folders/folders";
 import { vmGpuText, vmHasGpu } from "@/gpu/use/gate";
 import { MoveButton } from "@/folders/MoveButton";
 import { formatBytes, formatMib, formatStamp } from "@/lib/format";
@@ -348,8 +348,8 @@ export function VmListPage() {
           {
             id: "folder",
             header: t("folders.folder"),
-            value: (vm: Vm) => folderPath(tree, vm.spec.folder),
-            cell: (vm: Vm) => folderPath(tree, vm.spec.folder),
+            value: (vm: Vm) => folderLabel(t, tree, vm.spec.folder),
+            cell: (vm: Vm) => folderLabel(t, tree, vm.spec.folder),
             priority: pri(3.5, 4),
           } satisfies Column<Vm>,
         ]

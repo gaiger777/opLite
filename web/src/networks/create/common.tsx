@@ -50,17 +50,17 @@ export function DraftForm<V>({
 
 /** 폴더 패널(폴더가 있을 때만 보임): 루트(권한이 있으면)와 권한이 있는 폴더 */
 export function folderPanel<V extends { folder: string }, W extends { folders: FolderOptions }>(
-  title: string,
+  t: (key: string) => string,
   at: PanelSpec<V, W>["at"],
 ): PanelSpec<V, W> {
   return {
     id: "folder",
-    title,
+    title: t("folders.folder"),
     at,
     visible: (_v, ctx) => ctx.world.folders.any,
     summary: (v, ctx) =>
       v.folder === ""
-        ? "/"
+        ? t("folders.root")
         : (ctx.world.folders.inside.find((f) => f.id === v.folder)?.path ?? v.folder),
     picker: (p) => <FolderChoices {...p} />,
   };

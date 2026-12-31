@@ -253,7 +253,7 @@ export function LoadBalancersPage() {
       id: "folder",
       header: t("folders.folder"),
       priority: 3,
-      cell: (l) => (l.spec.folder ? folderPath(l.spec.folder) : "/"),
+      cell: (l) => (l.spec.folder ? folderPath(l.spec.folder) : t("folders.root")),
     },
     {
       id: "menu",

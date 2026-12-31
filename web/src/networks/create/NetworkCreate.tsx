@@ -252,7 +252,7 @@ export function networkSpec(
       },
       picker: (p) => <AddressingForm {...p} />,
     },
-    folderPanel(t("folders.folder"), { col: 1, row: 3 }),
+    folderPanel(t, { col: 1, row: 3 }),
   ];
   return {
     id: "network",

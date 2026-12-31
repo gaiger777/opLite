@@ -84,7 +84,7 @@ function TreePane({
     (perms.has("inventory.move", nodeTarget(id))
       ? alreadyThere(t, id, payload.items)
       : t("inventory.reason.denied", {
-          name: inv.byId.get(id)?.spec.name ?? t("inventory.shared"),
+          name: inv.byId.get(id)?.spec.name ?? t("folders.root"),
         }));
 
   return (

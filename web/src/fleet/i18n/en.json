@@ -132,7 +132,6 @@
       "node": "Target node",
       "auto": "Automatic",
       "folder": "Folder",
-      "rootFolder": "/ (root)",
       "loading": "Reading the pools, networks and security groups of {{name}}…",
       "poolMap": "Storage pools",
       "networkMap": "Networks",

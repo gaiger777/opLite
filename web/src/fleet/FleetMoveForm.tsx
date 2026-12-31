@@ -298,7 +298,7 @@ export function FleetMoveSheet({
                   onChange={(e) => setFolder(e.target.value)}
                   {...a11y}
                 >
-                  <NativeSelectOption value="">{t("fleet.move.rootFolder")}</NativeSelectOption>
+                  <NativeSelectOption value="">{t("folders.root")}</NativeSelectOption>
                   {tree.folders.map((f) => (
                     <NativeSelectOption key={f.id} value={f.id}>
                       {folderPath(tree, f.id)}

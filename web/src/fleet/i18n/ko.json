@@ -132,7 +132,6 @@
       "node": "대상 노드",
       "auto": "자동",
       "folder": "폴더",
-      "rootFolder": "/ (루트)",
       "loading": "{{name}}의 풀·네트워크·보안 그룹을 읽는 중…",
       "poolMap": "스토리지 풀",
       "networkMap": "네트워크",
