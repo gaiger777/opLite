@@ -2326,12 +2326,14 @@ mod tests {
                     policy: Default::default(),
                     nodes: vec![Uuid::nil()],
                 },
-                serde_json::json!({ "kind": "ceph-s3-enable", "s3": { "host": "s3.example.com" },
+                serde_json::json!({ "kind": "ceph-s3-enable",
+                                    "s3": { "host": "s3.example.com", "port": 443 },
                                     "size": 3, "nodes": [Uuid::nil()] }),
             ),
             (
                 TaskOp::CephS3Set { s3 },
-                serde_json::json!({ "kind": "ceph-s3-set", "s3": { "host": "s3.example.com" } }),
+                serde_json::json!({ "kind": "ceph-s3-set",
+                                    "s3": { "host": "s3.example.com", "port": 443 } }),
             ),
             (
                 TaskOp::CephS3Disable,

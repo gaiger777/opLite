@@ -1669,7 +1669,10 @@ mod tests {
             ..spec
         };
         let json = serde_json::to_value(&on).unwrap();
-        assert_eq!(json["s3"], serde_json::json!({ "host": "s3.example.com" }));
+        assert_eq!(
+            json["s3"],
+            serde_json::json!({ "host": "s3.example.com", "port": 443 })
+        );
         assert_eq!(serde_json::from_value::<CephSpec>(json).unwrap(), on);
         assert_eq!(serde_json::to_value(CephDaemon::Rgw).unwrap(), "rgw");
     }
