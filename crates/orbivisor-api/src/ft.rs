@@ -701,7 +701,7 @@ impl FtManager {
                 return Ok(());
             }
             if ft.primary == me && ft.state != FtState::Protected {
-                return Err(FtReason::failed("the VM lost its second copy meanwhile"));
+                return Err(FtReason::failed("the VM lost its standby meanwhile"));
             }
             if Instant::now() >= deadline {
                 yields(false);
@@ -795,7 +795,7 @@ impl FtManager {
             }
             if Instant::now() >= deadline {
                 return Err(FtReason::failed(
-                    "the second copy of the VM still uses the volume",
+                    "the standby of the VM still uses the volume",
                 ));
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1273,7 +1273,7 @@ impl FtManager {
     async fn prepare_seat(&self, from: Uuid, round: FtRound) -> FtPrepared {
         let vm = round.vm;
         let room = self.room.as_ref();
-        let room = room.ok_or_else(|| FtReason::failed("this node cannot run a secondary"))?;
+        let room = room.ok_or_else(|| FtReason::failed("this node cannot run a standby"))?;
         if self.leaving.load(Ordering::Relaxed) {
             return Err(FtReason::failed("the other node is shutting down"));
         }

@@ -198,7 +198,7 @@ impl FtManager {
         let inv = Inventory::load(&self.cluster).map_err(|e| e.to_string())?;
         if let Err(e) = pick_ft_secondary(vm, &inv, me) {
             if self.note(vm.id, FtReason::failed(e.why)).await {
-                tracing::warn!(vm = %vm.id, reason = %e.detail, "no node can hold the second copy of a fault tolerant VM");
+                tracing::warn!(vm = %vm.id, reason = %e.detail, "no node can hold the standby of a fault tolerant VM");
             }
             return Ok(());
         }
@@ -292,7 +292,7 @@ impl FtManager {
         match stalled {
             // 멈춘 것이 이 노드의 손님이면 나아가는 쪽이 이어 간다.
             Some(0) => {
-                tracing::warn!(%vm, "the guest on this node stands still while its second copy goes on; handing over");
+                tracing::warn!(%vm, "the guest on this node stands still while its standby goes on; handing over");
                 self.yield_to_partner(vm).await.map_err(|e| e.to_string())
             }
             Some(_) => self.part(vm, ft.epoch, FtReason::GuestStalled).await,

@@ -691,7 +691,7 @@ async fn choose_base(
     }
     if crate::ft::failed_over_since(vm, base.status.created_at) {
         return Ok(Err(format!(
-            "the VM moved to its second copy since backup {:?}",
+            "the VM moved to its standby since backup {:?}",
             base.name
         )));
     }

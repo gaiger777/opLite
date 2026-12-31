@@ -1210,7 +1210,7 @@ async fn incremental_requests_fall_back_to_full_backups_with_a_reason() {
     succeeded(&backup_running(&mut env, &admin, "failed-over", true, &files).await);
     assert_eq!(
         reason(&env, "failed-over"),
-        "the VM moved to its second copy since backup \"swapped\""
+        "the VM moved to its standby since backup \"swapped\""
     );
 
     // 증분을 요청하지 않은 전체 백업은 이유를 적지 않는다.

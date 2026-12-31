@@ -1929,7 +1929,7 @@ pub fn pick_ft_secondary(vm: &Vm, inv: &Inventory, me: Uuid) -> Result<Uuid, NoS
         None => None,
         Some(id) => {
             let pool = inv.pools.iter().find(|p| p.id == id);
-            Some(pool.ok_or("the storage pool of the second copy is gone")?)
+            Some(pool.ok_or("the storage pool of the standby is gone")?)
         }
     };
     let mut pools: Vec<&StoragePool> = Vec::new();
@@ -1938,7 +1938,7 @@ pub fn pick_ft_secondary(vm: &Vm, inv: &Inventory, me: Uuid) -> Result<Uuid, NoS
         let volume = volume.ok_or_else(|| format!("volume {:?} not found", disk.volume))?;
         let its = || inv.pools.iter().find(|p| p.name == volume.spec.pool);
         let pool = pool.or_else(its);
-        pools.push(pool.ok_or("the storage pool of the second copy is gone")?);
+        pools.push(pool.ok_or("the storage pool of the standby is gone")?);
     }
     let moves = disk_moves(&vm.spec, inv, pool);
     let need = Load::of(vm, Seat::Second);
@@ -1978,7 +1978,7 @@ pub fn pick_ft_secondary(vm: &Vm, inv: &Inventory, me: Uuid) -> Result<Uuid, NoS
         };
         if room.memory_mib < need.small_mib as i64 {
             let why = format!(
-                "the second copy needs twice the memory of the VM ({} MiB)",
+                "the standby needs twice the memory of the VM ({} MiB)",
                 need.small_mib
             );
             return Some(short(why, room.memory_mib));
@@ -1989,7 +1989,7 @@ pub fn pick_ft_secondary(vm: &Vm, inv: &Inventory, me: Uuid) -> Result<Uuid, NoS
         let left = a.vm_memory_mib() as i64 - used as i64;
         (left < need.guaranteed_mib as i64).then(|| {
             let why = format!(
-                "the second copy needs {} MiB of guaranteed memory",
+                "the standby needs {} MiB of guaranteed memory",
                 need.guaranteed_mib
             );
             short(why, left)
@@ -1997,17 +1997,11 @@ pub fn pick_ft_secondary(vm: &Vm, inv: &Inventory, me: Uuid) -> Result<Uuid, NoS
     };
     if let Some(wanted) = vm.spec.ft.as_ref().and_then(|ft| ft.secondary_node) {
         let node = inv.nodes.iter().find(|n| n.id == wanted);
-        let node = node.ok_or("the node chosen for the second copy is gone")?;
+        let node = node.ok_or("the node chosen for the standby is gone")?;
         return match refusal(node) {
             Some(e) => Err(NoSecondary {
-                why: format!(
-                    "the node chosen for the second copy cannot hold it: {}",
-                    e.why
-                ),
-                detail: format!(
-                    "node {:?} cannot hold the second copy: {}",
-                    node.name, e.detail
-                ),
+                why: format!("the node chosen for the standby cannot hold it: {}", e.why),
+                detail: format!("node {:?} cannot hold the standby: {}", node.name, e.detail),
             }),
             None => Ok(wanted),
         };
@@ -2029,7 +2023,7 @@ pub fn pick_ft_secondary(vm: &Vm, inv: &Inventory, me: Uuid) -> Result<Uuid, NoS
         why.insert(e.why);
         detail.push(format!("{}: {}", n.name, e.detail));
     }
-    let none = |list: String| format!("no node can hold the second copy of the VM ({list})");
+    let none = |list: String| format!("no node can hold the standby of the VM ({list})");
     let why: Vec<String> = why.into_iter().collect();
     Err(NoSecondary {
         why: none(why.join("; ")),

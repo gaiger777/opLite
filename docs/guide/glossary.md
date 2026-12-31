@@ -241,6 +241,7 @@
 | 직접 증거 | Direct evidence | 링크·핑·풀·클러스터 링크 실패나 전원 꺼짐 — 위험 대응에 필요 |
 | 부품 | Part (component) | 하드웨어 탭의 PSU·팬·온도 센서·DIMM·디스크 하나 |
 | 정상 / 주의 / 위험 | OK / Warning / Critical | 부품 건강 단계 |
+| 활성 노드 / 대기 노드 | Active / Standby node | 무중단 이중화(FT)에서 VM을 실행하는 노드와 이어받을 노드(0.1.62 전에는 Primary/Secondary) |
 | 이중화 상실 | Redundancy lost | PSU가 하나만 남음 |
 | 소스 | Sources | hwmon·EDAC·SMART·mdraid·IPMI·BMC Redfish |
 | 무시됨 | Ignored | 무시 목록의 부품(정상으로 셈, 경보 없음) |

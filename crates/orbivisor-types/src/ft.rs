@@ -108,8 +108,8 @@ impl std::fmt::Display for FtReason {
             FtReason::LinkLost => "the two copies of the VM lost each other",
             FtReason::Stopped => "the VM is being stopped",
             FtReason::Restarted => "the VM was restarted on this node after both copies stopped",
-            FtReason::NoRoom => "the other node has no room for the second copy of the VM",
-            FtReason::GuestStalled => "the second copy of the VM does not make progress",
+            FtReason::NoRoom => "the other node has no room for the standby of the VM",
+            FtReason::GuestStalled => "the standby of the VM does not make progress",
             FtReason::Drained => "the other node is being drained",
             FtReason::Failed { message } => message,
         })

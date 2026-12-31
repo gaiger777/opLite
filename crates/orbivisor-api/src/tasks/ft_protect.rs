@@ -98,7 +98,7 @@ async fn start(ctx: &Ctx, task: &Task) -> Result<(), String> {
     }
     let inv = Inventory::load(&ctx.cluster).map_err(|e| e.to_string())?;
     let target = pick_ft_secondary(&vm, &inv, ctx.config.node).map_err(|e| {
-        tracing::warn!(vm = %id, reason = %e.detail, "no node can hold the second copy of a fault tolerant VM");
+        tracing::warn!(vm = %id, reason = %e.detail, "no node can hold the standby of a fault tolerant VM");
         e.why
     })?;
     write_progress(ctx, task.id, "preparing", MirrorProgress::default()).await;
@@ -203,7 +203,7 @@ fn replica_pool(cluster: &Cluster, vm: &Vm, disk: &Volume) -> Result<StoragePool
         None => cluster.get_by_name::<StoragePoolSpec>(&disk.spec.pool),
     };
     pool.map_err(|e| e.to_string())?
-        .ok_or_else(|| "the storage pool of the second copy is gone".into())
+        .ok_or_else(|| "the storage pool of the standby is gone".into())
 }
 
 fn disks(cluster: &Cluster, vm: &Vm) -> Result<Vec<Volume>, String> {
@@ -277,7 +277,7 @@ async fn wait_created(cluster: &Cluster, make: &Task) -> Result<(), String> {
             Some(s) if !s.state.is_finished() => {}
             failed => {
                 let why = failed.and_then(|s| s.error).unwrap_or_default();
-                return Err(format!("cannot create a disk of the second copy: {why}"));
+                return Err(format!("cannot create a disk of the standby: {why}"));
             }
         }
         tokio::time::sleep(Duration::from_millis(200)).await;

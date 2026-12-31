@@ -421,7 +421,7 @@ impl QemuHypervisor {
         let available = bytes_left(&dir)?;
         if available < need {
             return Err(DriverError::InvalidSpec(format!(
-                "{NO_ROOM} in {} for the changes of the secondary: need {need}, available {available}",
+                "{NO_ROOM} in {} for the changes of the standby: need {need}, available {available}",
                 dir.display()
             )));
         }
@@ -648,7 +648,7 @@ impl QemuHypervisor {
         let nics = nics(qmp).await?;
         if (links.mirror.len(), links.compare.len()) != (nics.len(), nics.len()) {
             return Err(DriverError::InvalidSpec(
-                "the secondary has other NICs than the VM".into(),
+                "the standby has other NICs than the VM".into(),
             ));
         }
         handle.colo_left.store(false, Ordering::Relaxed);
@@ -740,11 +740,11 @@ impl QemuHypervisor {
             if info.state.is_finished() {
                 migration_result(info)?;
                 return Err(DriverError::Migration(
-                    "the secondary did not start with the VM".into(),
+                    "the standby did not start with the VM".into(),
                 ));
             }
             if tokio::time::Instant::now() >= deadline {
-                return Err(DriverError::Timeout("the secondary to start with the VM"));
+                return Err(DriverError::Timeout("the standby to start with the VM"));
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -854,7 +854,7 @@ impl QemuHypervisor {
         let handle = self.running_handle(id)?;
         if handle.paths.dir.join(SECONDARY_MARK).exists() {
             return Err(DriverError::InvalidSpec(format!(
-                "VM {id} is a secondary on this node"
+                "VM {id} is a standby on this node"
             )));
         }
         if self.has_unmerged_overlays(id) {

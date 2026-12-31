@@ -4296,14 +4296,14 @@ pub(super) fn ft_findings(
             None => Some(FtReason::Waiting.to_string()),
             Some(FtState::Protected | FtState::Paused { task: None }) => None,
             Some(FtState::Paused { task: Some(_) }) => Some("a backup is running".into()),
-            Some(FtState::Seeding) => Some("the second copy is being made".into()),
+            Some(FtState::Seeding) => Some("the standby is being made".into()),
             Some(FtState::Unprotected { reason } | FtState::Solo { reason, .. }) => {
                 Some(reason.to_string())
             }
         };
         let why = why.filter(|_| vm.status.phase == VmPhase::Running);
         let detail = if *c == AlertCondition::FtUnprotected {
-            why.map(|why| format!("VM {} runs without its second copy: {why}", vm.name))
+            why.map(|why| format!("VM {} runs without its standby: {why}", vm.name))
         } else if *c == AlertCondition::FtSeedFailed {
             let (failed, _) = crate::ft::failed_starts(&tasks, vm.id, crate::ft::started_at(vm));
             why.filter(|_| failed >= FT_FAILED_STARTS).map(|why| {

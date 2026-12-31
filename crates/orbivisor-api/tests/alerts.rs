@@ -6196,9 +6196,9 @@ async fn fault_tolerance_alerts() {
     fired.sort();
     let want = [
         "VM lost could not be protected 3 times in a row: disk full",
-        "VM lost runs without its second copy: disk full",
+        "VM lost runs without its standby: disk full",
         "VM moved went on without a restart on node node1 after node a removed node",
-        "VM twice runs without its second copy: no node",
+        "VM twice runs without its standby: no node",
     ];
     assert_eq!(fired, want.map(|w| format!("{w:?}")));
     assert_eq!(rig.hook.hits().len(), 4, "{:?}", rig.hook.hits());

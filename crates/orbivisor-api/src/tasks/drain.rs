@@ -175,7 +175,7 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
             if Instant::now()
                 >= *seconds_until.get_or_insert(Instant::now() + ctx.config.migration_timeout)
             {
-                let why = "the second copy of a fault tolerant VM is still here";
+                let why = "the standby of a fault tolerant VM is still here";
                 not_moved.extend(left.into_iter().map(|v| (v.id, (v.name, why.into()))));
                 continue;
             }
@@ -717,7 +717,7 @@ pub(crate) fn target(
     if bundle.iter().any(|v| v.spec.ft.is_some()) {
         return Err(Blocked::coded(
             "ft_live_migration_unsupported",
-            "fault tolerant VM (handed over to its second copy, not migrated live)",
+            "fault tolerant VM (handed over to its standby, not migrated live)",
         ));
     }
     match bundle.iter().find_map(crate::scheduler::cold_only) {

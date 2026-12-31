@@ -13,18 +13,18 @@ use crate::output::{cell, json as print_json};
 #[derive(Subcommand)]
 pub(crate) enum FtCmd {
     /// 다른 노드에서 같은 VM을 함께 실행해, 노드 하나를 잃어도 재부팅 없이 계속 실행되게 한다(미검증 실험 기능).
-    /// Secondary 노드는 VM 메모리의 2배를 사용하고, IPv6·스냅샷·마이그레이션은 사용할 수 없다. 켜져 있는 VM은
+    /// 대기 노드는 VM 메모리의 2배를 사용하고, IPv6·스냅샷·마이그레이션은 사용할 수 없다. 켜져 있는 VM은
     /// 재시작(전원 껐다 켜기)해야 이중화가 시작된다.
     Enable {
         vm: String,
-        /// Secondary를 실행할 노드 이름이나 id. 없으면 자동으로 선택한다.
+        /// 대기 VM을 실행할 노드 이름이나 id. 없으면 자동으로 선택한다.
         #[arg(long)]
         node: Option<String>,
-        /// Secondary의 디스크를 저장할 풀 이름이나 id. 없으면 디스크마다 같은 이름의 풀이다.
+        /// 대기 VM의 디스크를 저장할 풀 이름이나 id. 없으면 디스크마다 같은 이름의 풀이다.
         #[arg(long)]
         pool: Option<String>,
     },
-    /// 비활성화한다. VM은 현재 노드에서 계속 실행되고 Secondary 노드의 디스크는 삭제한다.
+    /// 비활성화한다. VM은 현재 노드에서 계속 실행되고 대기 노드의 디스크는 삭제한다.
     Disable {
         vm: String,
         /// Task를 기다리지 않는다.
@@ -35,14 +35,14 @@ pub(crate) enum FtCmd {
     Pause { vm: String },
     /// 일시 중지한 이중화를 재개한다.
     Resume { vm: String },
-    /// 노드를 잃은 것처럼 Secondary로 테스트 장애 조치한다. 재부팅은 없고 1초쯤 끊긴다.
+    /// 노드를 잃은 것처럼 대기 노드로 테스트 장애 조치한다. 재부팅은 없고 1초쯤 끊긴다.
     TestFailover {
         vm: String,
         /// Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
     },
-    /// 두 노드의 VM이 모두 꺼졌고 마지막으로 실행하던 노드가 복귀하지 않을 때, Secondary 노드의 디스크로 계속 실행한다.
+    /// 두 노드의 VM이 모두 꺼졌고 마지막으로 실행하던 노드가 복귀하지 않을 때, 대기 노드의 디스크로 계속 실행한다.
     /// 실행 취소할 수 없다: 이전 노드가 복귀해도 그 노드의 디스크는 폐기한다.
     TakeOver {
         vm: String,
@@ -128,7 +128,7 @@ pub(crate) async fn run(
         FtCmd::TakeOver { vm, confirm } => {
             let r = client.request(Method::POST, &path(&vm, "/take-over"));
             client.send(r.json(&json!({ "confirm": confirm }))).await?;
-            writeln!(out, "vm {vm}: goes on with its second copy")?;
+            writeln!(out, "vm {vm}: goes on with its standby")?;
         }
         FtCmd::Status { vm } => {
             let found = client.get(&format!("/vms/{}", seg(&vm))).await?;
@@ -164,7 +164,7 @@ fn reason(state: &Value) -> Option<String> {
         "link-lost" => "the two copies of the VM lost each other".into(),
         "stopped" => "the VM is being stopped".into(),
         "restarted" => "the VM was restarted on this node after both copies stopped".into(),
-        "no-room" => "the other node has no room for the second copy of the VM".into(),
+        "no-room" => "the other node has no room for the standby of the VM".into(),
         "guest-stalled" => "one copy of the VM does not make progress".into(),
         "drained" => "the other node is being drained".into(),
         "failed" => cell(&reason["message"]),
@@ -199,8 +199,8 @@ fn print_status(
         writeln!(out, "reason: {why}")?;
     }
     if !ft.is_null() {
-        writeln!(out, "primary: {}", node(&ft["primary"]))?;
-        writeln!(out, "secondary: {}", node(&ft["secondary"]))?;
+        writeln!(out, "active: {}", node(&ft["primary"]))?;
+        writeln!(out, "standby: {}", node(&ft["secondary"]))?;
     }
     if !ft["overlay"].is_null() {
         writeln!(out, "merging the writes made since the failover")?;
@@ -319,7 +319,7 @@ mod tests {
     #[tokio::test]
     async fn goes_on_with_the_second_copy() {
         let (out, sent) = ran(&["take-over", "web", "--confirm", "web"], false).await;
-        assert_eq!(out, "vm web: goes on with its second copy\n");
+        assert_eq!(out, "vm web: goes on with its standby\n");
         let body = json!({ "confirm": "web" });
         let path = "POST /api/v1/vms/web/ft/take-over".to_string();
         assert_eq!(sent, [(path, body)]);
@@ -345,7 +345,7 @@ mod tests {
         let (out, _) = ran(&["status", "web"], false).await;
         assert_eq!(
             out,
-            "state: solo\nreason: the other node stopped answering\nprimary: svc01\nsecondary: svc02\n\
+            "state: solo\nreason: the other node stopped answering\nactive: svc01\nstandby: svc02\n\
              merging the writes made since the failover\n\
              last failover: 1970-01-01 00:00 UTC (svc02 -> svc01, 840 ms)\n"
         );

@@ -208,7 +208,7 @@ async fn the_drain_waits_when_the_node_for_the_second_copy_is_back() {
     write.await.unwrap();
     let mut status = env.cluster.get::<VmSpec>(vm.id).unwrap().unwrap().status;
     let mut ft = FtStatus::new(env.node);
-    let reason = FtReason::failed("no node can hold the second copy of the VM");
+    let reason = FtReason::failed("no node can hold the standby of the VM");
     ft.state = FtState::Unprotected { reason };
     status.ft = Some(ft);
     let write = env.cluster.update_status::<VmSpec>(vm.id, &status);

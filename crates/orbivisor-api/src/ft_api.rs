@@ -107,7 +107,7 @@ pub(crate) fn check_conflicts(
     }
     if ft.secondary_node.is_some() && ft.secondary_node == spec.node {
         return Err(ApiError::bad_request(
-            "the second copy must run on another node than the VM",
+            "the standby must run on another node than the VM",
         ));
     }
     let pool = |id: Uuid| inv.pools.iter().any(|p| p.id == id);
@@ -235,7 +235,7 @@ fn check_use_of(
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
             "forbidden",
-            "permission denied: choosing the node of the second copy needs vm.migrate on the VM",
+            "permission denied: choosing the node of the standby needs vm.migrate on the VM",
         ));
     }
     match ft.pool {
@@ -478,7 +478,7 @@ pub async fn take_over_ft(
         let refuse = |why: &str| {
             Err(ApiError::conflict(
                 "ft_state",
-                format!("VM {:?} cannot go on with its second copy: {why}", vm.name),
+                format!("VM {:?} cannot go on with its standby: {why}", vm.name),
             ))
         };
         let Some(second) = ft.secondary.filter(|_| ft.state == FtState::Protected) else {
@@ -488,7 +488,7 @@ pub async fn take_over_ft(
             return refuse("the node it ran on last is online and starts it by itself");
         }
         if !online(cluster, second)? {
-            return refuse("the node of the second copy is offline too");
+            return refuse("the node of the standby is offline too");
         }
         let mut disks = Vec::new();
         for disk in &vm.spec.disks {
@@ -535,7 +535,7 @@ async fn change(cluster: &Cluster, vm: Uuid, ev: FtEvent) -> Result<Vm, ApiError
             return Err(ApiError::conflict(
                 "ft_primary_lost",
                 format!(
-                    "the node VM {:?} ran on last is offline; the other node takes over by itself, or go on with the second copy (take-over) if both copies stopped",
+                    "the node VM {:?} ran on last is offline; the other node takes over by itself, or go on with the standby (take-over) if both copies stopped",
                     vm.name
                 ),
             ));
