@@ -36,6 +36,15 @@ error:backup_not_receiving	409	4	crates/orbivisor-api/src/backup_receive.rs
 error:backup_not_suspicious	409	1	crates/orbivisor-api/src/backup_suspicion.rs
 error:backup_on_other_node	409	2	crates/orbivisor-api/src/backup_receive.rs
 error:bmc_test_failed	BAD_GATEWAY	1	crates/orbivisor-api/src/node_hardware.rs
+error:bucket_busy	409	1	crates/orbivisor-api/src/buckets.rs
+error:bucket_gone	409	1	crates/orbivisor-api/src/buckets.rs
+error:bucket_key_exists	409	1	crates/orbivisor-api/src/buckets.rs
+error:bucket_key_replaced	409	1	crates/orbivisor-api/src/buckets.rs
+error:bucket_key_replacing	409	1	crates/orbivisor-api/src/buckets.rs
+error:bucket_limit_required	409	2	crates/orbivisor-api/src/buckets.rs
+error:bucket_lock_at_creation	409	1	crates/orbivisor-api/src/buckets.rs
+error:bucket_locked	409	1	crates/orbivisor-api/src/buckets.rs
+error:bucket_not_ready	409	1	crates/orbivisor-api/src/buckets.rs
 error:bundle_in_use	409	1	crates/orbivisor-api/src/update_bundles.rs
 error:busy	409 TOO_MANY_REQUESTS	45	crates/orbivisor-api/src/alerts/mod.rs
 error:ca_key_not_locked	409	1	crates/orbivisor-api/src/stored_secrets.rs
@@ -53,10 +62,10 @@ error:cdrom_local	409	2	crates/orbivisor-api/src/vms.rs
 error:ceph_busy	409	3	crates/orbivisor-api/src/ceph.rs
 error:ceph_crush_in_sync	409	1	crates/orbivisor-api/src/ceph_crush.rs
 error:ceph_crush_invalid	409	1	crates/orbivisor-api/src/ceph_crush.rs
-error:ceph_exists	409	8	crates/orbivisor-api/src/ceph.rs
+error:ceph_exists	409	9	crates/orbivisor-api/src/ceph.rs
 error:ceph_fs_exists	409	1	crates/orbivisor-api/src/ceph_fs.rs
 error:ceph_fs_policy	BAD_REQUEST	1	crates/orbivisor-api/src/ceph_fs.rs
-error:ceph_limit	409	5	crates/orbivisor-api/src/ceph.rs
+error:ceph_limit	409	6	crates/orbivisor-api/src/ceph.rs
 error:ceph_mds_needed	409	1	crates/orbivisor-api/src/ceph_fs.rs
 error:ceph_min_size_one	409	1	crates/orbivisor-api/src/ceph_pools.rs
 error:ceph_no_old_key	409	1	crates/orbivisor-api/src/ceph_keys.rs
@@ -66,6 +75,8 @@ error:ceph_not_ready	409	1	crates/orbivisor-api/src/ceph.rs
 error:ceph_not_safe	409	2	crates/orbivisor-api/src/ceph.rs
 error:ceph_pool_erasure	409	2	crates/orbivisor-api/src/ceph_pools.rs
 error:ceph_pool_foreign	409	1	crates/orbivisor-api/src/ceph_pools.rs
+error:ceph_s3_buckets	409	2	crates/orbivisor-api/src/ceph_s3.rs
+error:ceph_s3_exists	409	1	crates/orbivisor-api/src/ceph_s3.rs
 error:ceph_unknown_host	409	1	crates/orbivisor-api/src/ceph.rs
 error:ceph_unreachable	SERVICE_UNAVAILABLE	1	crates/orbivisor-api/src/ceph.rs
 error:certificate_in_use	409	1	crates/orbivisor-api/src/load_balancers/tls.rs
@@ -81,6 +92,7 @@ error:confidential_state_not_savable	409	1	crates/orbivisor-api/src/snapshots.rs
 error:confidential_unavailable	409	1	crates/orbivisor-api/src/vms.rs
 error:confirm_mismatch		2	crates/orbivisor-api/src/host_trust.rs
 error:confirmation_required	BAD_REQUEST	1	crates/orbivisor-api/src/settings.rs
+error:conflict	409	2	crates/orbivisor-api/src/buckets.rs
 error:console_unavailable	BAD_GATEWAY	1	crates/orbivisor-api/src/console.rs
 error:container_conflicts		1	crates/orbivisor-api/src/containers.rs
 error:container_immutable		1	crates/orbivisor-api/src/containers.rs
@@ -200,6 +212,7 @@ error:internal	INTERNAL_SERVER_ERROR	1	crates/orbivisor-api/src/error.rs
 error:invalid_acme		3	crates/orbivisor-api/src/acme/api.rs
 error:invalid_autoscale		1	crates/orbivisor-api/src/load_balancers.rs
 error:invalid_backup_store		1	crates/orbivisor-api/src/backup_stores.rs
+error:invalid_bucket		1	crates/orbivisor-api/src/buckets.rs
 error:invalid_bundle		1	crates/orbivisor-api/src/update_bundles.rs
 error:invalid_channel	BAD_REQUEST	1	crates/orbivisor-api/src/fleet_tunnel.rs
 error:invalid_credentials	FORBIDDEN UNAUTHORIZED	2	crates/orbivisor-api/src/users.rs
@@ -217,6 +230,7 @@ error:invalid_pdu		1	crates/orbivisor-api/src/pdus.rs
 error:invalid_qos		2	crates/orbivisor-api/src/cpu.rs
 error:invalid_request	BAD_REQUEST	1	crates/orbivisor-api/src/error.rs
 error:invalid_router		1	crates/orbivisor-api/src/routing.rs
+error:invalid_s3		1	crates/orbivisor-api/src/ceph_s3.rs
 error:invalid_sdn_auto		1	crates/orbivisor-api/src/sdn.rs
 error:invalid_second_factor	UNAUTHORIZED	1	crates/orbivisor-api/src/two_factor.rs
 error:invalid_share		1	crates/orbivisor-api/src/shares.rs
@@ -413,6 +427,8 @@ error:rootfs_image		2	crates/orbivisor-api/src/containers.rs
 error:rootfs_volume		1	crates/orbivisor-api/src/containers.rs
 error:router_in_use	409	1	crates/orbivisor-api/src/routing.rs
 error:rule_conflict	UNPROCESSABLE_ENTITY	1	crates/orbivisor-api/src/placement_rules.rs
+error:s3_gateway_offline	409	1	crates/orbivisor-api/src/buckets.rs
+error:s3_not_enabled	409	1	crates/orbivisor-api/src/buckets.rs
 error:same_volume_group	409	1	crates/orbivisor-api/src/disk_move.rs
 error:san_busy	409	3	crates/orbivisor-api/src/san.rs
 error:san_not_prepared	409	1	crates/orbivisor-api/src/san.rs

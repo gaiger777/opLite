@@ -1,6 +1,6 @@
 # cluster-settings
 
-> 기준 main `1100a375` (2026-12-31) · 도메인 cluster · 계보 계획 32, 182, 192, 200 · 안내서 `docs/guide/getting-started.md#업데이트`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 cluster · 계보 계획 32, 182, 192, 200, 195, 201 · 안내서 `docs/guide/getting-started.md#업데이트`
 
 ## Purpose
 
@@ -35,6 +35,11 @@ API는 루트의 `cluster.read`가 있는 주체에게만 `GET /settings`를 답
 
 - **WHEN** 전역 역할이 `operator`나 `viewer`인 사용자가 `GET /settings`를 부른다
 - **THEN** 200이다
+
+#### Scenario: 조회 사용자와 설정 화면
+
+- **WHEN** 루트 `cluster.read`는 있으나 `cluster.admin`은 없는 사용자가 웹에서 `/settings`를 연다
+- **THEN** 웹에서는 권한 안내를 보인다. 같은 사용자의 `GET /settings`는 허용한다
 
 #### Scenario: 로그인하지 않았다
 
@@ -124,6 +129,12 @@ API는 `PATCH /settings`가 담은 모든 절을 저장하기 전에 검사해 �
 
 - **WHEN** `{"updates": {"channel": "testing"}, "voters": 4}`를 보낸다
 - **THEN** 400 `invalid_request`이고 업데이트 채널도 바뀌지 않는다
+
+#### Scenario: S3가 쓰는 이름과 다른 설정을 함께 보낸다
+
+- **GIVEN** S3가 `s3.example.com`을 쓰고 있다
+- **WHEN** 관리자가 `updates`와 함께 `api_names`에 `opl.s3.example.com`을 넣거나 `web_origins`에 `https://s3.example.com:8006`을 넣는다
+- **THEN** 400 `invalid_request`이고 업데이트 설정도 쓰지 않는다. 허용 출처에서는 호스트를 뽑아 대조한다
 
 ### Requirement: `If-Match`가 지금 판과 다르면 쓰지 않는다
 
@@ -433,12 +444,12 @@ CLI `settings set`은 `two_factor.*` 키를 받으면 지금 설정을 먼저 �
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 설정은 클러스터에 하나이고 처음 쓸 때 생긴다 | `crates/orbivisor-api/src/settings.rs::current` `crates/orbivisor-api/src/settings.rs::write` `crates/orbivisor-types/src/settings.rs::SETTINGS_NAME` | `crates/orbivisor-api/tests/settings.rs::settings_default_until_the_first_patch_creates_them` | 시험 |
-| 설정은 루트의 클러스터 읽기 권한으로 읽는다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/settings.rs::get_settings` `crates/orbivisor-types/src/authz.rs::builtin_privileges` | `crates/orbivisor-api/tests/settings.rs::only_admins_change_settings` `crates/orbivisor-api/tests/permissions.rs::every_list_shows_only_the_folders_of_a_folder_user` | 시험 |
+| 설정은 루트의 클러스터 읽기 권한으로 읽는다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/settings.rs::get_settings` `crates/orbivisor-types/src/authz.rs::builtin_privileges` `web/src/layout/nav.ts::GROUPS` `web/src/layout/nav.ts::pageVisible` | `crates/orbivisor-api/tests/settings.rs::only_admins_change_settings` `crates/orbivisor-api/tests/permissions.rs::every_list_shows_only_the_folders_of_a_folder_user` `web/src/layout/nav.test.ts` | 시험 |
 | 설정은 클러스터 관리자만 바꾼다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-types/src/authz.rs::kind_privilege` | `crates/orbivisor-api/tests/settings.rs::only_admins_change_settings` | 시험 |
 | 라이선스 키는 설정 응답에 싣지 않는다 | `crates/orbivisor-api/src/settings.rs::public` `crates/orbivisor-types/src/settings.rs::SettingsSpec` | `crates/orbivisor-api/tests/subscription.rs::subscription_is_set_shown_and_removed` `crates/orbivisor-api/tests/license.rs::keys_are_added_previewed_and_removed` `crates/orbivisor-api/tests/openapi.rs::openapi_document_is_served_without_login` | 시험 |
 | 아는 절을 하나 이상 주어야 한다 | `crates/orbivisor-api/src/settings.rs::SettingsPatch` `crates/orbivisor-api/src/settings.rs::patch_settings` | `crates/orbivisor-api/tests/settings.rs::settings_patch_checks_the_request` | 시험 |
 | 준 절만 바꾼다 | `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-api/src/settings.rs::OvercommitPatch` `crates/orbivisor-api/src/backup_jobs.rs::present` | `crates/orbivisor-api/tests/settings.rs::voters_are_three_or_five` `crates/orbivisor-api/tests/settings.rs::shutdown_policy_is_written_unless_default_and_waits_for_the_feature` `crates/orbivisor-api/tests/overcommit.rs::overcommit_settings_are_validated_merged_and_cleared` | 시험 |
-| 한 요청의 절은 함께 저장되거나 하나도 저장되지 않는다 | `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-api/src/settings.rs::write` | — | 코드 |
+| 한 요청의 절은 함께 저장되거나 하나도 저장되지 않는다 | `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-api/src/settings.rs::write` `crates/orbivisor-api/src/ceph_s3.rs::check_api_names` `crates/orbivisor-api/src/two_factor.rs::origin_host` | `crates/orbivisor-api/tests/ceph.rs::an_api_name_under_the_s3_host_is_refused` | 시험 |
 | `If-Match`가 지금 판과 다르면 쓰지 않는다 | `crates/orbivisor-api/src/settings.rs::write` `crates/orbivisor-api/src/resources.rs::if_match` | `crates/orbivisor-api/tests/settings.rs::settings_patch_checks_the_request` `crates/orbivisor-api/tests/settings.rs::concurrent_first_patches_with_if_match_lose_with_412` | 시험 |
 | `If-Match`가 없으면 남의 바꿈 위에 다시 합친다 | `crates/orbivisor-api/src/settings.rs::write` | — | 코드 |
 | 같은 값이면 쓰지 않는다 | `crates/orbivisor-api/src/settings.rs::write` | `crates/orbivisor-api/tests/settings.rs::settings_default_until_the_first_patch_creates_them` | 시험 |
@@ -456,6 +467,7 @@ CLI `settings set`은 `two_factor.*` 키를 받으면 지금 설정을 먼저 �
 
 ## 확인 메모
 
+- **계보** — 계획 195의 S3 이름 충돌 검사와 계획 201의 관리자 화면 조건을 반영했다. 단일 절의 이름 충돌은 시험에서 확인하고 여러 절을 함께 보냈을 때의 거절 순서는 코드로 확인했다. 상세한 이름 대조는 `api-availability`에서 다룬다.
 - **1100a375 대조** — 기능 공지와 숨김 목록 전체 교체, 감사 설명의 역할별 id를 확인했다. 여러 절을 함께 바꿀 때의 감사 설명은 기존 Q-566과 연결된다.
 
 - **계보**:
@@ -476,7 +488,7 @@ CLI `settings set`은 `two_factor.*` 키를 받으면 지금 설정을 먼저 �
   - 카탈로그 URL의 비밀 가리기 — `image-library`, 설정 이벤트 — `watch-stream`, 설정 이력과 되돌리기 — `config-history`, 매니페스트로 바꾸기 — `declarative-apply`
   - 판 비교와 기능 알림의 일반 규칙, 판을 적지 않은 노드를 세는 방법과 409의 메시지 — `version-compat`("판의 유무로 막을 때는 판을 적지 않은 노드만 본다"). 설정이 아닌 쓰기가 어느 판정을 쓰는지 — 그 API를 가진 capability. `voters`가 낮은 판에서 막히는 규칙 — `raft-voters`("낮은 판의 노드가 있으면 상한을 바꾸지 않는다")
   - 새 클러스터가 추천 배율을 담은 설정으로 시작하는 것 — `overcommit`. 감사 로그의 저장과 조회 — `audit-log`
-  - 웹 설정 화면의 틀(읽기 전용 표시, 카드별 저장, 장과 목차, 설정 찾기, "바꾼 것만", 도움말 칸)과 처음 설정 도우미, 할당 배율 카드 — `settings-ui`
+  - 웹 설정 화면의 틀(관리자 접근 조건, 카드별 저장, 장과 목차, 설정 찾기, "바꾼 것만", 도움말 칸)과 처음 설정 도우미, 할당 배율 카드 — `settings-ui`
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
   - 대장 `Q-1685`(`declarative-compare`): 라이선스 키를 저장한 값과 다르게 선언해 막힌 계획의 `diff`에 저장한 키가 가려지지 않고 실린다(루트의 `cluster.admin`이 있을 때).
   - 결함 의심: 여러 절을 한 요청으로 바꾸면 감사 설명은 하나만 남는다. 지금 동작 — 절마다 설명을 적는데 적을 때마다 앞의 설명을 덮어써, 보낸 차례가 아니라 코드가 적는 차례의 마지막 것만 남는다. 예를 들어 `overcommit`과 `images`를 함께 보내면 메모리 위험을 확인했다는 설명이 사라지고, `energy`의 `carbon`과 `dpm`을 함께 보내면 `dpm`만 남는다. 의심하는 까닭 — 설계 `docs/superpowers/specs/2026-12-03-overcommit-design.md`는 메모리 위험을 확인한 사람을 감사 줄의 설명에 남긴다고 적었다(설정의 `memory_ack`에는 남는다). 웹은 카드마다 따로 보내므로 API와 CLI에서만 드러난다. 앵커 — `crates/orbivisor-api/src/audit.rs::detail`, `crates/orbivisor-api/src/settings.rs::patch_settings`.

@@ -1,6 +1,6 @@
 # ai-chat
 
-> 기준 main `1100a375` (2026-12-31) · 도메인 automation · 계보 계획 84, 125 · 안내서 `docs/guide/assistant.md#묻기-웹cli`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 automation · 계보 계획 84, 125, 201 · 안내서 `docs/guide/assistant.md#묻기-웹cli`
 
 ## Purpose
 
@@ -579,9 +579,11 @@ CLI는 `ai` 아래의 `ai list`·`ai show`·`ai sent`·`ai rm`으로 대화의 �
 | CLI의 ask는 답을 끝까지 받고 얻지 못하면 실패한다 | `crates/orbivisorctl/src/ask.rs::ask_within` `crates/orbivisorctl/src/ask.rs::follow` `crates/orbivisorctl/src/ask.rs::cancel_turn` `crates/orbivisorctl/src/ask.rs::TURN_DEADLINE` `crates/orbivisorctl/src/ask.rs::outcome` `crates/orbivisorctl/src/ask.rs::RECONNECTS` `crates/orbivisorctl/src/ask.rs::evidence_label` | `crates/orbivisorctl/src/ask.rs::a_typical_turn_prints_the_answer_and_its_evidence` `crates/orbivisorctl/src/ask.rs::continuing_asks_the_conversation_and_skips_older_turns` `crates/orbivisorctl/src/ask.rs::a_refusal_fails_with_its_reason` `crates/orbivisorctl/src/ask.rs::ctrl_c_cancels_the_turn` `crates/orbivisorctl/src/ask.rs::a_turn_past_the_deadline_is_cancelled_and_fails` `crates/orbivisorctl/src/ask.rs::a_dropped_stream_is_resumed_and_a_reset_discards_text` `crates/orbivisorctl/src/ask.rs::json_output_is_one_document` `crates/orbivisorctl/src/ask.rs::a_cut_off_or_incomplete_answer_is_shown_and_fails` `crates/orbivisorctl/src/ask.rs::evidence_labels_are_drawn_from_their_code` | 시험 |
 | CLI의 ai는 대화를 보이고 지운다 | `crates/orbivisorctl/src/ask.rs::ai` `crates/orbivisorctl/src/ask.rs::print_conversation` `crates/orbivisorctl/src/ask.rs::clean_line` `crates/orbivisorctl/src/ask.rs::print_json` | `crates/orbivisorctl/src/ask.rs::conversations_proposals_and_usage` `crates/orbivisorctl/src/ask.rs::escape_sequences_from_the_model_never_reach_the_terminal` `crates/orbivisorctl/src/ask.rs::control_and_escape_sequences_are_stripped` `crates/orbivisorctl/src/ask.rs::every_server_error_text_is_cleaned` | 시험 |
 | 웹은 모델의 글을 글자로만 그린다 | `web/src/assistant/text.tsx::AnswerText` `web/src/assistant/href.ts::safeHref` `web/src/assistant/useConversation.ts::useConversation` | `web/src/assistant/text.test.tsx` `web/src/assistant/href.test.ts` `web/src/assistant/AssistantDrawer.test.tsx` | 시험 |
-| 웹 서랍은 사람이 보낼 때만 묻고 확인한 뒤에 지운다 | `web/src/assistant/AssistantDrawer.tsx::AssistantDrawer` `web/src/layout/assistantEntry.tsx::openAssistant` `web/src/components/ResizableSheet.tsx::ResizableSheetContent` `web/src/components/ResizableSheet.tsx::Edge` `web/src/assistant/AssistantDrawer.tsx` | `web/src/assistant/AssistantDrawer.test.tsx` `web/src/components/ResizableSheet.test.tsx` | 시험 |
+| 웹 서랍은 사람이 보낼 때만 묻고 확인한 뒤에 지운다 | `web/src/assistant/AssistantDrawer.tsx::AssistantDrawer` `web/src/layout/assistantEntry.tsx::openAssistant` `web/src/components/ui/sheet.tsx::ResizableContent` `web/src/components/resize.tsx::Edge` `web/src/assistant/AssistantDrawer.tsx` `web/src/components/resize.tsx::useSheetWidth` | `web/src/assistant/AssistantDrawer.test.tsx` `web/src/components/resize.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **8c7a58b3 대조** — 공통 서랍의 `assistant` 폭 조절과 이름별 저장을 새 구현에서 확인했다. 작은 화면과 실제 포인터 조작은 실기 미확인이다.
 
 - **1100a375 대조** — 도우미 서랍을 끌거나 화살표 키로 조절하고 초기화하는 동작을 확인했다. 키와 폭 저장은 공통 서랍 시험에 근거한다.
 

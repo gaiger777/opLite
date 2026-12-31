@@ -1,6 +1,6 @@
 # ceph-fs
 
-> 기준 main `439f0bb0` (2026-12-31) · 도메인 storage · 계보 계획 194 · 안내서 `docs/guide/storage.md#cephfs계획-194-기능-ceph-fs`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 storage · 계보 계획 194 · 안내서 `docs/guide/storage.md#cephfs계획-194-기능-ceph-fs`
 
 ## Purpose
 
@@ -76,6 +76,11 @@ API는 `status.fs`와 `spec.keys.fs`가 모두 있으면 같은 이름의 스토
 ### Requirement: 파일 시스템 이름에서 두 Ceph 풀 이름을 만든다
 
 API는 기본 이름 `files` 또는 요청의 `name`에 `-meta`와 `-data`를 붙인 두 이름을 만들고 스토리지 풀 이름과 두 Ceph 풀 이름의 사용 여부를 검사해야 한다(SHALL).
+
+#### Scenario: 접미사 자리까지 검사한다
+
+- **WHEN** 빠른 만들기에 유효한 소문자 58자를 넣은 뒤 한 자 더 늘린다
+- **THEN** 58자는 허용하고 59자부터 제출을 막아 `-data`와 `-meta`를 붙인 풀 이름이 각각 63자 이내가 된다
 
 #### Scenario: 이름 길이와 모양
 
@@ -159,6 +164,11 @@ API는 MDS가 없는 온라인 비위트니스 노드에 `ceph-mds-add` Task를 
 ### Requirement: 파일 시스템에 필요한 마지막 MDS는 제거할 수 없다
 
 API는 파일 시스템 이름과 마운트 키가 모두 있을 때 `DELETE /ceph/mds/{node}`가 등록된 마지막 MDS를 빼면 거절하고 두 대에서 한 대로 줄이면 `force=true`를 요구해야 한다(SHALL).
+
+#### Scenario: 이름만 남은 파일 시스템을 포기한다
+
+- **WHEN** `GET /ceph` 응답에 이름만 있고 `fs_made`가 거짓이며 MDS가 한 대다
+- **THEN** 웹은 마지막 한 대 보호를 적용하지 않는다. 키가 갖춰져 `fs_made`가 참이 되면 마지막 한 대의 제거를 막는다
 
 #### Scenario: 등록된 MDS가 두 대에서 한 대로 줄어든다
 
@@ -478,11 +488,11 @@ CLI는 `ceph status`의 일반 출력에 파일 시스템 보고서가 있으면
 | 클러스터 관리자만 준비된 Ceph에 파일 시스템과 MDS를 구성한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/ceph_fs.rs::create_fs` `crates/orbivisor-api/src/ceph_fs.rs::add_mds` `crates/orbivisor-api/src/ceph_fs.rs::remove_mds` `crates/orbivisor-api/src/ceph.rs::require_ready` `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-types/src/task.rs::needs_ceph_fs` | `crates/orbivisor-api/tests/ceph.rs::file_system_routes` `crates/orbivisor-types/src/task.rs::ceph_ops_are_tagged_by_kind` | 시험 |
 | 파일 시스템과 MDS 변경은 mon·mgr 작업과 같은 자리를 쓴다 | `crates/orbivisor-api/src/ceph_fs.rs::create_fs` `crates/orbivisor-api/src/ceph.rs::create_exclusive` `crates/orbivisor-api/src/ceph.rs::check_busy` `crates/orbivisor-api/src/ceph.rs::pending_running` `crates/orbivisor-api/src/ceph.rs::create_ceph_pool` `crates/orbivisor-api/src/ceph_keys.rs::key_task_running` | `crates/orbivisor-api/tests/ceph.rs::file_system_routes` | 시험 |
 | 관리 파일 시스템은 하나이며 같은 이름으로 등록을 마칠 수 있다 | `crates/orbivisor-api/src/ceph_fs.rs::made` `crates/orbivisor-api/src/ceph_fs.rs::create_fs` `crates/orbivisor-api/src/tasks/ceph/fs.rs::create_fs` `crates/orbivisor-api/src/ceph_fs.rs::managed_fs` `crates/orbivisor-api/src/shares.rs::check_spec` | `crates/orbivisor-api/tests/ceph.rs::the_last_mds_cannot_be_removed_while_the_file_system_exists` `crates/orbivisor-api/tests/ceph_tasks.rs::a_managed_shared_folder_is_a_subvolume` | 시험 |
-| 파일 시스템 이름에서 두 Ceph 풀 이름을 만든다 | `crates/orbivisor-api/src/ceph_fs.rs::create_fs` `crates/orbivisor-driver/src/ceph/fs.rs::fs_pools` `crates/orbivisor-api/src/resources.rs::check_name` `crates/orbivisor-types/src/resource.rs::validate_name` `crates/orbivisor-api/src/ceph.rs::check_ceph_pool_free` `crates/orbivisor-types/src/storage.rs::valid_ceph_name` | `crates/orbivisor-api/tests/ceph.rs::file_system_routes` | 시험 |
+| 파일 시스템 이름에서 두 Ceph 풀 이름을 만든다 | `crates/orbivisor-api/src/ceph_fs.rs::create_fs` `crates/orbivisor-driver/src/ceph/fs.rs::fs_pools` `crates/orbivisor-api/src/resources.rs::check_name` `crates/orbivisor-types/src/resource.rs::validate_name` `crates/orbivisor-api/src/ceph.rs::check_ceph_pool_free` `crates/orbivisor-types/src/storage.rs::valid_ceph_name` `web/src/ceph/create/quick.tsx::FsCard` | `crates/orbivisor-api/tests/ceph.rs::file_system_routes` `web/src/ceph/create/quick.test.tsx` | 시험 |
 | 사본을 놓을 자리에 맞는 복제 정책만 받는다 | `crates/orbivisor-api/src/ceph_fs.rs::create_fs` `crates/orbivisor-types/src/ceph.rs::CephPoolPolicy` `crates/orbivisor-api/src/ceph.rs::replica_size` `crates/orbivisor-api/src/ceph_pools.rs::places` `crates/orbivisor-api/src/ceph.rs::status_view` | `crates/orbivisor-api/tests/ceph.rs::file_system_routes` | 시험 |
 | MDS 자동 선택은 기존 서버를 포함해 두 대를 목표로 한다 | `crates/orbivisor-api/src/ceph_fs.rs::mds_nodes` `crates/orbivisor-api/src/ceph.rs::daemon_node` `crates/orbivisor-api/src/scheduler.rs::free_memory_mib` | `crates/orbivisor-api/tests/ceph.rs::file_system_routes` `crates/orbivisor-api/tests/ceph.rs::an_unfinished_file_system_is_filled_or_given_up` | 시험 |
 | MDS 추가는 노드별 유닛이 켜진 뒤 기록한다 | `crates/orbivisor-api/src/ceph_fs.rs::add_mds` `crates/orbivisor-api/src/ceph.rs::daemon_node` `crates/orbivisor-api/src/tasks/ceph/fs.rs::add_mds` `crates/orbivisor-api/src/tasks/ceph.rs::install` `crates/orbivisor-api/src/tasks/ceph.rs::open_firewall` `crates/orbivisor-driver/src/ceph/install.rs::FIREWALL_DAEMONS` `crates/orbivisor-driver/src/ceph/fs.rs::create_mds` `crates/orbivisor-types/src/ceph.rs::mds_name` | `crates/orbivisor-api/tests/ceph.rs::the_last_mds_cannot_be_removed_while_the_file_system_exists` `crates/orbivisor-api/tests/ceph_tasks.rs::adding_and_removing_an_mds` `crates/orbivisor-driver/src/ceph/fs.rs::creates_and_removes_an_mds` `crates/orbivisor-types/src/ceph.rs::file_system_keys_follow_the_client_generation` | 시험 |
-| 파일 시스템에 필요한 마지막 MDS는 제거할 수 없다 | `crates/orbivisor-api/src/ceph_fs.rs::remove_mds` `crates/orbivisor-api/src/ceph_fs.rs::made` | `crates/orbivisor-api/tests/ceph.rs::the_last_mds_cannot_be_removed_while_the_file_system_exists` `crates/orbivisor-api/tests/ceph.rs::an_unfinished_file_system_is_filled_or_given_up` | 시험 |
+| 파일 시스템에 필요한 마지막 MDS는 제거할 수 없다 | `crates/orbivisor-api/src/ceph_fs.rs::remove_mds` `crates/orbivisor-api/src/ceph_fs.rs::made` `web/src/ceph/fs.tsx::FsSection` `crates/orbivisor-api/src/ceph.rs` | `crates/orbivisor-api/tests/ceph.rs::the_last_mds_cannot_be_removed_while_the_file_system_exists` `crates/orbivisor-api/tests/ceph.rs::an_unfinished_file_system_is_filled_or_given_up` `web/src/ceph/CephPage.test.tsx` | 시험 |
 | MDS를 멈추기 전에 Ceph의 허용 여부를 묻는다 | `crates/orbivisor-api/src/tasks/ceph/fs.rs::remove_mds` `crates/orbivisor-driver/src/ceph/fs.rs::remove_mds` `crates/orbivisor-driver/src/ceph/lifecycle.rs::retire_dir` `crates/orbivisor-api/src/tasks/ceph.rs::finished` `crates/orbivisor-api/src/tasks/ceph.rs::drop_admin_keyring` | `crates/orbivisor-api/tests/ceph_tasks.rs::adding_and_removing_an_mds` `crates/orbivisor-driver/src/ceph/fs.rs::creates_and_removes_an_mds` | 시험 |
 | 파일 시스템 생성 Task는 한 mon에서 MDS 추가를 지휘한다 | `crates/orbivisor-api/src/ceph_fs.rs::create_fs` `crates/orbivisor-api/src/ceph.rs::pool_node` `crates/orbivisor-types/src/task.rs::CephFsCreate` `crates/orbivisor-api/src/tasks/ceph/fs.rs::create_fs` `crates/orbivisor-api/src/tasks/ceph.rs::run_on` | `crates/orbivisor-api/tests/ceph.rs::file_system_routes` `crates/orbivisor-types/src/task.rs::ceph_ops_are_tagged_by_kind` `crates/orbivisor-api/tests/ceph_tasks.rs::creating_a_file_system_registers_a_cephfs_pool` | 시험 |
 | 기존 Ceph 풀과 파일 시스템의 용도를 확인한 뒤 이어서 만든다 | `crates/orbivisor-api/src/tasks/ceph/fs.rs::create_fs` `crates/orbivisor-driver/src/ceph/fs.rs::check_fs` `crates/orbivisor-driver/src/ceph/fs.rs::create_fs` `crates/orbivisor-driver/src/ceph/policy.rs::apply_replicated_rule` | `crates/orbivisor-driver/src/ceph/fs.rs::creating_a_file_system_resumes` `crates/orbivisor-driver/src/ceph/fs.rs::does_not_take_over_other_pools_or_file_systems` `crates/orbivisor-api/tests/ceph_tasks.rs::an_unfinished_file_system_keeps_its_name` `crates/orbivisor-api/tests/ceph_tasks.rs::a_file_system_is_not_made_when_the_rbd_key_cannot_be_narrowed` | 시험 |
@@ -503,6 +513,8 @@ CLI는 `ceph status`의 일반 출력에 파일 시스템 보고서가 있으면
 | 웹에서 파일 시스템과 MDS 상태를 보고 제거를 확인한다 | `web/src/ceph/CephStatusView.tsx::CephStatusView` `web/src/ceph/fs.tsx::FsSection` `web/src/ceph/fs.tsx::WideVms` `web/src/ceph/ceph.ts::mdsName` `web/src/ceph/lifecycle.tsx::DaemonActions` | `web/src/ceph/CephPage.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **8c7a58b3 대조** — Q-2026·2027의 생성·정리 조건을 웹과 API에서 대조했다. 실제 MDS 전환은 제외했다.
 
 - **439f0bb0 대조** — 공유 폴더의 관리형 파일 시스템 판별 조건을 반영했다. 관리형 하위 볼륨은 모의 명령으로 확인한다. 이름이 다를 때의 처리는 코드 근거다.
 
@@ -530,6 +542,5 @@ CLI는 `ceph status`의 일반 출력에 파일 시스템 보고서가 있으면
   - 유지보수·차례 재시작 — `ceph-lifecycle`, 세대 교체와 옛 키 폐기 — `ceph-keys`, 노드 제거 후 MDS 기록 정리 — `cluster-membership`
   - 바깥 CephFS의 등록·풀 사용 범위 — `storage-pools`, 파일 볼륨 형식과 생성 — `volumes`, MDS 부족의 경보 조건과 지속 시간 — `alert-rules`
 - **남은 의문**
-  - [Q-2027 모의 재현](../../reviews/419a61f6/reproduction.md#q-2027). 미완료 상태에서 웹과 API가 마지막 MDS를 다르게 취급한다. `web/src/ceph/fs.tsx::FsSection`은 `ceph.fs`에 이름만 있으면 등록 대수를 `web/src/ceph/lifecycle.tsx::DaemonActions`에 넘겨 한 대의 제거를 막는다. `crates/orbivisor-api/src/ceph_fs.rs::made`는 키까지 있어야 완성으로 본다. `crates/orbivisor-api/tests/ceph.rs::an_unfinished_file_system_is_filled_or_given_up`은 이름만 남았을 때 마지막 MDS 제거 요청을 202로 받는다고 단언한다.
-  - [Q-2026 모의 재현](../../reviews/419a61f6/reproduction.md#q-2026). `web/src/ceph/create/quick.tsx::FsCard`는 `web/src/lib/validName.ts::validName`으로 63자까지 받는다. `crates/orbivisor-api/src/ceph.rs::check_ceph_pool_free`는 접미사를 붙인 뒤 길이를 확인하므로 59~63자의 소문자 이름은 전송 후 거절된다. `crates/orbivisor-api/tests/ceph.rs::file_system_routes`는 60자 요청의 400을 확인한다.
+  - 이전 모의 재현 [Q-2026](../../reviews/419a61f6/reproduction.md#q-2026)·[Q-2027](../../reviews/419a61f6/reproduction.md#q-2027)의 화면 조건은 각각 58자 제한과 `fs_made` 판정으로 바뀌었다.
   - 이 대조는 코드와 시험 본문 기준이다. 실제 노드 사이의 하위 Task, MDS 장애 인계, 커널 연결 복구와 키 교체 중 I/O는 직접 재현하지 않았다.

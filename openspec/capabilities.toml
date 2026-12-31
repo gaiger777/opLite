@@ -65,14 +65,16 @@ uses = [
   "error:cluster_changed",
   "feature:usb-redirect",
   "kind:ceph",
+  "feature:ceph-s3",
 ]
-plans = [5, 6, 12, 65, 79, 92, 119, 142, 171, 172, 174, 187, 194]
+plans = [5, 6, 12, 65, 79, 92, 119, 142, 171, 172, 174, 187, 194, 195]
 docs = [
   "docs/guide/getting-started.md#실행-linux-kvm",
   "docs/superpowers/specs/2026-10-20-opl-node-core-design.md",
   "docs/superpowers/specs/2026-10-27-robustness-design.md",
   "docs/guide/getting-started.md",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/cluster.rs",
@@ -96,6 +98,7 @@ code = [
   "crates/orbivisor-types/src/cluster.rs",
   "crates/orbivisor-api/src/usb.rs",
   "crates/orbivisor-types/src/ceph.rs",
+  "crates/orbivisor-types/src/s3.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/cluster.rs",
@@ -361,12 +364,16 @@ uses = [
   "error:cluster_upgrading",
   "error:internal",
   "feature:ca-lock",
+  "kind:ceph",
+  "feature:ceph-s3",
+  "error:invalid_request",
 ]
-plans = [46, 48, 73, 100, 171]
+plans = [46, 48, 73, 100, 171, 195]
 docs = [
   "docs/guide/cluster.md#앞단-프록시와-vip-api-가용성",
   "docs/superpowers/specs/2026-11-11-availability-scale-design.md",
   "docs/guide/cluster.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/acme/install.rs",
@@ -401,6 +408,7 @@ code = [
   "crates/orbivisord/src/notify.rs",
   "packaging/deb/orbivisord.service",
   "crates/orbivisor-api/src/cert_keeper.rs",
+  "crates/orbivisor-api/src/ceph_s3.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/acme_api.rs",
@@ -428,6 +436,7 @@ tests = [
   "crates/orbivisorctl/src/cli.rs",
   "crates/orbivisord/src/config.rs",
   "crates/orbivisord/src/notify.rs",
+  "crates/orbivisor-api/tests/ceph.rs",
 ]
 
 [[capability]]
@@ -476,6 +485,8 @@ uses = [
   "kind:shared-folder",
   "feature:role-menus",
   "setting:hidden_menus",
+  "feature:ceph-s3",
+  "feature:s3-buckets",
 ]
 plans = [
   32,
@@ -499,6 +510,7 @@ plans = [
   194,
   199,
   200,
+  195,
 ]
 docs = [
   "docs/guide/patching.md#스키마-판-규칙",
@@ -512,6 +524,7 @@ docs = [
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
   "docs/superpowers/specs/2026-12-30-plan199-os-patching-design.md",
   "docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-types/src/version.rs",
@@ -540,6 +553,7 @@ code = [
   "crates/orbivisor-api/src/realms.rs",
   "crates/orbivisor-api/src/scim_tokens.rs",
   "crates/orbivisor-api/src/resources.rs",
+  "crates/orbivisor-api/src/tasks.rs",
 ]
 tests = [
   "crates/orbivisord/tests/version.rs",
@@ -657,7 +671,7 @@ uses = [
   "feature:os-patching",
   "kind:shared-folder",
 ]
-plans = [118, 143, 152, 169, 171, 177, 179, 181, 193, 194, 199]
+plans = [118, 143, 152, 169, 171, 177, 179, 181, 193, 194, 199, 201]
 docs = [
   "docs/guide/cluster.md#클러스터-업그레이드",
   "docs/guide/patching.md#롤링-업그레이드-순서",
@@ -669,6 +683,7 @@ docs = [
   "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
   "docs/superpowers/specs/2026-12-30-plan199-os-patching-design.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/cluster_upgrades/mod.rs",
@@ -702,6 +717,8 @@ code = [
   "crates/orbivisord/tests/upgrade.rs",
   "crates/orbivisor-api/src/resources.rs",
   "crates/orbivisor-api/src/update_bundles.rs",
+  "web/src/layout/AppLayout.tsx",
+  "web/src/layout/nav.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/cluster_upgrades.rs",
@@ -718,6 +735,7 @@ tests = [
   "crates/orbivisor-api/src/cluster_upgrades/manager.rs",
   "crates/orbivisor-api/tests/os_patches.rs",
   "crates/orbivisorctl/src/upgrade.rs",
+  "web/src/layout/nav.test.ts",
 ]
 
 [[capability]]
@@ -1023,7 +1041,7 @@ uses = [
   "feature:os-patching",
   "kind:shared-folder",
 ]
-plans = [5, 12, 45, 152, 157, 175, 177, 179, 181, 186, 192, 194, 199]
+plans = [5, 12, 45, 152, 157, 175, 177, 179, 181, 186, 192, 194, 199, 201]
 docs = [
   "docs/guide/web-ui.md#알림-센터",
   "docs/superpowers/specs/2026-10-27-robustness-design.md",
@@ -1034,6 +1052,7 @@ docs = [
   "docs/superpowers/specs/2026-12-30-plan192-storage-balance-design.md",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
   "docs/superpowers/specs/2026-12-30-plan199-os-patching-design.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/tasks.rs",
@@ -1077,8 +1096,9 @@ code = [
   "crates/orbivisor-api/src/tasks/sdn.rs",
   "crates/orbivisor-api/src/ceph.rs",
   "crates/orbivisor-api/src/ceph_fs.rs",
-  "web/src/components/ResizableSheet.tsx",
   "web/src/dashboard/attentionItems.ts",
+  "web/src/components/resize.tsx",
+  "web/src/components/ui/sheet.tsx",
 ]
 tests = [
   "crates/orbivisor-api/tests/tasks.rs",
@@ -1114,7 +1134,7 @@ tests = [
   "crates/orbivisor-api/tests/ceph.rs",
   "crates/orbivisor-api/tests/ceph_tasks.rs",
   "crates/orbivisor-api/tests/guest_patches.rs",
-  "web/src/components/ResizableSheet.test.tsx",
+  "web/src/components/resize.test.tsx",
 ]
 
 [[capability]]
@@ -1150,12 +1170,13 @@ uses = [
   "kind:port-mirror",
   "kind:tls-certificate",
 ]
-plans = [62, 100, 178, 181, 184, 185]
+plans = [62, 100, 178, 181, 184, 185, 195]
 docs = [
   "docs/superpowers/specs/2026-12-11-metrics-stream-design.md",
   "docs/architecture.md",
   "docs/guide/folders.md",
   "docs/guide/web-ui.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz/index.rs",
@@ -1269,13 +1290,18 @@ uses = [
   "feature:storage-balance",
   "feature:role-menus",
   "setting:hidden_menus",
+  "kind:ceph",
+  "feature:ceph-s3",
+  "web:/settings",
 ]
-plans = [32, 182, 188, 192, 200]
+plans = [32, 182, 188, 192, 200, 195, 201]
 docs = [
   "docs/guide/getting-started.md",
   "docs/superpowers/specs/2026-11-05-install-update-subscription-design.md",
   "docs/superpowers/specs/2026-12-30-plan192-storage-balance-design.md",
   "docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/audit.rs",
@@ -1293,6 +1319,9 @@ code = [
   "crates/orbivisor-api/src/host_trust.rs",
   "crates/orbivisor-api/src/wire_encryption.rs",
   "crates/orbivisor-api/src/overcommit_api.rs",
+  "crates/orbivisor-api/src/ceph_s3.rs",
+  "crates/orbivisor-api/src/two_factor.rs",
+  "web/src/layout/nav.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/cluster_upgrades.rs",
@@ -1313,6 +1342,8 @@ tests = [
   "crates/orbivisor-api/tests/openapi.rs",
   "crates/orbivisor-api/tests/wire_encryption.rs",
   "crates/orbivisor-api/tests/storage_balance.rs",
+  "crates/orbivisor-api/tests/ceph.rs",
+  "web/src/layout/nav.test.ts",
 ]
 
 [[capability]]
@@ -1350,10 +1381,15 @@ uses = [
   "feature:sealed-secrets",
   "feature:memory-reclaim",
   "setting:memory_reclaim",
+  "web:/settings/certificates",
+  "web:/settings/license",
+  "web:/settings/key-providers",
+  "web:/security",
 ]
-plans = [80, 85, 86, 92, 110, 118, 143, 188]
+plans = [80, 85, 86, 92, 110, 118, 143, 188, 201]
 docs = [
   "docs/guide/web-ui.md#설정-화면",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "web/src/components/FormDialog.tsx",
@@ -1372,6 +1408,9 @@ code = [
   "web/src/settings/parts.tsx",
   "web/src/settings/save.ts",
   "web/src/settings/MemoryReclaimSection.tsx",
+  "web/src/components/resize.tsx",
+  "web/src/layout/AppLayout.tsx",
+  "web/src/settings/i18n/ko.json",
 ]
 tests = [
   "web/src/components/setupMode.test.tsx",
@@ -1384,6 +1423,9 @@ tests = [
   "web/src/settings/SettingsPage.test.tsx",
   "web/src/settings/save.test.tsx",
   "web/src/settings/MemoryReclaimSection.test.tsx",
+  "web/src/components/resize.test.tsx",
+  "web/src/layout/AppLayout.test.tsx",
+  "web/src/layout/nav.test.ts",
 ]
 [[capability]]
 id = "remotes"
@@ -1446,7 +1488,7 @@ uses = [
   "error:remote_identity_taken",
   "feature:ca-lock",
 ]
-plans = [37, 90, 122, 171, 172, 174]
+plans = [37, 90, 122, 171, 172, 174, 201]
 docs = [
   "docs/guide/backup.md#원격-클러스터",
   "docs/guide/fleet.md#원격-잇기와-토큰-구성",
@@ -1454,6 +1496,7 @@ docs = [
   "docs/superpowers/specs/2026-12-17-plan122-remote-token-design.md",
   "docs/superpowers/specs/2026-12-06-fleet-design.md",
   "docs/guide/backup.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/remotes.rs",
@@ -1479,6 +1522,7 @@ code = [
   "web/src/remotes/create/remote.tsx",
   "web/src/remotes/remotes.ts",
   "web/src/remotes/tokenState.tsx",
+  "web/src/layout/nav.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/remotes.rs",
@@ -1498,6 +1542,7 @@ tests = [
   "web/src/remotes/create/requests.test.ts",
   "crates/orbivisord/tests/remotes.rs",
   "crates/orbivisor-api/tests/ca_identity.rs",
+  "web/src/layout/nav.test.ts",
 ]
 
 [[capability]]
@@ -1526,12 +1571,13 @@ uses = [
   "api:GET /vms",
   "api:POST /vms/{key}/actions/{action}",
 ]
-plans = [37, 90]
+plans = [37, 90, 201]
 docs = [
   "docs/guide/backup.md#원격-클러스터",
   "docs/guide/fleet.md#쓸-수-있는-때와-권한",
   "docs/guide/fleet.md#원격-화면에-들어가기",
   "docs/superpowers/specs/2026-12-06-fleet-design.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/remote_proxy.rs",
@@ -1588,7 +1634,7 @@ uses = [
   "web:/fleet/c/*",
   "feature:upgrade-rollback",
 ]
-plans = [90, 179]
+plans = [90, 179, 201]
 docs = [
   "docs/guide/fleet.md#한-화면으로-보기",
   "docs/guide/fleet.md#찾기",
@@ -1596,6 +1642,7 @@ docs = [
   "docs/guide/fleet.md#설정",
   "docs/superpowers/specs/2026-12-06-fleet-design.md",
   "docs/guide/fleet.md#한계",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz_routes.rs",
@@ -1647,12 +1694,13 @@ uses = [
   "priv:vm.console",
   "web:/fleet",
 ]
-plans = [90]
+plans = [90, 201]
 docs = [
   "docs/guide/fleet.md#원격-화면에-들어가기",
   "docs/guide/fleet.md#한계",
   "docs/superpowers/specs/2026-12-06-fleet-design.md",
   "docs/guide/fleet.md#쓸-수-있는-때와-권한",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "web/src/App.tsx",
@@ -1666,6 +1714,7 @@ code = [
   "web/src/layout/nav.ts",
   "web/src/nodes/NodeDetailPage.tsx",
   "web/src/vms/detail/tabs.ts",
+  "web/src/layout/AppLayout.tsx",
 ]
 tests = [
   "web/src/fleet/RemoteScope.test.tsx",
@@ -4384,8 +4433,12 @@ uses = [
   "api:POST /rehearsals",
   "error:ft_live_migration_unsupported",
   "task:vm-ft-protect",
+  "kind:ceph",
+  "feature:ceph-maintenance",
+  "feature:ceph-s3",
+  "error:ceph_not_ok_to_stop",
 ]
-plans = [39, 101, 148, 177, 179, 180, 199]
+plans = [39, 101, 148, 177, 179, 180, 199, 195]
 docs = [
   "docs/guide/cluster.md#노드-유지보수와-비우기",
   "docs/superpowers/specs/2026-11-09-node-maintenance-design.md",
@@ -4394,6 +4447,7 @@ docs = [
   "docs/guide/ft.md",
   "docs/guide/flows.md#저장하기-전에-미리-보기",
   "docs/superpowers/specs/2026-12-30-plan199-os-patching-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz_routes.rs",
@@ -4419,6 +4473,7 @@ code = [
   "crates/orbivisor-api/src/ft.rs",
   "crates/orbivisor-api/src/ft/keep.rs",
   "crates/orbivisor-types/src/upgrade.rs",
+  "crates/orbivisor-api/src/ceph.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/scheduler.rs",
@@ -4768,14 +4823,18 @@ uses = [
   "error:ha_capacity",
   "task:node-package-install",
   "feature:vm-ft",
+  "kind:ceph",
+  "feature:ceph-s3",
+  "feature:ceph-fs",
 ]
-plans = [93, 94, 143, 177]
+plans = [93, 94, 143, 177, 195]
 docs = [
   "docs/guide/energy.md#dpm-모드와-설정",
   "docs/guide/energy.md#언제-끄고-언제-깨우나",
   "docs/guide/energy.md#안전-규칙",
   "docs/superpowers/specs/2026-12-07-energy-design.md",
   "docs/guide/ft.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/dpm_api.rs",
@@ -4840,8 +4899,11 @@ uses = [
   "error:invalid_request",
   "error:not_found",
   "error:forbidden",
+  "kind:ceph",
+  "feature:ceph-s3",
+  "feature:ceph-fs",
 ]
-plans = [93, 101, 123]
+plans = [93, 101, 123, 195]
 docs = [
   "docs/guide/energy.md#깨우기-준비",
   "docs/guide/energy.md#깨우기-시험",
@@ -4849,6 +4911,7 @@ docs = [
   "docs/guide/energy.md#단계와-리더-바뀜",
   "docs/guide/energy.md#경보감사prometheus",
   "docs/superpowers/specs/2026-12-07-energy-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/alerts/engine.rs",
@@ -5913,12 +5976,13 @@ uses = [
   "error:key_provider_in_use",
   "error:key_provider_default",
 ]
-plans = [103, 181, 188]
+plans = [103, 181, 188, 201]
 docs = [
   "docs/guide/encryption.md#키-공급자-내장과-kmip",
   "docs/guide/encryption.md#복구-키",
   "docs/guide/encryption.md#키-바꾸기회전",
   "docs/superpowers/specs/2026-12-14-disk-encryption-design.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/key_providers.rs",
@@ -5944,11 +6008,15 @@ code = [
   "web/src/components/FormDialog.tsx",
   "web/src/encryption/KeyProvidersPage.tsx",
   "web/src/encryption/model.ts",
+  "web/src/layout/AppLayout.tsx",
+  "web/src/layout/nav.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/key_providers.rs",
   "crates/orbivisor-api/tests/alerts.rs",
   "web/src/encryption/KeyProvidersPage.test.tsx",
+  "crates/orbivisor-types/src/alert.rs",
+  "web/src/layout/nav.test.ts",
 ]
 
 [[capability]]
@@ -5991,12 +6059,19 @@ uses = [
   "task:ceph-mds-add",
   "task:ceph-mds-remove",
   "api:GET /vms",
+  "feature:ceph-s3",
+  "task:ceph-rgw-add",
+  "task:ceph-rgw-remove",
+  "task:ceph-s3-enable",
+  "task:ceph-s3-set",
+  "task:ceph-s3-disable",
 ]
-plans = [56, 194]
+plans = [56, 194, 195]
 docs = [
   "docs/guide/storage.md#ceph-자동-구성",
   "docs/superpowers/specs/2026-11-11-availability-scale-design.md",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/ceph.rs",
@@ -6019,6 +6094,9 @@ code = [
   "crates/orbivisor-api/src/tasks/ceph/fs.rs",
   "crates/orbivisor-driver/src/ceph/fs.rs",
   "crates/orbivisor-types/src/node.rs",
+  "crates/orbivisor-api/src/tasks/ceph/s3.rs",
+  "crates/orbivisor-api/src/watch.rs",
+  "crates/orbivisor-driver/src/ceph/conf.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/ceph.rs",
@@ -6029,6 +6107,7 @@ tests = [
   "crates/orbivisor-driver/src/ceph/host.rs",
   "crates/orbivisor-types/src/ceph.rs",
   "crates/orbivisorctl/src/ceph.rs",
+  "crates/orbivisor-driver/src/ceph/install.rs",
 ]
 
 [[capability]]
@@ -6136,11 +6215,19 @@ uses = [
   "task:ceph-mds-add",
   "task:ceph-mds-remove",
   "feature:ceph-fs",
+  "feature:ceph-s3",
+  "feature:s3-buckets",
+  "task:ceph-rgw-add",
+  "task:ceph-rgw-remove",
+  "task:ceph-s3-enable",
+  "task:ceph-s3-set",
+  "task:ceph-s3-disable",
 ]
-plans = [130, 194]
+plans = [130, 194, 195]
 docs = [
   "docs/guide/storage.md#ceph-자동-구성",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/ceph.rs",
@@ -6167,6 +6254,9 @@ code = [
   "crates/orbivisor-api/src/ceph_fs.rs",
   "crates/orbivisor-api/src/tasks/ceph/fs.rs",
   "crates/orbivisor-driver/src/ceph/fs.rs",
+  "crates/orbivisor-api/src/s3_agent.rs",
+  "crates/orbivisor-api/src/tasks/ceph/s3.rs",
+  "crates/orbivisor-driver/src/ceph/rgw.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/ceph.rs",
@@ -6217,12 +6307,17 @@ uses = [
   "cli:task get",
   "cli:cluster remove-node",
   "task:ceph-fs-create",
+  "feature:ceph-s3",
+  "task:ceph-s3-enable",
+  "task:ceph-s3-disable",
+  "task:ceph-s3-set",
 ]
-plans = [56, 130, 131, 194]
+plans = [56, 130, 131, 194, 195]
 docs = [
   "docs/guide/storage.md#ceph-자동-구성",
   "docs/guide/storage.md#ceph-rbd-풀",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/ceph_pools.rs",
@@ -6248,6 +6343,7 @@ code = [
   "web/src/ceph/create/quick.tsx",
   "crates/orbivisor-api/src/ceph_fs.rs",
   "crates/orbivisor-api/src/tasks/ceph/fs.rs",
+  "crates/orbivisor-types/src/task.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/ceph.rs",
@@ -6260,6 +6356,7 @@ tests = [
   "crates/orbivisor-api/src/ceph.rs",
   "crates/orbivisor-driver/src/ceph/host.rs",
   "crates/orbivisor-types/src/ceph.rs",
+  "crates/orbivisor-driver/src/ceph/policy.rs",
 ]
 
 [[capability]]
@@ -6368,6 +6465,274 @@ tests = [
   "crates/orbivisord/src/pools.rs",
   "web/src/ceph/CephPage.test.tsx",
   "web/src/ceph/create/quick.test.tsx",
+]
+
+[[capability]]
+id = "s3-gateway"
+domain = "storage"
+title = "Ceph S3 게이트웨이와 서비스 주소 관리"
+status = "verified"
+owns = [
+  "api:GET /ceph/s3",
+  "api:POST /ceph/s3",
+  "api:PATCH /ceph/s3",
+  "api:DELETE /ceph/s3",
+  "api:POST /ceph/rgw",
+  "api:DELETE /ceph/rgw/{node}",
+  "cli:ceph s3",
+  "cli:ceph s3 enable",
+  "cli:ceph s3 status",
+  "cli:ceph s3 set",
+  "cli:ceph s3 disable",
+  "cli:ceph rgw",
+  "cli:ceph rgw add",
+  "cli:ceph rgw remove",
+  "task:ceph-s3-enable",
+  "task:ceph-s3-set",
+  "task:ceph-s3-disable",
+  "task:ceph-rgw-add",
+  "task:ceph-rgw-remove",
+  "feature:ceph-s3",
+]
+uses = [
+  "api:GET /ceph",
+  "api:GET /ceph/status",
+  "api:GET /vms",
+  "api:GET /tls-certificates/{key}",
+  "api:GET /certificates/{key}",
+  "api:GET /tasks/{key}",
+  "api:POST /tasks/{key}/cancel",
+  "cli:cluster ca sign",
+  "cli:task get",
+  "web:/ceph",
+  "web:/buckets",
+  "priv:cluster.admin",
+  "priv:cluster.read",
+  "kind:ceph",
+  "kind:node",
+  "kind:vip-holder",
+  "kind:tls-certificate",
+  "kind:certificate",
+  "kind:ca-request",
+  "kind:s3-bucket",
+  "feature:ceph-crush-topology",
+  "feature:vip",
+  "task:ceph-pool-create",
+  "task:ceph-key-rotate",
+  "task:ceph-key-revoke",
+  "task:ceph-node-restart",
+  "task:ceph-rolling-restart",
+  "alert:s3_down",
+  "alert:s3_gateway_down",
+  "error:ceph_busy",
+  "error:ceph_exists",
+  "error:ceph_limit",
+  "error:ceph_not_ready",
+  "error:ceph_unreachable",
+  "error:cluster_upgrading",
+  "error:invalid_request",
+  "error:node_offline",
+  "error:not_found",
+  "error:forbidden",
+  "error:certificate_in_use",
+  "error:not_cancellable",
+  "error:ceph_s3_buckets",
+  "error:ceph_s3_exists",
+  "error:conflict",
+  "error:invalid_s3",
+  "failure:task_interrupted",
+  "failure:package_install_failed",
+]
+plans = [195]
+docs = ["docs/guide/storage.md", "docs/superpowers/specs/2026-12-30-plan195-s3-design.md"]
+code = [
+  "crates/orbivisor-api/src/acme/api.rs",
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/backups.rs",
+  "crates/orbivisor-api/src/ceph.rs",
+  "crates/orbivisor-api/src/ceph_agent.rs",
+  "crates/orbivisor-api/src/ceph_fs.rs",
+  "crates/orbivisor-api/src/ceph_keys.rs",
+  "crates/orbivisor-api/src/ceph_pools.rs",
+  "crates/orbivisor-api/src/ceph_s3.rs",
+  "crates/orbivisor-api/src/cert_keeper.rs",
+  "crates/orbivisor-api/src/cluster.rs",
+  "crates/orbivisor-api/src/disk_move.rs",
+  "crates/orbivisor-api/src/load_balancers/tls.rs",
+  "crates/orbivisor-api/src/s3_agent.rs",
+  "crates/orbivisor-api/src/settings.rs",
+  "crates/orbivisor-api/src/tasks.rs",
+  "crates/orbivisor-api/src/tasks/ceph.rs",
+  "crates/orbivisor-api/src/tasks/ceph/fs.rs",
+  "crates/orbivisor-api/src/tasks/ceph/s3.rs",
+  "crates/orbivisor-api/src/tasks/failure.rs",
+  "crates/orbivisor-api/src/tls_certificates.rs",
+  "crates/orbivisor-api/src/vip.rs",
+  "crates/orbivisor-driver/src/ceph/fs.rs",
+  "crates/orbivisor-driver/src/ceph/host.rs",
+  "crates/orbivisor-driver/src/ceph/install.rs",
+  "crates/orbivisor-driver/src/ceph/maintenance.rs",
+  "crates/orbivisor-driver/src/ceph/policy.rs",
+  "crates/orbivisor-driver/src/ceph/rgw.rs",
+  "crates/orbivisor-driver/src/vip.rs",
+  "crates/orbivisor-types/src/ceph.rs",
+  "crates/orbivisor-types/src/host.rs",
+  "crates/orbivisor-types/src/s3.rs",
+  "crates/orbivisor-types/src/task.rs",
+  "crates/orbivisorctl/src/ceph.rs",
+  "crates/orbivisorctl/src/ceph_s3.rs",
+  "crates/orbivisorctl/src/client.rs",
+  "web/src/buckets/S3Section.tsx",
+  "web/src/buckets/s3.ts",
+  "web/src/ceph/CephStatusView.tsx",
+  "web/src/storage/san.ts",
+]
+tests = [
+  "crates/orbivisor-api/src/ceph_s3.rs",
+  "crates/orbivisor-api/src/vip.rs",
+  "crates/orbivisor-api/tests/buckets.rs",
+  "crates/orbivisor-api/tests/ceph.rs",
+  "crates/orbivisor-api/tests/ceph_tasks.rs",
+  "crates/orbivisor-api/tests/vip.rs",
+  "crates/orbivisor-driver/src/ceph/fs.rs",
+  "crates/orbivisor-driver/src/ceph/rgw.rs",
+  "crates/orbivisor-driver/src/vip.rs",
+  "crates/orbivisor-types/src/ceph.rs",
+  "crates/orbivisor-types/src/s3.rs",
+  "crates/orbivisorctl/src/ceph_s3.rs",
+  "crates/orbivisord/tests/upgrade.rs",
+  "web/src/buckets/buckets.test.tsx",
+]
+
+[[capability]]
+id = "s3-buckets"
+domain = "storage"
+title = "S3 버킷과 접근 키 관리"
+status = "verified"
+owns = [
+  "api:GET /buckets",
+  "api:POST /buckets",
+  "api:GET /buckets/{key}",
+  "api:GET /buckets/{key}/connection",
+  "api:PATCH /buckets/{key}",
+  "api:DELETE /buckets/{key}",
+  "api:POST /buckets/{key}/keys",
+  "api:PATCH /buckets/{key}/keys/{name}",
+  "api:DELETE /buckets/{key}/keys/{name}",
+  "api:POST /buckets/{key}/keys/{name}/rotate",
+  "cli:bucket",
+  "cli:bucket list",
+  "cli:bucket get",
+  "cli:bucket create",
+  "cli:bucket set",
+  "cli:bucket delete",
+  "cli:bucket connection",
+  "cli:bucket key",
+  "cli:bucket key list",
+  "cli:bucket key create",
+  "cli:bucket key set",
+  "cli:bucket key rotate",
+  "cli:bucket key delete",
+  "feature:s3-buckets",
+  "kind:s3-bucket",
+  "priv:bucket.keys",
+  "task:bucket-create",
+  "task:bucket-apply",
+  "task:bucket-delete",
+  "web:/buckets",
+  "web:/buckets/:name",
+]
+uses = [
+  "api:GET /watch",
+  "api:GET /inventory/search",
+  "api:POST /apply",
+  "api:GET /manifests",
+  "api:POST /history/{kind}/{key}/restore",
+  "api:POST /folders/{id}/members",
+  "api:POST /tasks/{key}/cancel",
+  "api:GET /tasks/{key}",
+  "api:GET /ceph/s3",
+  "kind:ceph",
+  "priv:storage.allocate",
+  "priv:system.read",
+  "alert:bucket_nearly_full",
+  "alert:bucket_key_expiring",
+  "error:bucket_*",
+  "error:invalid_bucket",
+  "error:s3_gateway_offline",
+  "error:s3_not_enabled",
+  "error:ceph_unreachable",
+  "error:cluster_upgrading",
+  "error:folder_required",
+  "error:forbidden",
+  "error:not_found",
+  "error:invalid_request",
+  "error:name_taken",
+  "error:not_cancellable",
+  "error:quota_exceeded",
+  "error:revision_mismatch",
+  "failure:task_interrupted",
+]
+plans = [195]
+docs = ["docs/guide/storage.md", "docs/superpowers/specs/2026-12-30-plan195-s3-design.md"]
+code = [
+  "crates/orbivisor-api/src/alerts/engine.rs",
+  "crates/orbivisor-api/src/authz/mod.rs",
+  "crates/orbivisor-api/src/authz/owners.rs",
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/bucket_keeper.rs",
+  "crates/orbivisor-api/src/buckets.rs",
+  "crates/orbivisor-api/src/ceph.rs",
+  "crates/orbivisor-api/src/cluster.rs",
+  "crates/orbivisor-api/src/declarative/apply.rs",
+  "crates/orbivisor-api/src/declarative/kinds/mod.rs",
+  "crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs",
+  "crates/orbivisor-api/src/declarative/plan.rs",
+  "crates/orbivisor-api/src/disk_move.rs",
+  "crates/orbivisor-api/src/error.rs",
+  "crates/orbivisor-api/src/folders.rs",
+  "crates/orbivisor-api/src/history.rs",
+  "crates/orbivisor-api/src/inventory.rs",
+  "crates/orbivisor-api/src/permissions.rs",
+  "crates/orbivisor-api/src/resources.rs",
+  "crates/orbivisor-api/src/s3_agent.rs",
+  "crates/orbivisor-api/src/tasks.rs",
+  "crates/orbivisor-api/src/tasks/bucket.rs",
+  "crates/orbivisor-api/src/tasks/failure.rs",
+  "crates/orbivisor-api/src/watch.rs",
+  "crates/orbivisor-cluster/src/folders.rs",
+  "crates/orbivisor-driver/src/ceph/s3_users.rs",
+  "crates/orbivisor-store/src/backend/s3_admin.rs",
+  "crates/orbivisor-types/src/alert.rs",
+  "crates/orbivisor-types/src/authz.rs",
+  "crates/orbivisor-types/src/bucket.rs",
+  "crates/orbivisor-types/src/bucket_policy.rs",
+  "crates/orbivisor-types/src/manifest.rs",
+  "crates/orbivisor-types/src/quota.rs",
+  "crates/orbivisorctl/src/bucket.rs",
+  "crates/orbivisorctl/src/client.rs",
+  "crates/orbivisorctl/src/declarative.rs",
+  "web/src/buckets/BucketForm.tsx",
+  "web/src/buckets/BucketPage.tsx",
+  "web/src/buckets/BucketsPage.tsx",
+  "web/src/buckets/ConnectionGuide.tsx",
+  "web/src/buckets/DeleteBucket.tsx",
+  "web/src/buckets/SecretDialog.tsx",
+  "web/src/buckets/buckets.ts",
+  "web/src/buckets/keys.tsx",
+]
+tests = [
+  "crates/orbivisor-api/src/bucket_keeper.rs",
+  "crates/orbivisor-api/tests/alerts.rs",
+  "crates/orbivisor-api/tests/buckets.rs",
+  "crates/orbivisor-cluster/src/folders.rs",
+  "crates/orbivisor-driver/src/ceph/s3_users.rs",
+  "crates/orbivisor-store/src/backend/s3_admin.rs",
+  "crates/orbivisor-types/src/alert.rs",
+  "crates/orbivisor-types/src/bucket.rs",
+  "crates/orbivisor-types/src/bucket_policy.rs",
+  "crates/orbivisorctl/src/bucket.rs",
+  "web/src/buckets/buckets.test.tsx",
 ]
 
 [[capability]]
@@ -8400,13 +8765,14 @@ uses = [
   "feature:usb-redirect",
   "web:/",
 ]
-plans = [20, 21, 79, 143, 148, 175, 176, 187]
+plans = [20, 21, 79, 143, 148, 175, 176, 187, 201]
 docs = [
   "docs/guide/vms.md#라이브-마이그레이션",
   "docs/guide/patching.md#qemu-올리기",
   "docs/superpowers/specs/2026-10-30-live-migration-design.md",
   "docs/superpowers/specs/2026-12-22-plan143-state-backup-patching-design.md",
   "docs/guide/vms.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz_routes.rs",
@@ -8754,7 +9120,7 @@ uses = [
   "feature:shared-folders",
   "kind:shared-folder",
 ]
-plans = [90, 91, 94, 106, 187, 194]
+plans = [90, 91, 94, 106, 187, 194, 201]
 docs = [
   "docs/guide/fleet.md#쓸-수-있는-때와-권한",
   "docs/guide/fleet.md#라이브로-옮기기",
@@ -8763,6 +9129,7 @@ docs = [
   "docs/guide/fleet.md#설정",
   "docs/superpowers/specs/2026-12-06-fleet-design.md",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz/index.rs",
@@ -8801,6 +9168,9 @@ code = [
   "crates/orbivisor-api/src/fleet_incoming.rs",
   "crates/orbivisor-api/src/usb.rs",
   "crates/orbivisor-api/src/shares.rs",
+  "crates/orbivisor-api/src/tasks/fleet_receive.rs",
+  "web/src/composer/Composer.tsx",
+  "web/src/migrate/create/remote.tsx",
 ]
 tests = [
   "crates/orbivisor-api/tests/confidential.rs",
@@ -8817,6 +9187,8 @@ tests = [
   "crates/orbivisor-types/src/storage.rs",
   "crates/orbivisor-api/src/fleet_move.rs",
   "crates/orbivisor-api/tests/shares.rs",
+  "crates/orbivisor-api/src/fleet_tunnel.rs",
+  "crates/orbivisor-types/src/fleet_move.rs",
 ]
 
 [[capability]]
@@ -9522,6 +9894,8 @@ tests = [
   "web/src/backups/storeBackups.test.tsx",
   "web/src/backupStores/BackupStoresPage.test.tsx",
   "web/src/backupStores/stores.test.ts",
+  "crates/orbivisor-api/src/tasks/backup_store.rs",
+  "crates/orbivisor-types/src/backup_store.rs",
 ]
 
 [[capability]]
@@ -11299,7 +11673,6 @@ uses = [
   "api:DELETE /users/{key}/two-factor",
   "api:DELETE /tokens/{key}",
   "web:/login",
-  "web:/settings/permissions",
   "kind:api-token",
   "kind:two-factor",
   "kind:grant",
@@ -11329,8 +11702,9 @@ uses = [
   "error:local_admin_required",
   "error:role_from_scim",
   "feature:saml-scim",
+  "web:/settings/roles",
 ]
-plans = [5, 9, 13, 62, 102, 127, 151, 161, 193]
+plans = [5, 9, 13, 62, 102, 127, 151, 161, 193, 201]
 docs = [
   "docs/guide/access.md#로그인과-세션",
   "docs/guide/folders.md#내장-역할과-전역-역할",
@@ -11338,6 +11712,7 @@ docs = [
   "docs/superpowers/specs/2026-11-18-folders-permissions-quotas-2fa-design.md",
   "docs/guide/access.md",
   "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/users.rs",
@@ -11369,6 +11744,8 @@ code = [
   "crates/orbivisor-api/src/user_prefs.rs",
   "crates/orbivisor-api/src/scim_sync.rs",
   "crates/orbivisor-api/src/scim_tokens.rs",
+  "web/src/layout/AppLayout.tsx",
+  "web/src/layout/nav.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/auth.rs",
@@ -11380,6 +11757,7 @@ tests = [
   "web/src/accounts/ChangePasswordDialog.test.tsx",
   "web/src/accounts/UsersPage.test.tsx",
   "crates/orbivisor-api/tests/scim.rs",
+  "web/src/layout/nav.test.ts",
 ]
 
 [[capability]]
@@ -11840,13 +12218,15 @@ uses = [
   "web:/inventory",
   "kind:shared-folder",
   "feature:shared-folders",
+  "kind:s3-bucket",
 ]
-plans = [62, 83, 101, 102, 194]
+plans = [62, 83, 101, 102, 194, 195]
 docs = [
   "docs/guide/folders.md#폴더",
   "docs/guide/folders.md#공간",
   "docs/superpowers/specs/2026-11-18-folders-permissions-quotas-2fa-design.md",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz_routes.rs",
@@ -11928,14 +12308,16 @@ uses = [
   "web:/inventory",
   "kind:shared-folder",
   "feature:shared-folders",
+  "kind:s3-bucket",
 ]
-plans = [83, 102, 194]
+plans = [83, 102, 194, 195]
 docs = [
   "docs/guide/folders.md#공간",
   "docs/guide/folders.md#종류-폴더를-공간으로업그레이드",
   "docs/superpowers/specs/2026-12-01-folder-workspace-design.md",
   "docs/superpowers/specs/2026-12-13-space-simplify-design.md",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/audit.rs",
@@ -12004,13 +12386,16 @@ uses = [
   "kind:shared-folder",
   "error:share_limit_required",
   "feature:shared-folders",
+  "kind:s3-bucket",
+  "error:bucket_limit_required",
 ]
-plans = [62, 66, 67, 83, 101, 102, 194]
+plans = [62, 66, 67, 83, 101, 102, 194, 195]
 docs = [
   "docs/guide/folders.md#폴더",
   "docs/guide/folders.md#위임과-상승-막기",
   "docs/guide/folders.md#호스트-폴더와-공간-전용-노드-그룹",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/audit.rs",
@@ -12042,6 +12427,7 @@ code = [
   "web/src/vms/VmListPage.tsx",
   "crates/orbivisor-api/src/containers.rs",
   "crates/orbivisor-api/src/shares.rs",
+  "crates/orbivisor-api/src/buckets.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/node_folders.rs",
@@ -12061,6 +12447,7 @@ tests = [
   "web/src/inventory/InventoryPage.test.tsx",
   "web/src/inventory/model.test.ts",
   "crates/orbivisor-api/tests/shares.rs",
+  "crates/orbivisor-api/tests/buckets.rs",
 ]
 
 [[capability]]
@@ -12095,14 +12482,18 @@ uses = [
   "error:not_found",
   "kind:shared-folder",
   "feature:shared-folders",
+  "kind:s3-bucket",
+  "web:/settings/roles",
 ]
-plans = [83, 101, 102, 194]
+plans = [83, 101, 102, 194, 195, 201]
 docs = [
   "docs/guide/folders.md#폴더",
   "docs/guide/folders.md#공용-자원",
   "docs/guide/folders.md#웹-화면",
   "docs/superpowers/specs/2026-12-01-folder-workspace-design.md",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/inventory.rs",
@@ -12122,6 +12513,8 @@ code = [
   "web/src/inventory/model.ts",
   "web/src/inventory/InventoryTree.tsx",
   "web/src/inventory/SidePanel.tsx",
+  "web/src/components/resize.tsx",
+  "web/src/inventory/MembersPanel.tsx",
 ]
 tests = [
   "crates/orbivisor-api/tests/inventory.rs",
@@ -12175,13 +12568,18 @@ uses = [
   "kind:shared-folder",
   "error:share_limit_required",
   "feature:shared-folders",
+  "kind:s3-bucket",
+  "api:POST /buckets",
+  "api:PATCH /buckets/{key}",
+  "error:bucket_limit_required",
 ]
-plans = [62, 64, 66, 67, 68, 83, 94, 177, 194]
+plans = [62, 64, 66, 67, 68, 83, 94, 177, 194, 195]
 docs = [
   "docs/guide/folders.md#할당량",
   "docs/superpowers/specs/2026-11-18-folders-permissions-quotas-2fa-design.md",
   "docs/guide/ft.md",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz_routes.rs",
@@ -12207,6 +12605,7 @@ code = [
   "web/src/inventory/InventoryPage.tsx",
   "web/src/inventory/SidePanel.tsx",
   "crates/orbivisor-api/src/shares.rs",
+  "crates/orbivisor-api/src/buckets.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/error.rs",
@@ -12227,6 +12626,7 @@ tests = [
   "web/src/folders/UsageBars.test.tsx",
   "web/src/numa/numa.test.tsx",
   "crates/orbivisor-api/tests/shares.rs",
+  "crates/orbivisor-api/tests/buckets.rs",
 ]
 
 [[capability]]
@@ -12283,8 +12683,10 @@ uses = [
   "kind:shared-folder",
   "priv:share.use",
   "feature:shared-folders",
+  "kind:s3-bucket",
+  "priv:bucket.keys",
 ]
-plans = [62, 83, 101, 102, 151, 175, 178, 183, 187, 194]
+plans = [62, 83, 101, 102, 151, 175, 178, 183, 187, 194, 195]
 docs = [
   "docs/guide/folders.md#권한",
   "docs/guide/folders.md#위임과-상승-막기",
@@ -12292,6 +12694,7 @@ docs = [
   "docs/superpowers/specs/2026-12-01-folder-workspace-design.md",
   "docs/guide/folders.md",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz/mod.rs",
@@ -12332,6 +12735,7 @@ tests = [
   "crates/orbivisor-api/tests/containers.rs",
   "crates/orbivisor-api/tests/lb_tls.rs",
   "crates/orbivisor-api/tests/port_mirrors.rs",
+  "crates/orbivisor-api/tests/buckets.rs",
 ]
 
 [[capability]]
@@ -12369,8 +12773,13 @@ uses = [
   "priv:share.use",
   "feature:shared-folders",
   "kind:shared-folder",
+  "api:GET /users",
+  "api:PUT /users/{key}",
+  "web:/settings/users",
+  "setting:hidden_menus",
+  "priv:bucket.keys",
 ]
-plans = [62, 77, 83, 102, 151, 187, 194]
+plans = [62, 77, 83, 102, 151, 187, 194, 195, 201]
 docs = [
   "docs/guide/folders.md#권한",
   "docs/guide/folders.md#공간",
@@ -12378,6 +12787,8 @@ docs = [
   "docs/superpowers/specs/2026-12-13-space-simplify-design.md",
   "docs/guide/folders.md",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "web/src/inventory/MembersPanel.tsx",
@@ -12387,7 +12798,6 @@ code = [
   "web/src/permissions/PermissionsPanel.tsx",
   "web/src/permissions/PermissionsSheet.tsx",
   "web/src/permissions/PrincipalPicker.tsx",
-  "web/src/permissions/SettingsPermissionsPage.tsx",
   "web/src/permissions/create/role.tsx",
   "web/src/permissions/grants.ts",
   "web/src/permissions/human.ts",
@@ -12396,10 +12806,17 @@ code = [
   "web/src/permissions/strings.ts",
   "web/src/auth/permissions.ts",
   "web/src/usb/VmUsbSection.tsx",
+  "web/src/accounts/UsersPage.tsx",
+  "web/src/layout/AppLayout.tsx",
+  "web/src/layout/nav.ts",
+  "web/src/permissions/RolesPage.tsx",
+  "web/src/roleMenus/RoleMenus.tsx",
 ]
 tests = [
   "web/src/inventory/Permissions.test.tsx",
   "web/src/permissions/permissions.test.tsx",
+  "web/src/layout/nav.test.ts",
+  "web/src/permissions/RolesPage.test.tsx",
 ]
 [[capability]]
 id = "effective-permissions"
@@ -12443,8 +12860,10 @@ uses = [
   "kind:shared-folder",
   "priv:share.use",
   "feature:shared-folders",
+  "kind:s3-bucket",
+  "priv:bucket.keys",
 ]
-plans = [62, 83, 101, 102, 151, 161, 171, 175, 177, 193, 194]
+plans = [62, 83, 101, 102, 151, 161, 171, 175, 177, 193, 194, 195]
 docs = [
   "docs/guide/folders.md#grant와-평가",
   "docs/guide/folders.md#404와-403-거르는-곳",
@@ -12454,6 +12873,7 @@ docs = [
   "docs/guide/folders.md",
   "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-types/src/authz_eval.rs",
@@ -12489,6 +12909,7 @@ tests = [
   "crates/orbivisor-api/tests/scim.rs",
   "crates/orbivisor-api/tests/two_nodes.rs",
   "crates/orbivisor-api/tests/shares.rs",
+  "crates/orbivisor-api/tests/buckets.rs",
 ]
 [[capability]]
 id = "user-groups"
@@ -12514,11 +12935,12 @@ uses = [
   "feature:saml-scim",
   "kind:scim-group",
 ]
-plans = [62, 193]
+plans = [62, 193, 201]
 docs = [
   "docs/guide/folders.md#그룹과-외부-그룹",
   "docs/superpowers/specs/2026-11-18-folders-permissions-quotas-2fa-design.md",
   "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/auth.rs",
@@ -12548,12 +12970,14 @@ code = [
   "web/src/components/FormDialog.tsx",
   "web/src/lib/validName.ts",
   "web/src/permissions",
-  "web/src/permissions/SettingsPermissionsPage.tsx",
   "web/src/permissions/groupForm.ts",
   "crates/orbivisor-api/src/scim_sync.rs",
   "crates/orbivisor-api/src/users.rs",
   "web/src/permissions/create/group.tsx",
   "web/src/permissions/grants.ts",
+  "web/src/layout/AppLayout.tsx",
+  "web/src/layout/nav.ts",
+  "web/src/permissions/GroupsPage.tsx",
 ]
 tests = [
   "crates/orbivisor-api/tests/declarative_kinds_b.rs",
@@ -12565,6 +12989,7 @@ tests = [
   "crates/orbivisor-types/src/authz.rs",
   "crates/orbivisor-types/src/authz_eval.rs",
   "crates/orbivisorctl/src/access.rs",
+  "web/src/layout/nav.test.ts",
 ]
 
 [[capability]]
@@ -12860,14 +13285,16 @@ uses = [
   "feature:containers",
   "feature:lb-proxy",
   "feature:memory-reclaim",
+  "priv:cluster.admin",
 ]
-plans = [104, 105, 106, 122, 123, 172, 175, 176, 178, 188]
+plans = [104, 105, 106, 122, 123, 172, 175, 176, 178, 188, 201]
 docs = [
   "docs/guide/security.md#보안-기준-점검",
   "docs/guide/security.md#점검-항목과-고치는-법",
   "docs/superpowers/specs/2026-12-14-lockdown-baseline-design.md",
   "docs/guide/security.md#웹",
   "docs/guide/security.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/security_baseline.rs",
@@ -12887,6 +13314,8 @@ code = [
   "crates/orbivisord/src/lockdown.rs",
   "web/src/components/ListPending.tsx",
   "web/src/security/SecurityPage.tsx",
+  "web/src/layout/AppLayout.tsx",
+  "web/src/layout/nav.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/security_baseline.rs",
@@ -12899,6 +13328,7 @@ tests = [
   "crates/orbivisord/src/checks.rs",
   "crates/orbivisord/src/security.rs",
   "web/src/security/SecurityPage.test.tsx",
+  "web/src/layout/nav.test.ts",
 ]
 
 [[capability]]
@@ -13489,6 +13919,10 @@ owns = [
   "alert:share_nearly_full",
   "alert:share_failed",
   "alert:os_security_updates",
+  "alert:bucket_key_expiring",
+  "alert:bucket_nearly_full",
+  "alert:s3_down",
+  "alert:s3_gateway_down",
 ]
 uses = [
   "alert:backup_job_failed",
@@ -13571,7 +14005,7 @@ uses = [
   "feature:os-patching",
   "kind:shared-folder",
 ]
-plans = [60, 79, 82, 85, 177, 178, 179, 181, 182, 183, 184, 185, 187, 188, 189, 193, 194, 199]
+plans = [60, 79, 82, 85, 177, 178, 179, 181, 182, 183, 184, 185, 187, 188, 189, 193, 194, 199, 195]
 docs = [
   "docs/guide/cluster.md#경보-규칙",
   "docs/guide/cluster.md#여러-조건-규칙조건-트리",
@@ -13582,6 +14016,7 @@ docs = [
   "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
   "docs/superpowers/specs/2026-12-30-plan199-os-patching-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/alerts/mod.rs",
@@ -13604,6 +14039,7 @@ code = [
   "web/src/alerts/rules.ts",
   "web/src/tasks/target.ts",
   "crates/orbivisor-api/src/ceph_fs.rs",
+  "crates/orbivisor-types/src/ceph.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/alerts.rs",
@@ -13675,8 +14111,12 @@ uses = [
   "feature:shared-folders",
   "feature:os-patching",
   "kind:shared-folder",
+  "alert:bucket_key_expiring",
+  "alert:bucket_nearly_full",
+  "alert:s3_down",
+  "alert:s3_gateway_down",
 ]
-plans = [82, 120, 178, 181, 182, 183, 184, 185, 187, 188, 189, 193, 194, 199]
+plans = [82, 120, 178, 181, 182, 183, 184, 185, 187, 188, 189, 193, 194, 199, 195]
 docs = [
   "docs/guide/cluster.md#여러-조건-규칙조건-트리",
   "docs/superpowers/specs/2026-12-01-rule-builder-hardware-design.md",
@@ -13685,6 +14125,7 @@ docs = [
   "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
   "docs/superpowers/specs/2026-12-30-plan199-os-patching-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/alerts/preview.rs",
@@ -13707,6 +14148,7 @@ code = [
   "web/src/composer/useServerCheck.ts",
   "crates/orbivisor-types/src/alert.rs",
   "web/src/rules/TreeEditor.tsx",
+  "crates/orbivisor-api/src/alerts/engine.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/alerts.rs",
@@ -13817,6 +14259,10 @@ uses = [
   "alert:share_failed",
   "feature:shared-folders",
   "kind:shared-folder",
+  "alert:bucket_key_expiring",
+  "alert:bucket_nearly_full",
+  "alert:s3_down",
+  "alert:s3_gateway_down",
 ]
 plans = [
   67,
@@ -13841,6 +14287,7 @@ plans = [
   189,
   193,
   194,
+  195,
 ]
 docs = [
   "docs/guide/cluster.md#기본-안전-규칙",
@@ -13851,6 +14298,7 @@ docs = [
   "docs/superpowers/specs/2026-12-29-plan189-fc-san-design.md",
   "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/alerts/engine.rs",
@@ -13931,8 +14379,12 @@ uses = [
   "feature:evpn-zone",
   "alert:usb_disconnected",
   "feature:usb-redirect",
+  "alert:bucket_key_expiring",
+  "alert:bucket_nearly_full",
+  "alert:s3_down",
+  "alert:s3_gateway_down",
 ]
-plans = [60, 79, 111, 177, 178, 181, 182, 183, 184, 185, 187]
+plans = [60, 79, 111, 177, 178, 181, 182, 183, 184, 185, 187, 195]
 docs = [
   "docs/guide/cluster.md#평가와-상태",
   "docs/guide/cluster.md#보내기와-보낸-기록",
@@ -13940,6 +14392,7 @@ docs = [
   "docs/superpowers/specs/2026-11-18-dashboard-metrics-notifications-design.md",
   "docs/superpowers/specs/2026-12-16-plan111-tech-debt.md",
   "docs/guide/network.md#sdn-경보",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/alerts/mod.rs",
@@ -13982,6 +14435,9 @@ tests = [
   "web/src/dashboard/widgets.test.tsx",
   "web/src/dashboard/attentionItems.test.ts",
   "crates/orbivisor-types/src/alert.rs",
+  "crates/orbivisor-api/src/alerts/engine.rs",
+  "crates/orbivisorctl/src/alerts.rs",
+  "crates/orbivisord/src/member.rs",
 ]
 
 [[capability]]
@@ -14161,13 +14617,14 @@ uses = [
   "alert:node_metric",
   "error:outlets_in_fencing",
 ]
-plans = [93, 94, 123]
+plans = [93, 94, 123, 201]
 docs = [
   "docs/guide/energy.md#전력-읽기-원천과-차례",
   "docs/guide/energy.md#기록과-kwh",
   "docs/guide/energy.md#vm-전력-몫",
   "docs/guide/energy.md#탄소와-pue",
   "docs/superpowers/specs/2026-12-07-energy-design.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz_routes.rs",
@@ -14554,13 +15011,14 @@ uses = [
   "web:/patches",
   "web:/nodes/:name",
 ]
-plans = [138, 147, 181, 189, 194]
+plans = [138, 147, 181, 189, 194, 195]
 docs = [
   "docs/guide/logs.md#원인-찾기",
   "docs/superpowers/specs/2026-12-19-plan138-logs-diagnosis-design.md",
   "docs/guide/logs.md#ai-요약원인-추정",
   "docs/superpowers/specs/2026-12-29-plan189-fc-san-design.md",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/alerts/mod.rs",
@@ -15047,8 +15505,17 @@ uses = [
   "setting:hidden_menus",
   "api:PATCH /settings",
   "priv:cluster.admin",
+  "kind:s3-bucket",
+  "priv:storage.allocate",
+  "api:POST /buckets",
+  "api:PATCH /buckets/{key}",
+  "api:DELETE /buckets/{key}",
+  "task:bucket-create",
+  "task:bucket-apply",
+  "task:bucket-delete",
+  "error:bucket_lock_at_creation",
 ]
-plans = [73, 77, 102, 178, 184, 185, 188, 192, 193, 194, 200]
+plans = [73, 77, 102, 178, 184, 185, 188, 192, 193, 194, 200, 195]
 docs = [
   "docs/guide/declarative.md#매니페스트",
   "docs/guide/declarative.md#적용비교계획내보내기",
@@ -15058,6 +15525,7 @@ docs = [
   "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
   "docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/declarative/mod.rs",
@@ -15087,6 +15555,8 @@ code = [
   "crates/orbivisor-api/src/settings.rs",
   "web/src/declarative/ApplyYamlDialog.tsx",
   "web/src/declarative/api.ts",
+  "crates/orbivisor-api/src/buckets.rs",
+  "crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/declarative.rs",
@@ -15105,6 +15575,7 @@ tests = [
   "crates/orbivisorctl/src/declarative.rs",
   "crates/orbivisor-api/tests/shares.rs",
   "web/src/declarative/ApplyYamlDialog.test.tsx",
+  "crates/orbivisor-api/tests/buckets.rs",
 ]
 
 [[capability]]
@@ -15133,8 +15604,10 @@ uses = [
   "kind:realm",
   "kind:storage-pool",
   "setting:hidden_menus",
+  "kind:s3-bucket",
+  "kind:shared-folder",
 ]
-plans = [73, 82, 88, 177, 178, 181, 184, 185, 188, 192, 193, 194, 200]
+plans = [73, 82, 88, 177, 178, 181, 184, 185, 188, 192, 193, 194, 200, 195]
 docs = [
   "docs/guide/declarative.md#매니페스트",
   "docs/guide/declarative.md#적용비교계획내보내기",
@@ -15143,6 +15616,7 @@ docs = [
   "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
   "docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/alerts/mod.rs",
@@ -15186,6 +15660,9 @@ code = [
   "web/src/declarative/documents.ts",
   "web/src/declarative/readYaml.ts",
   "web/src/declarative/toYaml.ts",
+  "crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs",
+  "crates/orbivisor-api/src/declarative/kinds/shared_folder.rs",
+  "crates/orbivisor-types/src/alert.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/declarative.rs",
@@ -15205,6 +15682,8 @@ tests = [
   "crates/orbivisorctl/src/web_cross.rs",
   "web/src/declarative/ApplyYamlDialog.test.tsx",
   "web/src/declarative/readYaml.test.ts",
+  "crates/orbivisor-api/tests/buckets.rs",
+  "crates/orbivisor-api/tests/shares.rs",
 ]
 
 [[capability]]
@@ -15253,8 +15732,11 @@ uses = [
   "feature:shared-folders",
   "kind:shared-folder",
   "web:/apply-sets",
+  "kind:s3-bucket",
+  "api:DELETE /buckets/{key}",
+  "task:bucket-delete",
 ]
-plans = [73, 77, 88, 91, 102, 178, 181, 184, 185, 193, 194, 200]
+plans = [73, 77, 88, 91, 102, 178, 181, 184, 185, 193, 194, 200, 195]
 docs = [
   "docs/guide/declarative.md#매니페스트",
   "docs/guide/declarative.md#적용비교계획내보내기",
@@ -15262,6 +15744,7 @@ docs = [
   "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
   "docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/declarative/mod.rs",
@@ -15312,6 +15795,9 @@ code = [
   "web/src/declarative/LivePicker.tsx",
   "web/src/declarative/api.ts",
   "web/src/declarative/documents.ts",
+  "crates/orbivisor-api/src/buckets.rs",
+  "crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs",
+  "crates/orbivisor-api/src/tasks/bucket.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/declarative.rs",
@@ -15332,6 +15818,7 @@ tests = [
   "crates/orbivisor-api/tests/lb_proxy.rs",
   "crates/orbivisor-api/tests/lb_tls.rs",
   "crates/orbivisor-api/tests/shares.rs",
+  "crates/orbivisor-api/tests/buckets.rs",
 ]
 [[capability]]
 id = "apply-sets"
@@ -15368,13 +15855,17 @@ uses = [
   "error:plan_stale",
   "error:plan_not_found",
   "kind:shared-folder",
+  "kind:s3-bucket",
+  "task:bucket-delete",
 ]
-plans = [73, 77, 200]
+plans = [73, 77, 200, 195, 201]
 docs = [
   "docs/guide/declarative.md#적용-묶음과-가지치기",
   "docs/guide/declarative.md#드리프트",
   "docs/superpowers/specs/2026-11-25-declarative-design.md",
   "docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "crates/orbivisor-types/src/apply_set.rs",
@@ -15401,6 +15892,8 @@ code = [
   "crates/orbivisorctl/src/main.rs",
   "web/src/declarative/ApplyYamlDialog.tsx",
   "web/src/declarative/documents.ts",
+  "crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs",
+  "crates/orbivisor-api/src/tasks/bucket.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/declarative.rs",
@@ -15446,13 +15939,18 @@ uses = [
   "feature:evpn-zone",
   "kind:port-mirror",
   "kind:scim-group",
+  "kind:s3-bucket",
+  "kind:shared-folder",
+  "task:bucket-create",
+  "task:share-create",
 ]
-plans = [73, 178, 181, 183, 184, 185, 193]
+plans = [73, 178, 181, 183, 184, 185, 193, 195]
 docs = [
   "docs/guide/declarative.md#설정-기록",
   "docs/guide/declarative.md#되돌리기",
   "docs/superpowers/specs/2026-11-25-declarative-design.md",
   "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/history.rs",
@@ -15479,6 +15977,9 @@ code = [
   "crates/orbivisor-api/src/folders.rs",
   "crates/orbivisor-api/src/vms.rs",
   "web/src/history/api.ts",
+  "crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs",
+  "crates/orbivisor-api/src/declarative/kinds/shared_folder.rs",
+  "crates/orbivisor-types/src/manifest.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/history.rs",
@@ -15502,6 +16003,7 @@ tests = [
   "web/e2e/history.spec.ts",
   "web/src/history/HistoryPage.test.tsx",
   "crates/orbivisor-api/tests/pools_nvme.rs",
+  "crates/orbivisor-api/tests/buckets.rs",
 ]
 
 [[capability]]
@@ -15560,12 +16062,19 @@ uses = [
   "feature:lb-proxy",
   "feature:lb-tls",
   "kind:load-balancer",
+  "feature:ceph-s3",
+  "kind:ceph",
+  "error:invalid_s3",
+  "error:invalid_request",
+  "error:certificate_in_use",
 ]
-plans = [73, 178, 197]
+plans = [73, 178, 197, 195, 201]
 docs = [
   "docs/guide/cluster.md#api-인증서acme",
   "docs/superpowers/specs/2026-11-25-declarative-design.md",
   "docs/superpowers/specs/2026-12-30-plan197-witness-handover-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/acme/api.rs",
@@ -15612,6 +16121,8 @@ code = [
   "web/src/certs/create/dns.tsx",
   "web/src/rules/RuleTree.tsx",
   "crates/orbivisor-api/src/load_balancers/tls.rs",
+  "crates/orbivisor-api/src/ceph_s3.rs",
+  "web/src/layout/nav.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/acme.rs",
@@ -15625,6 +16136,8 @@ tests = [
   "crates/orbivisor-types/src/alert.rs",
   "crates/orbivisor-types/src/settings.rs",
   "crates/orbivisorctl/src/cert.rs",
+  "crates/orbivisor-api/tests/ceph.rs",
+  "crates/orbivisor-types/src/acme.rs",
 ]
 
 [[capability]]
@@ -15855,12 +16368,13 @@ uses = [
   "error:node_unreachable",
   "error:not_found",
 ]
-plans = [84, 125]
+plans = [84, 125, 201]
 docs = [
   "docs/guide/assistant.md#묻기-웹cli",
   "docs/guide/assistant.md#대화-보기지우기",
   "docs/superpowers/specs/2026-12-02-ai-ops-design.md",
   "docs/guide/assistant.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/ai/api.rs",
@@ -15881,7 +16395,8 @@ code = [
   "web/src/assistant/text.tsx",
   "web/src/assistant/useConversation.ts",
   "web/src/layout/assistantEntry.tsx",
-  "web/src/components/ResizableSheet.tsx",
+  "web/src/components/resize.tsx",
+  "web/src/components/ui/sheet.tsx",
 ]
 tests = [
   "crates/orbivisor-api/src/ai/service.rs",
@@ -15899,7 +16414,7 @@ tests = [
   "web/src/nodes/NodeHeader.test.tsx",
   "web/src/vms/detail/VmDetail.test.tsx",
   "crates/orbivisor-api/src/ai/prompt.rs",
-  "web/src/components/ResizableSheet.test.tsx",
+  "web/src/components/resize.test.tsx",
 ]
 
 [[capability]]
@@ -16308,12 +16823,13 @@ uses = [
   "priv:cluster.read",
   "web:/settings/subscription",
 ]
-plans = [33, 119, 171, 174]
+plans = [33, 119, 171, 174, 201]
 docs = [
   "docs/guide/subscription.md#라이선스",
   "docs/superpowers/specs/2026-11-05-install-update-subscription-design.md",
   "docs/superpowers/specs/2026-12-17-operator-experience-design.md",
   "docs/guide/subscription.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/audit.rs",
@@ -16338,6 +16854,7 @@ code = [
   "web/src/layout/nav.ts",
   "web/src/settings/LicensePage.tsx",
   "web/src/settings/licenseNotice.ts",
+  "web/src/layout/AppLayout.tsx",
 ]
 tests = [
   "crates/orbivisor-api/tests/audit.rs",
@@ -16356,6 +16873,7 @@ tests = [
   "crates/orbivisor-types/src/subscription.rs",
   "crates/orbivisorctl/src/cli.rs",
   "crates/orbivisorctl/src/license.rs",
+  "web/src/layout/nav.test.ts",
 ]
 
 [[capability]]
@@ -16384,11 +16902,13 @@ uses = [
   "error:telemetry_endpoint_required",
   "priv:cluster.admin",
   "priv:cluster.read",
+  "web:/settings",
 ]
-plans = [33]
+plans = [33, 201]
 docs = [
   "docs/guide/subscription.md#텔레메트리",
   "docs/superpowers/specs/2026-11-05-install-update-subscription-design.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz_routes.rs",
@@ -16409,12 +16929,16 @@ code = [
   "crates/orbivisord/src/member.rs",
   "web/src/settings/TelemetrySection.tsx",
   "web/src/settings/save.ts",
+  "web/src/layout/AppLayout.tsx",
+  "web/src/layout/nav.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/telemetry.rs",
   "crates/orbivisor-api/tests/telemetry_reporter.rs",
   "crates/orbivisord/tests/subscription.rs",
   "web/src/settings/SettingsPage.test.tsx",
+  "crates/orbivisorctl/src/cli.rs",
+  "web/src/layout/nav.test.ts",
 ]
 
 [[capability]]
@@ -16590,8 +17114,15 @@ uses = [
   "feature:shared-folders",
   "feature:os-patching",
   "kind:shared-folder",
+  "web:/settings/roles",
+  "web:/settings/groups",
+  "web:/patches",
+  "web:/shares",
+  "web:/buckets",
+  "kind:s3-bucket",
+  "priv:storage.config",
 ]
-plans = [61, 77, 80, 83, 85, 87, 88, 90, 110, 116, 119, 151, 161, 194, 198, 199, 200]
+plans = [61, 77, 80, 83, 85, 87, 88, 90, 110, 116, 119, 151, 161, 194, 198, 199, 200, 195, 201]
 docs = [
   "docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md",
   "docs/guide/web-ui.md#메뉴사이드바",
@@ -16613,9 +17144,10 @@ docs = [
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
   "docs/superpowers/specs/2026-12-30-plan198-learn-by-screen-design.md",
   "docs/superpowers/specs/2026-12-30-plan199-os-patching-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
-  "web/src/roleMenus/RoleMenusPage.tsx",
   "crates/orbivisor-api/src/settings.rs",
   "crates/orbivisor-types/src/settings.rs",
   "web/src/guide/manualEntry.tsx",
@@ -16648,14 +17180,12 @@ code = [
   "web/src/layout/nav.ts",
   "web/src/layout/pageViews.ts",
   "web/src/lib/density.tsx",
-  "web/src/lib/guides.ts",
   "web/src/lib/prefs.ts",
   "web/src/lib/shortcuts.ts",
   "web/src/lib/theme.tsx",
   "web/src/main.tsx",
   "web/src/pages/NotFoundPage.tsx",
   "web/src/settings/SettingsLayout.tsx",
-  "web/src/guide/PageGuide.tsx",
   "web/src/guide/steps.ts",
   "web/src/help/HelpBody.tsx",
   "web/src/help/HelpPanel.tsx",
@@ -16664,13 +17194,15 @@ code = [
   "web/src/lib/prefsSync.ts",
   "web/src/composer/draft.ts",
   "web/src/guide/path.ts",
+  "web/src/guide/PageLesson.tsx",
+  "web/src/layout/useCanOpen.ts",
+  "web/src/permissions/RolesPage.tsx",
+  "web/src/roleMenus/RoleMenus.tsx",
 ]
 tests = [
-  "web/src/roleMenus/RoleMenusPage.test.tsx",
   "crates/orbivisor-api/tests/settings.rs",
   "web/src/App.test.tsx",
   "web/src/composer/recent.test.ts",
-  "web/src/guide/PageGuide.test.tsx",
   "web/src/help/HelpPanel.test.tsx",
   "web/src/images/DiskImagesView.test.tsx",
   "web/src/inventory/InventoryPage.test.tsx",
@@ -16685,13 +17217,15 @@ tests = [
   "web/src/layout/pageTabs.test.ts",
   "web/src/layout/pageViews.test.ts",
   "web/src/lib/density.test.tsx",
-  "web/src/lib/guides.test.tsx",
   "web/src/lib/shortcuts.test.ts",
   "web/src/routes.test.tsx",
   "web/src/storage/kinds/KindGuide.test.tsx",
   "web/src/usage/UsagePage.test.tsx",
   "web/src/lib/prefsSync.test.ts",
   "web/src/composer/draft.test.ts",
+  "web/src/guide/PageLesson.test.tsx",
+  "web/src/layout/useCanOpen.test.tsx",
+  "web/src/roleMenus/RoleMenus.test.tsx",
 ]
 
 [[capability]]
@@ -16765,8 +17299,12 @@ uses = [
   "priv:cluster.admin",
   "setting:hidden_menus",
   "web:/settings/menus",
+  "web:/settings/roles",
+  "web:/buckets",
+  "web:/patches",
+  "web:/fleet",
 ]
-plans = [61, 62, 70, 77, 78, 80, 83, 84, 87, 88, 110, 200]
+plans = [61, 62, 70, 77, 78, 80, 83, 84, 87, 88, 110, 200, 195, 201]
 docs = [
   "docs/guide/web-ui.md#명령-팔레트",
   "docs/guide/web-ui.md#메뉴사이드바",
@@ -16775,6 +17313,8 @@ docs = [
   "docs/guide/web-ui.md#한계",
   "docs/superpowers/specs/2026-11-18-ui-ux-redesign-design.md",
   "docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   ".github/workflows/ci.yml",
@@ -16812,6 +17352,7 @@ code = [
   "web/src/vms/migrate.ts",
   "web/src/lib/prefsSync.ts",
   "web/src/guide/manualEntry.tsx",
+  "web/src/i18n/ko.json",
 ]
 tests = [
   "crates/orbivisord/tests/web.rs",
@@ -16861,7 +17402,7 @@ uses = [
   "web:/tasks",
   "web:/vms/-new",
 ]
-plans = [61, 62, 75, 77, 80, 81, 85, 93, 94, 110, 115, 161]
+plans = [61, 62, 75, 77, 80, 81, 85, 93, 94, 110, 115, 161, 201]
 docs = [
   "docs/guide/web-ui.md#홈과-첫-걸음",
   "docs/guide/web-ui.md#휴대폰과-당직-보기",
@@ -16870,6 +17411,7 @@ docs = [
   "docs/superpowers/specs/2026-11-30-ui-renewal-design.md",
   "docs/superpowers/specs/2026-12-01-capacity-forecast-design.md",
   "docs/guide/web-ui.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "web/src/alerts/AlertList.tsx",
@@ -16905,6 +17447,7 @@ code = [
   "web/src/dashboard/HomeWidgets.ts",
   "web/src/dashboard/WidgetCard.tsx",
   "web/src/lib/prefsSync.ts",
+  "web/src/components/resize.tsx",
 ]
 tests = [
   "web/src/capacity/model.test.ts",
@@ -17185,7 +17728,7 @@ uses = [
   "alert:sdn_lb_autoscale_max",
   "alert:sdn_lb_no_members",
 ]
-plans = [80, 82, 85, 110, 115, 117, 119, 120, 178]
+plans = [80, 82, 85, 110, 115, 117, 119, 120, 178, 201]
 docs = [
   "docs/guide/web-ui.md#홈과-첫-걸음",
   "docs/guide/web-ui.md#활동-계획-110-8",
@@ -17193,6 +17736,7 @@ docs = [
   "docs/superpowers/specs/2026-11-30-ui-renewal-design.md",
   "docs/superpowers/specs/2026-12-16-ux-redesign-design.md",
   "docs/superpowers/specs/2026-12-17-operator-experience-design.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/alerts/engine.rs",
@@ -17269,11 +17813,12 @@ uses = [
   "error:placement_unavailable",
   "web:/nodes/:name",
 ]
-plans = [70, 75, 77, 80, 93, 101, 161]
+plans = [70, 75, 77, 80, 93, 101, 161, 201]
 docs = [
   "docs/guide/web-ui.md#클러스터-지도-화면",
   "docs/superpowers/specs/2026-11-24-cluster-view-design.md",
   "docs/superpowers/plans/2026-12-04-infra-map-upgrade.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "web/src/clusterMap/MapDrawer.tsx",
@@ -17305,6 +17850,7 @@ code = [
   "web/src/components/data-table/DataTable.tsx",
   "web/src/components/iso/iso.ts",
   "web/src/clusterMap/i18n/ko.json",
+  "web/src/components/resize.tsx",
 ]
 tests = [
   "web/src/clusterMap/ClusterMapPage.test.tsx",
@@ -17427,14 +17973,14 @@ uses = [
   "api:GET /nodes",
   "api:GET /vms",
 ]
-plans = [70, 75, 77, 80, 82, 101]
+plans = [70, 75, 77, 80, 82, 101, 201]
 docs = [
   "docs/guide/web-ui.md#클러스터-지도-화면",
   "docs/superpowers/specs/2026-11-24-cluster-view-design.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "web/src/clusterMap/selection.ts",
-  "web/src/clusterMap/keys.ts",
   "web/src/clusterMap/hit.ts",
   "web/src/clusterMap/labels.ts",
   "web/src/clusterMap/MapCard.tsx",
@@ -17474,7 +18020,6 @@ code = [
 ]
 tests = [
   "web/src/clusterMap/selection.test.ts",
-  "web/src/clusterMap/keys.test.ts",
   "web/src/clusterMap/labels.test.ts",
   "web/src/clusterMap/hit.test.ts",
   "web/src/clusterMap/MapCard.test.tsx",
@@ -17582,13 +18127,16 @@ uses = [
   "priv:cluster.admin",
   "task:sdn-lockdown",
   "kind:cluster-upgrade",
+  "kind:ceph",
+  "feature:ceph-s3",
 ]
-plans = [171, 173, 199]
+plans = [171, 173, 199, 195]
 docs = [
   "docs/guide/cluster.md",
   "docs/superpowers/plans/2026-12-26-plan171-ca-key.md",
   "docs/superpowers/specs/2026-12-26-plan171-ca-key-design.md",
   "docs/superpowers/specs/2026-12-30-plan199-os-patching-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/ca_requests.rs",
@@ -17608,6 +18156,7 @@ code = [
   "crates/orbivisord/src/bootstrap.rs",
   "crates/orbivisor-types/src/task.rs",
   "crates/orbivisor-types/src/upgrade.rs",
+  "crates/orbivisor-api/src/s3_agent.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/ca_requests.rs",
@@ -17831,10 +18380,11 @@ uses = [
   "error:rate_limited",
   "error:user_changed",
 ]
-plans = [161, 200]
+plans = [161, 200, 201]
 docs = [
   "docs/guide/web-ui.md",
   "docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/user_prefs.rs",
@@ -17844,15 +18394,14 @@ code = [
   "crates/orbivisor-api/src/users.rs",
   "crates/orbivisor-types/src/user_prefs.rs",
   "web/src/auth/AuthProvider.tsx",
-  "web/src/components/ResizableSheet.tsx",
-  "web/src/lib/guides.ts",
+  "web/src/components/resize.tsx",
+  "web/src/components/ui/sheet.tsx",
 ]
 tests = [
   "crates/orbivisor-api/tests/user_prefs.rs",
   "web/src/lib/prefsSync.test.ts",
   "crates/orbivisor-types/src/user_prefs.rs",
-  "web/src/components/ResizableSheet.test.tsx",
-  "web/src/lib/guides.test.tsx",
+  "web/src/components/resize.test.tsx",
 ]
 
 [[capability]]
@@ -18121,6 +18670,7 @@ code = [
   "crates/orbivisor-types/src/quota.rs",
   "crates/orbivisor-driver/src/ft_gate.rs",
   "crates/orbivisor-types/src/alert.rs",
+  "packaging/qemu-ft/pflash-postload.patch",
 ]
 tests = [
   "crates/orbivisor-api/tests/ft.rs",
@@ -18595,11 +19145,15 @@ uses = [
   "error:certificate_in_use",
   "error:revision_mismatch",
   "error:fence_violation",
+  "kind:ceph",
+  "feature:ceph-s3",
+  "error:invalid_s3",
 ]
-plans = [73, 172, 178]
+plans = [73, 172, 178, 195]
 docs = [
   "docs/guide/network.md#https",
   "docs/superpowers/specs/2026-12-27-plan178-lb-modes-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz_routes.rs",
@@ -18623,6 +19177,7 @@ code = [
   "web/src/lb/tls/strings.ts",
   "web/src/help/diagramIds.ts",
   "web/src/help/diagrams/index.tsx",
+  "crates/orbivisor-api/src/ceph_s3.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/load_balancers/tls.rs",
@@ -19570,11 +20125,13 @@ uses = [
   "error:node_offline",
   "error:pool_unavailable",
   "error:ft_conflict",
+  "kind:folder",
 ]
-plans = [194]
+plans = [194, 195]
 docs = [
   "docs/guide/storage.md#vm-공유-폴더계획-194-기능-shared-folders",
   "docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz_routes.rs",
@@ -19621,6 +20178,8 @@ code = [
   "web/src/shares/SharesPage.tsx",
   "web/src/shares/VmSharesSection.tsx",
   "web/src/shares/shares.ts",
+  "crates/orbivisor-api/src/declarative/kinds/mod.rs",
+  "crates/orbivisor-types/src/ceph.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/scheduler.rs",
@@ -19682,10 +20241,11 @@ uses = [
   "task:san-prepare",
   "alert:os_security_updates",
 ]
-plans = [199]
+plans = [199, 201]
 docs = [
   "docs/guide/patching.md#os-보안-패치호스트와-게스트-계획-199-기능-os-patching",
   "docs/superpowers/specs/2026-12-30-plan199-os-patching-design.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz_routes.rs",
@@ -19707,6 +20267,8 @@ code = [
   "web/src/patches/PatchesPage.tsx",
   "web/src/patches/model.ts",
   "web/src/patches/parts.tsx",
+  "web/src/layout/AppLayout.tsx",
+  "web/src/layout/nav.ts",
 ]
 tests = [
   "crates/orbivisor-api/src/cluster_upgrades/manager.rs",
@@ -19716,6 +20278,7 @@ tests = [
   "crates/orbivisor-types/src/os_patch_cmd.rs",
   "crates/orbivisorctl/src/patch.rs",
   "web/src/patches/patches.test.tsx",
+  "web/src/layout/nav.test.ts",
 ]
 
 [[capability]]
@@ -19757,10 +20320,11 @@ uses = [
   "task:snapshot-delete",
   "task:vm-guest-agent-update",
 ]
-plans = [199]
+plans = [199, 201]
 docs = [
   "docs/guide/patching.md#os-보안-패치호스트와-게스트-계획-199-기능-os-patching",
   "docs/superpowers/specs/2026-12-30-plan199-os-patching-design.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "crates/orbivisor-agent/src/agent.rs",
@@ -19897,12 +20461,26 @@ uses = [
   "web:/settings/ai",
   "web:/patches",
   "web:/shares",
+  "web:/buckets",
+  "web:/settings/roles",
+  "web:/kubernetes",
+  "web:/usage",
+  "web:/volumes",
+  "priv:vm.create",
+  "priv:vm.export",
+  "priv:vm.power",
+  "priv:storage.allocate",
+  "priv:bucket.keys",
+  "setting:hidden_menus",
+  "feature:metering",
 ]
-plans = [116, 161, 198, 200]
+plans = [116, 161, 198, 200, 195, 201]
 docs = [
   "docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md",
   "docs/guide/web-ui.md",
   "docs/superpowers/specs/2026-12-30-plan198-learn-by-screen-design.md",
+  "docs/superpowers/specs/2026-12-30-plan195-s3-design.md",
+  "docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md",
 ]
 code = [
   "web/src/App.tsx",
@@ -19911,7 +20489,6 @@ code = [
   "web/src/components/StatusChip.tsx",
   "web/src/guide/Manual.tsx",
   "web/src/guide/manualEntry.tsx",
-  "web/src/guide/PageGuide.tsx",
   "web/src/guide/path.ts",
   "web/src/guide/steps.ts",
   "web/src/help/HelpText.tsx",
@@ -19921,9 +20498,12 @@ code = [
   "web/src/stateHints/stateHint.tsx",
   "web/src/layout/menuGate.ts",
   "web/src/palette/CommandPalette.tsx",
+  "web/src/auth/permissions.ts",
+  "web/src/guide/PageLesson.tsx",
+  "web/src/guide/access.ts",
 ]
 tests = [
   "web/src/components/base.test.tsx",
   "web/src/guide/Manual.test.tsx",
-  "web/src/guide/PageGuide.test.tsx",
+  "web/src/guide/PageLesson.test.tsx",
 ]

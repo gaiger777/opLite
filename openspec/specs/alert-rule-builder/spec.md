@@ -1,6 +1,6 @@
 # alert-rule-builder
 
-> 기준 main `439f0bb0` (2026-12-31) · 도메인 observe · 계보 계획 82, 120, 178, 181, 182, 183, 184, 185, 189, 193, 194, 199 · 안내서 `docs/guide/cluster.md#여러-조건-규칙조건-트리`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 observe · 계보 계획 82, 120, 178, 181, 182, 183, 184, 185, 189, 193, 194, 199, 195 · 안내서 `docs/guide/cluster.md#여러-조건-규칙조건-트리`
 
 ## Purpose
 
@@ -14,6 +14,11 @@ CLI), 서버가 받을 규칙만 만들게 하는 웹 규칙 작성기(`/alerts/
 
 API는 `POST /alert-rules/-preview`를 받으면 루트의 `alert.read`와 형식만 확인하고 지속 시간을 뗀 규칙을 지금 값으로 평가해, 호출한 사용자가
 `alert.read`로 볼 수 있는 대상마다 `truth`, `matched`, 트리 모양의 `tree`를 참·모름·거짓 차례로 200에 담고 규칙을 저장하지 않아야 한다(SHALL).
+
+#### Scenario: S3 조건 트리를 계산한다
+
+- **WHEN** S3 중단과 게이트웨이 중단 또는 버킷의 한도·기한 조건이 트리의 말단이다
+- **THEN** 각 조건은 일반 규칙과 같은 평가 함수를 호출하고 대상별 판정을 조합한다. 조회 실패는 미확인으로 전달한다
 
 #### Scenario: 노드 규칙의 미리 보기
 
@@ -332,7 +337,7 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 미리 보기는 저장하지 않고 지금 값으로 평가한다 | `crates/orbivisor-api/src/alerts/preview.rs::preview_alert_rule`, `crates/orbivisor-api/src/alerts/preview.rs::here`, `crates/orbivisor-api/src/alerts/trees.rs::without_durations` | `crates/orbivisor-api/tests/alerts.rs::previews_evaluate_without_saving`, `crates/orbivisor-api/src/alerts/trees.rs::node_trees_skip_maintenance_and_read_recent_tasks` | 시험 |
+| 미리 보기는 저장하지 않고 지금 값으로 평가한다 | `crates/orbivisor-api/src/alerts/preview.rs::preview_alert_rule`, `crates/orbivisor-api/src/alerts/preview.rs::here`, `crates/orbivisor-api/src/alerts/trees.rs::without_durations` `crates/orbivisor-api/src/alerts/trees.rs` `crates/orbivisor-api/src/alerts/engine.rs::s3_findings` `crates/orbivisor-api/src/alerts/engine.rs::bucket_full_findings` `crates/orbivisor-api/src/alerts/engine.rs::bucket_key_findings` | `crates/orbivisor-api/tests/alerts.rs::previews_evaluate_without_saving`, `crates/orbivisor-api/src/alerts/trees.rs::node_trees_skip_maintenance_and_read_recent_tasks` | 시험 |
 | 미리 보기는 평가 자리마다 정한 곳에서 묻는다 | `crates/orbivisor-api/src/alerts/preview.rs::ask_node`, `crates/orbivisor-api/src/alerts/preview.rs::leader_preview` `crates/orbivisor-api/src/alerts/trees.rs::leader_leaf` `crates/orbivisor-types/src/alert/sdn.rs::evaluate` | `crates/orbivisor-api/tests/alerts.rs::previews_evaluate_without_saving` | 시험 |
 | 미리 보기는 사용자와 대상 수로 묶는다 | `crates/orbivisor-api/src/alerts/book.rs::preview_gate`, `crates/orbivisor-api/src/alerts/preview.rs::preview_alert_rule` | `crates/orbivisor-api/tests/alerts.rs::previews_evaluate_without_saving` | 시험 |
 | 식 언어는 조건 트리와 서로 바뀐다 | `crates/orbivisor-types/src/alert/expr.rs::parse`, `crates/orbivisor-types/src/alert/expr.rs::print_rule`, `web/src/rules/expr.ts::print` `web/src/rules/expr.ts::generic` `web/src/rules/tree.ts::LEAF_KINDS` | `crates/orbivisor-types/tests/rule_expr.rs::fixture_table_round_trips`, `crates/orbivisor-types/src/alert/expr.rs::errors_have_columns`, `web/src/rules/expr.test.ts`, `crates/orbivisor-types/src/alert/expr.rs::non_canonical_inputs` | 시험 |
@@ -346,6 +351,8 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
 | 블록 목록 밖의 조건도 식에서 원래 종류를 유지한다 | `web/src/rules/tree.ts::TREE_KINDS` `web/src/rules/tree.ts::OTHER_KINDS` `web/src/rules/tree.ts::LEAF_KINDS` `web/src/rules/expr.ts::generic` `web/src/rules/RuleTree.tsx::RuleBuilder` `web/src/rules/RuleTree.tsx::AlertLeafFields` `web/src/rules/tree.ts::subjectOf` | `web/src/rules/expr.test.ts` `web/src/rules/RuleBuilder.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **8c7a58b3 대조** — S3 조건의 트리 평가 경로를 확인했다. 트리 조합은 코드 대조다.
 
 - **419a61f6 대조** — 식의 왕복과 노드 선택 제외는 웹 시험에서, 트리 메뉴의 분류는 코드에서 확인했다.
 

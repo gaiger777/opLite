@@ -1,6 +1,6 @@
 # alerts
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 observe · 계보 계획 60, 79, 111, 177, 178, 181, 182, 183, 184, 185 · 안내서 `docs/guide/cluster.md#평가와-상태`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 observe · 계보 계획 60, 79, 111, 177, 178, 181, 182, 183, 184, 185, 195 · 안내서 `docs/guide/cluster.md#평가와-상태`
 
 ## Purpose
 
@@ -13,6 +13,18 @@
 
 경보 엔진은 켜진 규칙을 기본 5초 간격으로 평가하되, 노드·VM 지표와 로컬 풀·`certificate_expiring` 조건은 해당 노드가, 공유 풀 사용률은 그 풀이 준비된 온라인 노드 가운데
 id가 가장 작은 노드가, VM 이중화·노드 꺼짐·링크·하드웨어·백업·SDN처럼 클러스터에 적힌 상태를 보는 조건은 리더가 맡아야 한다(SHALL).
+
+#### Scenario: 서비스 중단과 노드 하나의 장애를 분리한다
+
+- **WHEN** S3가 켜져 있고 일부 게이트웨이가 응답하지 않는다
+- **THEN** 유지보수 중인 노드를 개별 장애에서 빼고 서비스 전체는 사용 가능한 게이트웨이가 하나도 없고 활성화·비활성화 작업도 진행 중이지 않을 때 중단으로 본다
+- **AND** S3 주소를 쓸 때는 유지보수 중인 노드가 응답해도 서비스 가능 노드에서 뺀다
+
+#### Scenario: 버킷 한도와 키 기한의 경계
+
+- **WHEN** 용량 또는 객체 수의 사용량과 양수 한도를 함께 안다
+- **THEN** 둘 중 가장 큰 사용률이 90%를 초과할 때 한도 경보가 참이다. 정확히 90%는 제외한다
+- **AND** 버킷별로 활성 상태이며 교체로 물러나지 않은 키 중 만료까지 7일 이하인 키가 있으면 기한 경보가 참이다
 
 #### Scenario: 부하 분산기마다 평가하는 상태 조건
 
@@ -725,7 +737,7 @@ CLI `alert silence`는 `alert silence add`의 `--for`와 `--start-in`을 시작�
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 일이 일어난 자리가 5초마다 평가한다 | `crates/orbivisor-api/src/alerts/engine.rs::AlertEngineConfig` `crates/orbivisor-api/src/alerts/engine.rs::observe` `crates/orbivisor-api/src/alerts/engine.rs::leader_rules` `crates/orbivisor-types/src/alert.rs::evaluator` `crates/orbivisord/src/member.rs::start_witness` `crates/orbivisor-api/src/alerts/engine.rs::ft_findings` `crates/orbivisor-api/src/alerts/engine.rs::path_down_findings` `crates/orbivisor-api/src/alerts/trees.rs::leader_leaf` `crates/orbivisor-api/src/alerts/engine.rs::run` `crates/orbivisor-api/src/alerts/engine.rs::sdn_rule` `crates/orbivisor-types/src/alert/sdn.rs::evaluate` | — | 코드 |
+| 일이 일어난 자리가 5초마다 평가한다 | `crates/orbivisor-api/src/alerts/engine.rs::AlertEngineConfig` `crates/orbivisor-api/src/alerts/engine.rs::observe` `crates/orbivisor-api/src/alerts/engine.rs::leader_rules` `crates/orbivisor-types/src/alert.rs::evaluator` `crates/orbivisord/src/member.rs::start_witness` `crates/orbivisor-api/src/alerts/engine.rs::ft_findings` `crates/orbivisor-api/src/alerts/engine.rs::path_down_findings` `crates/orbivisor-api/src/alerts/trees.rs::leader_leaf` `crates/orbivisor-api/src/alerts/engine.rs::run` `crates/orbivisor-api/src/alerts/engine.rs::sdn_rule` `crates/orbivisor-types/src/alert/sdn.rs::evaluate` `crates/orbivisor-api/src/alerts/engine.rs::bucket_full_findings` `crates/orbivisor-api/src/alerts/engine.rs::bucket_key_findings` `crates/orbivisor-api/src/alerts/engine.rs::s3_findings` | `crates/orbivisor-api/tests/alerts.rs::buckets_raise_alerts` `crates/orbivisor-api/tests/alerts.rs::silent_s3_gateways_raise_alerts` | 시험 |
 | 지속 시간 동안 참이어야 울린다 | `crates/orbivisor-types/src/alert.rs::advance` | `crates/orbivisor-api/tests/alerts.rs::a_metric_alert_goes_pending_firing_repeats_and_resolves` `crates/orbivisor-types/src/alert.rs::pending_that_clears_is_dropped_silently` `crates/orbivisor-types/src/alert.rs::for_zero_fires_at_once_and_repeat_works_while_unknown` | 시험 |
 | 울리는 동안 정한 간격으로 다시 알린다 | `crates/orbivisor-types/src/alert.rs::advance` `crates/orbivisor-api/src/alerts/engine.rs::leader_rules` `crates/orbivisor-api/src/alerts/engine.rs::hw_rule_findings` `crates/orbivisor-api/src/alerts/engine.rs::link_findings` | `crates/orbivisor-api/tests/alerts.rs::a_metric_alert_goes_pending_firing_repeats_and_resolves` `crates/orbivisor-api/tests/alerts.rs::link_alerts_hold_vanished_ports_and_stay_quiet_offline` `crates/orbivisor-types/src/alert.rs::pending_firing_repeat_resolved` `crates/orbivisor-types/src/alert.rs::for_zero_fires_at_once_and_repeat_works_while_unknown` | 시험 |
 | 거짓인 채 60초가 지나야 풀린다 | `crates/orbivisor-types/src/alert.rs::advance` `crates/orbivisor-types/src/alert.rs::RESOLVE_AFTER_MS` | `crates/orbivisor-api/tests/alerts.rs::a_metric_alert_goes_pending_firing_repeats_and_resolves` `crates/orbivisor-types/src/alert.rs::pending_firing_repeat_resolved` | 시험 |
@@ -757,6 +769,8 @@ CLI `alert silence`는 `alert silence add`의 `--for`와 `--start-in`을 시작�
 | 부하 분산 프록시의 관측 결과는 유효한 동안만 쓴다 | `crates/orbivisor-api/src/alerts/engine.rs::lb_proxies` `crates/orbivisor-api/src/alerts/engine.rs::on_proxies` `crates/orbivisor-types/src/alert/sdn.rs::evaluate` | — | 코드 |
 
 ## 확인 메모
+
+- **8c7a58b3 대조** — S3 서비스·노드와 버킷 한도·키 만료를 분리했다. 실제 외부 알림 발송은 제외했다.
 
 - **계보**:
   - 계획 60(`docs/superpowers/specs/2026-11-18-dashboard-metrics-notifications-design.md` §8·§9): 평가하는 자리, 단계, 상태 파일, 상한, 목록과 기록

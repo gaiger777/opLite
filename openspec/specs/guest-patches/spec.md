@@ -1,6 +1,6 @@
 # guest-patches
 
-> 기준 main `439f0bb0` (2026-12-31) · 도메인 compute · 계보 계획 199 · 안내서 `docs/guide/patching.md#os-보안-패치호스트와-게스트-계획-199-기능-os-patching`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 compute · 계보 계획 199, 201 · 안내서 `docs/guide/patching.md#os-보안-패치호스트와-게스트-계획-199-기능-os-patching`
 
 ## Purpose
 
@@ -23,13 +23,13 @@ API는 VM 읽기 권한으로 `GET /vms/{key}/os-patches`를 받으면 VM 상태
 - **WHEN** 현재 노드에 상세가 없거나 `checked_at`이 다르다
 - **THEN** 목록은 비고 `truncated=true`인 요약을 준다. VM에 보고 자체가 없으면 `checked_at=null`이다
 
-### Requirement: 수동 확인과 설치 권한은 별도로 검사한다
+### Requirement: 수동 확인과 설치에는 허브와 관계없이 로컬 관리자 권한이 필요하다
 
-API는 `POST /vms/{key}/os-patches/check`에는 대상의 `vm.config`, `POST /os-patches/vms`에는 각 VM의 `vm.config`와 `vm.power` 및 스냅샷을 만들 때 `vm.snapshot`을 요구해야 한다(SHALL).
+API는 `POST /vms/{key}/os-patches/check`와 `POST /os-patches/vms` 모두 루트 `cluster.admin`을 요구해야 한다(SHALL).
 
 #### Scenario: 조회만 가능하다
 
-- **WHEN** viewer가 확인이나 설치를 요청한다
+- **WHEN** viewer 또는 operator가 VM 확인이나 설치를 요청한다
 - **THEN** 403 `forbidden`이다. 권한이 있어도 모든 노드가 `os-patching`을 지원하지 않으면 409 `cluster_upgrading`이다
 
 #### Scenario: 확인을 요청한다
@@ -297,7 +297,7 @@ CLI는 `patch vms`로 게스트 보고를 보여 주고 `patch install`로 지�
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 지난 확인의 상세는 요약과 시각이 맞을 때만 보충한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/guest_patches.rs::get_vm_os_patches` `crates/orbivisor-api/src/guest_patches.rs::detail` `crates/orbivisor-api/src/guest_patches.rs::keep` `crates/orbivisor-api/src/guest_patches.rs::record` `crates/orbivisor-api/src/guest.rs::guest_patch_report` `crates/orbivisor-types/src/os_patch.rs::summary` | `crates/orbivisor-api/tests/guest_patches.rs::a_check_records_the_counts_and_keeps_the_list_on_the_node` | 시험 |
-| 수동 확인과 설치 권한은 별도로 검사한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/guest_patches.rs::check_vm_os_patches` `crates/orbivisor-api/src/guest_patches.rs::patch_vms` `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-types/src/task.rs::needs_os_patching` | `crates/orbivisor-api/tests/guest_patches.rs::a_check_records_the_counts_and_keeps_the_list_on_the_node` | 시험 |
+| 수동 확인과 설치에는 허브와 관계없이 로컬 관리자 권한이 필요하다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/guest_patches.rs::check_vm_os_patches` `crates/orbivisor-api/src/guest_patches.rs::patch_vms` `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-types/src/task.rs::needs_os_patching` `crates/orbivisor-api/src/guest_patches.rs` | `crates/orbivisor-api/tests/guest_patches.rs::a_check_records_the_counts_and_keeps_the_list_on_the_node` | 시험 |
 | 게스트 작업은 실행 중이고 채널이 있는 VM에서만 받는다 | `crates/orbivisor-api/src/guest_patches.rs::check_vm` `crates/orbivisor-api/src/guest_patches.rs::check_install` `crates/orbivisor-api/src/guest.rs::not_running` `crates/orbivisor-api/src/guest.rs::no_channel` `crates/orbivisor-types/src/vm.rs::agent_channel` `crates/orbivisor-api/src/ft_api.rs::holds` `crates/orbivisor-api/src/ft_api.rs::check_op` `crates/orbivisor-api/src/ft_api.rs::active` `crates/orbivisor-types/src/ft.rs::ft_allows` `crates/orbivisor-api/src/tasks.rs::create_task_with_id` | `crates/orbivisor-api/tests/guest_patches.rs::guests_that_cannot_be_patched_say_why` | 시험 |
 | 패치와 충돌하는 VM 작업을 막는다 | `crates/orbivisor-api/src/guest_patches.rs::check_vm` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_no_snapshot_task` `crates/orbivisor-api/src/snapshots.rs::check_no_hotplug_task` `crates/orbivisor-api/src/vms.rs::act_on_vm` `crates/orbivisor-types/src/task.rs::is_guest_patch` `crates/orbivisor-api/src/tasks.rs::queue` | `crates/orbivisor-api/tests/guest_patches.rs::a_vm_that_is_being_patched_is_busy` | 시험 |
 | 설치할 대수와 선택값을 먼저 제한한다 | `crates/orbivisor-api/src/guest_patches.rs::GuestPatchRequest` `crates/orbivisor-api/src/guest_patches.rs::patch_vms` `crates/orbivisor-api/src/guest_patches.rs::one` `crates/orbivisor-api/src/guest_patches.rs::keep_a_week` `crates/orbivisor-types/src/guest_patch.rs::MAX_KEEP_DAYS` `crates/orbivisor-types/src/guest_patch.rs::MAX_PARALLEL` `crates/orbivisor-types/src/os_patch.rs::OsPatchScope` | `crates/orbivisor-api/tests/guest_patches.rs::guests_that_cannot_be_patched_say_why` `crates/orbivisor-api/tests/guest_patches.rs::many_vms_are_patched_in_order_and_a_failure_stops_the_rest` | 시험 |
@@ -322,6 +322,8 @@ CLI는 `patch vms`로 게스트 보고를 보여 주고 `patch install`로 지�
 
 ## 확인 메모
 
+- **8c7a58b3 대조** — 조회와 두 수동 작업의 권한을 구분했다. 실제 게스트 패키지 설치는 확인하지 않았다.
+
 - **계보** — `docs/superpowers/specs/2026-12-30-plan199-os-patching-design.md` 3-4·3-5·4절과 `docs/guide/patching.md`의 확인·게스트 패치 절을 대조했다.
 - **문서와 코드의 차이**
   - 안내서 확인 절은 리더가 게스트를 확인한다고 적었다. `crates/orbivisor-api/src/guest_patches.rs::running`은 각 노드에 배정된 실행 VM만 고른다.
@@ -331,6 +333,6 @@ CLI는 `patch vms`로 게스트 보고를 보여 주고 `patch install`로 지�
 - **다루지 않는 것** — 공지 집계와 공통 `patch check`는 `os-patches`, ISO 전달과 보관은 `patch-files`, 일반 스냅샷은 `vm-snapshots`, 이중화는 `vm-ft`, 부하 분산기 상태는 `load-balancers`가 맡는다.
 - **남은 의문**
   - 결함 의심(Q-2033, 구버전 응답 모의 재현). ISO 확인 뒤 자동 상태 조회가 실패하면 `crates/orbivisor-api/src/guest_patches.rs::look_by_itself`가 원본을 검사하기 전에 `record_failure`에 원본 없음으로 전달한다. `crates/orbivisor-types/src/os_patch.rs::followed_by`가 `source`를 지워 폐쇄망 결과를 유지하려는 다음 자동 확인의 예외가 사라질 수 있다. 코드로만 확인, 재현하지 않음.
-  - 결함 의심. `web/src/patches/PatchesPage.tsx::PatchesPage`는 수동 확인 메뉴에도 `vm.power`를 요구한다. `crates/orbivisor-api/src/authz_routes.rs::ROUTES`는 `vm.config`만 요구한다. 반대로 웹의 설치 대상 체크박스는 `vm.snapshot`을 확인하지 않아 기본 보관 7일로 보내면 `crates/orbivisor-api/src/guest_patches.rs::patch_vms`의 권한 검사에서 거절될 수 있다. 코드로만 확인, 재현하지 않음.
+  - Q-2038은 계획 201에서 화면 진입과 수동 작업 모두 관리자 조건이 됐다. 개별 VM 상태를 읽는 경로는 유지된다. `web/src/patches/PatchesPage.tsx`의 설치 대상 필터는 여전히 VM별 `vm.config`와 `vm.power`도 요구한다. 이 두 권한이 없는 루트 관리자에게는 선택 가능한 대상이 없을 수 있다.
   - 결함 의심. `web/src/patches/PatchesPage.tsx::PatchesPage`는 이중화가 켜져 있어도 채널이 있는 실행 VM의 수동 확인을 허용한다. `crates/orbivisor-types/src/ft.rs::ft_allows`와 `crates/orbivisor-api/src/ft_api.rs::check_op`는 이 Task도 거절한다. 코드로만 확인, 재현하지 않음.
   - 실제 게스트의 패키지 설치·재시작과 부하 분산기 복귀는 재현하지 않았다.

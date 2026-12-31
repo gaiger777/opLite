@@ -1,6 +1,6 @@
 # fleet-view
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 cluster · 계보 계획 90, 179 · 안내서 `docs/guide/fleet.md#한-화면으로-보기`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 cluster · 계보 계획 90, 179, 201 · 안내서 `docs/guide/fleet.md#한-화면으로-보기`
 
 ## Purpose
 
@@ -10,15 +10,14 @@
 
 ## Requirements
 
-### Requirement: fleet 끝점은 루트의 읽기 권한을 요구한다
+### Requirement: 요약 수집과 허브 조회는 루트에서 요구하는 권한이 다르다
 
-API는 `GET /fleet/summary`, `GET /fleet/inventory`, `GET /fleet`, `GET /fleet/clusters/{cluster}`, `GET /fleet/search`에서 루트의
-`cluster.read`가 없는 주체를 403으로 거절해야 한다(SHALL).
+API는 `GET /fleet/summary`와 `GET /fleet/inventory`에 루트 `cluster.read`를, `GET /fleet`, `GET /fleet/clusters/{cluster}`와 `GET /fleet/search`에 루트 `cluster.admin`을 요구해야 한다(SHALL).
 
 #### Scenario: viewer
 
 - **WHEN** 내장 역할 viewer인 사용자가 다섯 끝점을 부른다
-- **THEN** 모두 200이다
+- **THEN** 개별 클러스터의 요약과 인벤토리는 200이고 허브의 전체 보기·클러스터별 목록·검색은 403이다
 
 #### Scenario: 폴더 범위 토큰
 
@@ -422,7 +421,7 @@ API는 `GET /fleet`의 `clusters`에 허브 자신을 맨 앞에 `fresh`로, 이
 ### Requirement: 허브 자신의 줄만 사용자마다 거르고 원격의 줄은 토큰이 받은 그대로 준다
 
 API는 허브 쪽 끝점의 답에 허브 자신의 VM·네트워크·풀은 부르는 주체가 볼 수 있는 것만 담고, 원격의 줄은 저장한 토큰이 원격에서 받은 것을 루트
-`cluster.read`가 있는 모든 주체에게 똑같이 담아야 한다(SHALL).
+`cluster.admin`이 있는 모든 주체에게 똑같이 담아야 한다(SHALL).
 
 #### Scenario: 허브 자신의 줄 수
 
@@ -431,9 +430,9 @@ API는 허브 쪽 끝점의 답에 허브 자신의 VM·네트워크·풀은 부
 
 #### Scenario: 폴더 하나만 보는 사용자의 찾기
 
-- **GIVEN** 허브에서 루트 `cluster.read`와 폴더 `team`의 viewer만 받은 사용자가 있고, 허브의 `team` 밖과 원격 `b`에 이름이 `web`으로 시작하는 VM이 있다
-- **WHEN** 그 사용자가 `GET /fleet/search?q=web`과 `GET /fleet/clusters/b?kind=vm`을 부른다
-- **THEN** 허브의 `team` 밖 VM은 나오지 않고, `b`의 VM은 원격 토큰이 받은 줄이 모두 나온다
+- **GIVEN** 허브에서 루트 `cluster.read`와 한 폴더의 조회 권한만 있다
+- **WHEN** `GET /fleet/search?q=web`과 `GET /fleet/clusters/b?kind=vm`을 부른다
+- **THEN** 두 요청 모두 403이다. 원격의 캐시를 읽을 수 없다
 
 ### Requirement: 클러스터 하나의 인벤토리를 쪽으로 나눠 준다
 
@@ -703,8 +702,8 @@ CLI는 `fleet search`의 낱말들을 빈칸으로 이어 `GET /fleet/search`에
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| fleet 끝점은 루트의 읽기 권한을 요구한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/fleet.rs::inventory_follows_the_principal` `crates/orbivisor-api/tests/fleet.rs::hub_endpoints_need_cluster_read_every_node_and_a_remote_limit` | 시험 |
-| 허브 쪽 끝점은 모든 노드가 기능을 알릴 때만 답한다 | `crates/orbivisor-api/src/fleet.rs::fleet_overview` `crates/orbivisor-api/src/fleet.rs::fleet_cluster` `crates/orbivisor-api/src/fleet.rs::fleet_search` `crates/orbivisor-api/src/cluster.rs::require_feature` | `crates/orbivisor-api/tests/fleet.rs::hub_endpoints_need_cluster_read_every_node_and_a_remote_limit` | 시험 |
+| 요약 수집과 허브 조회는 루트에서 요구하는 권한이 다르다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/fleet.rs::inventory_follows_the_principal` `crates/orbivisor-api/tests/fleet.rs::hub_endpoints_need_an_admin_every_node_and_a_remote_limit` | 시험 |
+| 허브 쪽 끝점은 모든 노드가 기능을 알릴 때만 답한다 | `crates/orbivisor-api/src/fleet.rs::fleet_overview` `crates/orbivisor-api/src/fleet.rs::fleet_cluster` `crates/orbivisor-api/src/fleet.rs::fleet_search` `crates/orbivisor-api/src/cluster.rs::require_feature` | `crates/orbivisor-api/tests/fleet.rs::hub_endpoints_need_an_admin_every_node_and_a_remote_limit` | 시험 |
 | 요약은 답하는 노드가 아는 클러스터 전체를 센다 | `crates/orbivisor-api/src/fleet.rs::local_summary` `crates/orbivisor-api/src/fleet.rs::cluster_part` `crates/orbivisor-api/src/fleet.rs::vm_counts` `crates/orbivisor-api/src/fleet.rs::node_tiles` `crates/orbivisor-api/src/fleet.rs::ha_part` `crates/orbivisor-api/src/fleet.rs::firing` `crates/orbivisor-types/src/cluster.rs::shown_name` `crates/orbivisor-api/src/cluster.rs::shared_features` `crates/orbivisor-api/src/cluster.rs::rollback_features` | `crates/orbivisor-api/tests/fleet.rs::summary_and_inventory_describe_the_cluster` `crates/orbivisor-api/tests/fleet.rs::inventory_follows_the_principal` | 시험 |
 | 인벤토리는 노드와 볼 수 있는 VM·네트워크·풀의 줄이다 | `crates/orbivisor-api/src/inventory.rs::fleet_rows` `crates/orbivisor-api/src/inventory.rs::entry_of` `crates/orbivisor-api/src/inventory.rs::node_gpu_text` `crates/orbivisor-api/src/inventory.rs::vm_gpu_text` | `crates/orbivisor-api/src/inventory.rs::fleet_rows_from_the_table` `crates/orbivisor-api/src/inventory.rs::fleet_rows_carry_gpu_text` `crates/orbivisor-api/tests/fleet.rs::inventory_follows_the_principal` | 시험 |
 | 인벤토리의 판이 그대로면 본문을 보내지 않는다 | `crates/orbivisor-api/src/fleet.rs::fleet_inventory` `crates/orbivisor-api/src/fleet.rs::not_modified` `crates/orbivisor-api/src/fleet.rs::accepts_gzip` `crates/orbivisor-api/src/inventory.rs::rows_etag` | `crates/orbivisor-api/tests/fleet.rs::inventory_answers_304_until_rows_change` `crates/orbivisor-api/tests/fleet.rs::inventories_are_gzipped_on_request` `crates/orbivisor-api/src/inventory.rs::fleet_etag_follows_rows_only` | 시험 |
@@ -735,10 +734,12 @@ CLI는 `fleet search`의 낱말들을 빈칸으로 이어 `GET /fleet/search`에
 
 ## 확인 메모
 
+- **8c7a58b3 대조** — 수집용 두 경로와 관리자 전용 허브 세 경로의 권한을 구분했다. 원격 캐시의 데이터 범위는 토큰 주인의 권한에 따른다.
+
 - **계보**: 설계 `docs/superpowers/specs/2026-12-06-fleet-design.md`(§3~§7, §8.9, §12)와 계획 90 가운데 90-1(회원 쪽 끝점), 90-2(허브 수집·찾기·CLI),
   90-4(웹 개요·찾기), 90-9(개요의 띠), 90-10(실험실). 계획 94가 인벤토리 줄과 찾기에 GPU 글을 더했다. 안내서는 `docs/guide/fleet.md`의 "쓸 수 있는 때와
   권한", "한 화면으로 보기", "찾기", "설정", "한계"를 읽었다.
-- **원격의 줄을 사용자마다 거르지 않는 것은 문서가 정한 것이다**: 설계 §12는 보기와 찾기를 `cluster.read`로 정하고 원격의 숫자와 VM 목록은 이미 viewer가 중계로 읽는다고 적었다.
+- **계획 201 변경** — 개별 클러스터에서 수집할 때와 허브에서 조회할 때 권한이 다르다. 허브는 관리자만 볼 수 있다.
   설계 §3.2와 `docs/guide/fleet.md` "한계"는 원격 쪽 신원이 토큰 주인 하나이고 허브 사용자마다 원격 권한을 나눌 수 없다고 적었다. 보일 것을 줄이려면 원격이 토큰
   주인의 권한을 줄인다.
 - **실기 미확인의 근거**(2건):
@@ -782,8 +783,7 @@ CLI는 `fleet search`의 낱말들을 빈칸으로 이어 `GET /fleet/search`에
   - 웹 찾기는 조건을 주소에 두고 맞는 화면으로 잇는다: 빈 질의에 요청을 보내지 않는 것, 네트워크 줄의 링크, 잘렸다는 글.
   - “롤백 중 공통 기능을 제한한다”의 응답 목록은 코드로 확인했다.
 - **다루지 않는 것**:
-  - 원격 클러스터의 화면에 들어가기(`/fleet/c/*`: 중계 위에서 여는 화면과 열지 않는 화면, 원격마다 따로 두는 값, 허브 관리자가 아닐 때의 읽기
-    전용) — `fleet-remote-screens`
+  - 허브 관리자의 원격 화면과 범위별 캐시 — `fleet-remote-screens`
   - 원격의 등록·고치기·지우기의 검사와 오류, 64개 상한(409 `remote_limit`), 토큰과 그 기한·자동 교체, 원격 상태(`status`)의 기록, `remote list`의 신선함 열, 화면
     `/fleet/connections`·`/remotes` — `remotes`
   - 중계의 허용 경로와 watch·콘솔 WebSocket 중계(권한, 원격마다 32개 상한, 감사 `remote.console`) — `remote-proxy`

@@ -65,11 +65,19 @@ task:ceph-key-revoke	CephKeyRevoke	바꾼 뒤 남은 옛 클라이언트 키를 
 task:ceph-mds-add	CephMdsAdd	이 노드에 Ceph MDS(파일 시스템의 메타데이터 서버)를 더한다(계획 194). 대상은 `Ceph` 리소스다. 기능 `ceph-fs`.	crates/orbivisor-types/src/task.rs::TaskOp::CephMdsAdd
 task:ceph-mds-remove	CephMdsRemove	이 노드의 Ceph MDS를 뺀다(계획 194). 대상은 `Ceph` 리소스다.	crates/orbivisor-types/src/task.rs::TaskOp::CephMdsRemove
 task:ceph-fs-create	CephFsCreate	CephFS 파일 시스템 `name`과 그 풀(`{name}-meta`, `{name}-data`)을 복제 수 `size`로 만들어 스토리지 풀 `name`으로 등록한다(계획 194, mon 노드에서 돈다). 먼저 노드 `mds`에 MDS를 더한다(노드마다 `ceph-mds-add`). `policy`는 복제 정책만(이레이저 코딩 없음). 대상은 `Ceph	crates/orbivisor-types/src/task.rs::TaskOp::CephFsCreate
+task:ceph-rgw-add	CephRgwAdd	이 노드에 S3 게이트웨이(RGW)를 더한다(계획 195). 대상은 `Ceph` 리소스다. 기능 `ceph-s3`.	crates/orbivisor-types/src/task.rs::TaskOp::CephRgwAdd
+task:ceph-rgw-remove	CephRgwRemove	이 노드의 S3 게이트웨이를 뺀다(계획 195). 대상은 `Ceph` 리소스다.	crates/orbivisor-types/src/task.rs::TaskOp::CephRgwRemove
+task:ceph-s3-enable	CephS3Enable	S3를 켠다(계획 195, mon 노드에서 돈다): 설정 `s3`를 적고 RBD 키를 좁힌 뒤 풀과 zone을 만들고 노드 `nodes`에 게이트웨이를 더한다(노드마다 `ceph-rgw-add`). `size`와 `policy`는 객체를 두는 풀의 것이다. 대상은 `Ceph` 리소스다.	crates/orbivisor-types/src/task.rs::TaskOp::CephS3Enable
+task:ceph-s3-set	CephS3Set	S3의 설정을 바꾼다(계획 195, mon 노드에서 돈다). 대상은 `Ceph` 리소스다.	crates/orbivisor-types/src/task.rs::TaskOp::CephS3Set
+task:ceph-s3-disable	CephS3Disable	S3를 끈다(계획 195, mon 노드에서 돈다): 게이트웨이를 모두 빼고 zone과 풀을 지운다. 버킷이 있으면 실패한다. 대상은 `Ceph` 리소스다.	crates/orbivisor-types/src/task.rs::TaskOp::CephS3Disable
 task:share-create	ShareCreate	공유 폴더를 만든다(계획 194 2부, 기능 `shared-folders`). 대상은 `SharedFolder`다. Orbivisor가 만든 CephFS면 mon 노드에서, 그 밖에는 풀을 마운트한 노드에서 돈다. 도중에 끊겼으면 다시 해서 잇는다.	crates/orbivisor-types/src/task.rs::TaskOp::ShareCreate
 task:share-update	ShareUpdate	공유 폴더의 크기 제한을 스펙대로 맞춘다. 대상은 `SharedFolder`다.	crates/orbivisor-types/src/task.rs::TaskOp::ShareUpdate
 task:share-delete	ShareDelete	공유 폴더와 그 안의 파일·스냅샷을 지운다. 대상은 `SharedFolder`다(만들 때 상태에 `deleting`을 적었다).	crates/orbivisor-types/src/task.rs::TaskOp::ShareDelete
 task:share-snapshot-create	ShareSnapshotCreate	공유 폴더의 스냅샷 `name`을 만든다. `scheduled`면 일정이 만든 것이고, 만든 뒤 `keep`을 넘은 일정 스냅샷을 지운다.	crates/orbivisor-types/src/task.rs::TaskOp::ShareSnapshotCreate
 task:share-snapshot-delete	ShareSnapshotDelete	공유 폴더의 스냅샷 `name`을 지운다.	crates/orbivisor-types/src/task.rs::TaskOp::ShareSnapshotDelete
+task:bucket-create	BucketCreate	S3 버킷을 만들고 설정을 맞춘다(계획 195 2부, 기능 `s3-buckets`). 대상은 `S3Bucket`이고 답하는 게이트웨이 노드에서 돈다. 도중에 끊겼으면 다시 해서 잇는다.	crates/orbivisor-types/src/task.rs::TaskOp::BucketCreate
+task:bucket-apply	BucketApply	버킷의 설정과 접근 키를 스펙대로 맞춘다. 대상은 `S3Bucket`이다.	crates/orbivisor-types/src/task.rs::TaskOp::BucketApply
+task:bucket-delete	BucketDelete	버킷과 그 키의 게이트웨이 사용자를 지운다. 대상은 `S3Bucket`이다(만들 때 상태에 `deleting`을 적었다). `purge`가 아니거나 객체 잠금이 켜진 버킷이면 비어 있을 때만 지운다.	crates/orbivisor-types/src/task.rs::TaskOp::BucketDelete
 task:vm-untemplate	VmUntemplate	템플릿(대상 VM)을 보통 VM으로 되돌린다(계획 58): 디스크마다 기반 스냅샷을 풀고 마지막에 `template: false`를 쓴다. VM의 노드에서 돈다.	crates/orbivisor-types/src/task.rs::TaskOp::VmUntemplate
 task:vm-template-tools	VmTemplateTools	꺼진 대상 VM의 디스크에 도구 ISO의 Orbivisor 게스트 에이전트를 넣고 템플릿으로 바꾼다(계획 96-8 — cloud-init 없는 Linux). VM의 노드에서 도우미 VM으로 쓴다. 이어 가지 않는다(다시 하면 된다). 기능 `guest-tools-inject`가 모든 노드에 있을 때만 만든다.	crates/orbivisor-types/src/task.rs::TaskOp::VmTemplateTools
 task:vm-firmware-reset	VmFirmwareReset	꺼진 대상 VM의 펌웨어 상태를 초기화한다(계획 59): `uefi_vars`면 UEFI 변수, `tpm`이면 TPM 상태를 지우고 `firmware_epoch`를 올린다. VM의 `firmware_node`(없거나 오프라인이면 요청 노드)에서 돈다.	crates/orbivisor-types/src/task.rs::TaskOp::VmFirmwareReset

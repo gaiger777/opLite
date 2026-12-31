@@ -1,6 +1,6 @@
 # telemetry
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 lifecycle · 계보 계획 33 · 안내서 `docs/guide/subscription.md#텔레메트리`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 lifecycle · 계보 계획 33, 201 · 안내서 `docs/guide/subscription.md#텔레메트리`
 
 ## Purpose
 
@@ -504,7 +504,7 @@ CLI는 `telemetry show`·`telemetry enable`·`telemetry disable`·`telemetry res
 
 ### Requirement: 웹은 보낼 보고를 보이고 확인을 받은 뒤에만 켜기를 저장하게 한다
 
-웹 설정 화면은 텔레메트리의 지금 상태를 보이고, 관리자가 "사용 통계 보내기"를 켜려 하면 미리 보기 API의 보고를 대화상자로 보인 뒤 확인을 받아야만 켜기를 저장할 값으로 올려야 한다(SHALL).
+관리자용 웹 설정 화면은 텔레메트리의 지금 상태를 보이고, 관리자가 "사용 통계 보내기"를 켜려 하면 미리 보기 API의 보고를 대화상자로 보인 뒤 확인을 받아야만 켜기를 저장할 값으로 올려야 한다(SHALL).
 
 #### Scenario: 확인하고 저장한다
 
@@ -569,11 +569,11 @@ CLI는 `telemetry show`·`telemetry enable`·`telemetry disable`·`telemetry res
 | 보고 id가 없으면 먼저 적고 보낸다 | `crates/orbivisor-api/src/telemetry.rs::tick` `crates/orbivisor-api/src/settings.rs::write_status` | — | 코드 |
 | 노드 설정이 보내는 때와 더 믿을 CA를 정한다 | `crates/orbivisord/src/config.rs::TelemetrySection` `crates/orbivisord/src/config.rs::telemetry_config` `crates/orbivisor-api/src/telemetry.rs::TelemetryConfig` `crates/orbivisord/src/member.rs::start_inner` `crates/orbivisord/src/main.rs::become_member` | `crates/orbivisord/src/config.rs::telemetry_section_defaults_and_overrides` `crates/orbivisord/tests/subscription.rs::the_leader_reports_once_even_after_a_failover` | 시험 |
 | CLI는 텔레메트리 명령마다 API 하나를 부른다 | `crates/orbivisorctl/src/cli.rs::TelemetryCmd` `crates/orbivisorctl/src/cli.rs::telemetry` `crates/orbivisorctl/src/cli.rs::telemetry_lines` `crates/orbivisorctl/src/cli.rs::telemetry_body` | `crates/orbivisorctl/src/cli.rs::telemetry_commands_call_the_api` `crates/orbivisorctl/src/cli.rs::telemetry_lines_show_the_state` `crates/orbivisorctl/src/cli.rs::telemetry_bodies_send_only_what_was_given` | 시험 |
-| 웹은 보낼 보고를 보이고 확인을 받은 뒤에만 켜기를 저장하게 한다 | `web/src/settings/TelemetrySection.tsx::TelemetrySection` `web/src/settings/save.ts::settingsError` | `web/src/settings/SettingsPage.test.tsx` | 시험 |
+| 웹은 보낼 보고를 보이고 확인을 받은 뒤에만 켜기를 저장하게 한다 | `web/src/settings/TelemetrySection.tsx::TelemetrySection` `web/src/settings/save.ts::settingsError` `web/src/layout/nav.ts::GROUPS` `web/src/layout/nav.ts::pageVisible` `web/src/layout/AppLayout.tsx::AppLayout` | `web/src/settings/SettingsPage.test.tsx` `web/src/layout/nav.test.ts` | 시험 |
 
 ## 확인 메모
 
-- **계보**: 설계 `docs/superpowers/specs/2026-11-05-install-update-subscription-design.md` §4.3과 §4.6(구현 기록), 계획 33(처음 만듦. 병합 뒤 "id가 없으면 먼저 적고 보낸다"를 더함).
+- **계보**: 설계 `docs/superpowers/specs/2026-11-05-install-update-subscription-design.md` §4.3과 §4.6(구현 기록), 계획 33(처음 만듦. 병합 뒤 "id가 없으면 먼저 적고 보낸다"를 더함). 계획 201의 관리 메뉴에서 설정 › 일반에 들어가려면 루트 `cluster.admin`이 필요하다. 설정 API의 조회 조건은 `cluster-settings`가 다룬다.
   계획 43은 이름만 바꿨고 보고의 형식은 그대로다. 라이선스 키가 여럿이 된 뒤(계획 119)에도 보고는 옛 `GET /subscription`과 같은 셈으로 수준 하나만 담는다.
 - **문서와 코드의 차이**:
   - `docs/guide/subscription.md` 텔레메트리의 "설정" — 웹은 "일반·업데이트"의 칸에서 "켜기…"를 누르면 보고를 보이고 확인하면 켠다 — "일반" 카드의 스위치 "사용 통계 보내기"이고, 확인은 저장할 값을 올릴 뿐
@@ -615,7 +615,7 @@ CLI는 `telemetry show`·`telemetry enable`·`telemetry disable`·`telemetry res
     `subscription`을 본다. 미리 보기의 답과 견주는 시험은 없다.
 - **다루지 않는 것**:
   - `PATCH /settings`의 공통 틀(모르는 칸, `If-Match`, 섞인 판에서 `telemetry` 절을 409로 거절하는 것, 응답에서 키를 빼는 것) — `cluster-settings`. 설정 이력 — `config-history`
-  - 설정 카드의 공통 틀(저장 막대, 관리자가 아니면 읽기만 하는 것, 설정 찾기) — `settings-ui`
+  - 설정 카드의 공통 틀(저장 막대, 관리자의 화면 진입 조건, 설정 찾기) — `settings-ui`
   - 라이선스 키의 검증과 이 클러스터의 구독 수준을 고르는 규칙(키가 여럿이거나, 끝났거나, 아직 시작하지 않았거나, 다른 클러스터에 묶인 때) — `license`. 업데이트 채널 — `node-updates`. 판을 비교하는 규칙 — `version-compat`
   - 상태 백업에 담기는 것 — `state-backup`, 되살리기와 복구 보류 중 쉬는 일 — `cluster-restore`. 클러스터 만들기와 합류의 차례 — `cluster-membership`
   - 끝점·켜기·id 새로 만들기의 감사 줄 — `audit-recording`. 매니페스트의 `telemetry` 절 — `declarative-apply`. 원격 중계에서 이 경로를 관리자만 쓰는 것 — `remote-proxy`

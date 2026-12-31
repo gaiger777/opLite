@@ -1,10 +1,10 @@
 # acme-certificates
 
-> 기준 main `439f0bb0` (2026-12-31) · 도메인 automation · 계보 계획 73, 178, 197 · 안내서 `docs/guide/cluster.md#api-인증서acme`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 automation · 계보 계획 73, 178, 197, 195, 201 · 안내서 `docs/guide/cluster.md#api-인증서acme`
 
 ## Purpose
 
-ACME 인증서는 공개 API·웹 리스너나 부하 분산기가 쓸 인증서를 Let's Encrypt 같은 공인 CA나 사내 ACME 서버에서 받고 갱신한다. 운영자가 계정·DNS 공급자·인증서를
+ACME 인증서는 공개 API·웹 리스너, 부하 분산기, S3 게이트웨이가 쓸 인증서를 Let's Encrypt 같은 공인 CA나 사내 ACME 서버에서 받고 갱신한다. 운영자가 계정·DNS 공급자·인증서를
 등록하면 리더가 받을 때를 정하고, 고른 노드가 소유 확인(HTTP-01·DNS-01)을 거쳐 주문하며, 노드는 받은 인증서를 다시 시작하지 않고 끼운다. 만료와 이어진
 실패는 경보 조건 둘로 알린다.
 
@@ -197,7 +197,7 @@ API는 `POST /acme-dns`와 `PATCH /acme-dns/{key}`에서 공급자 `cloudflare`�
 ### Requirement: 인증서 스펙은 CA에 묻기 전에 검사한다
 
 API는 `POST /certificates`와 `PATCH /certificates/{key}`에서 이름의 꼴과 수, 도전 방식과 맞는지, 키 종류, 참조가 있는지를 보고 틀리면 400 `invalid_acme`로
-거절해야 한다(SHALL).
+거절하고 S3 설치에는 모든 노드의 `ceph-s3` 지원과 공유 범위를 요구하며 S3가 참조하는 인증서의 삭제와 호환되지 않는 변경을 막아야 한다(SHALL).
 
 #### Scenario: 와일드카드 이름
 
@@ -231,10 +231,34 @@ API는 `POST /certificates`와 `PATCH /certificates/{key}`에서 이름의 꼴�
 - **WHEN** 본문에 스펙에 없는 칸 `bogus`가 있다
 - **THEN** 400이고 메시지에 그 칸 이름이 있다
 
+#### Scenario: S3 설치 대상을 고른다
+
+- **WHEN** ACME를 지원하는 클러스터에서 관리자가 `install=s3`로 요청한다
+- **THEN** `ceph-s3`를 모르는 노드가 있으면 409 `cluster_upgrading`이다. 기능이 갖춰져도 `per_node` 범위는 400 `invalid_acme`다
+- **AND** `shared` 범위의 DNS-01에는 게이트웨이가 아직 없어도 된다. DNS 공급자와 계정 검사는 그대로 적용한다
+
+#### Scenario: 사용 중인 인증서를 고친다
+
+- **GIVEN** S3가 `good`을 참조하고 호스트는 `s3.example.com`이다
+- **WHEN** `PATCH /certificates/good`에서 S3용을 유지하고 이름을 `other.example.com`으로만 바꾸거나 관리 API의 이름까지 포함한다
+- **THEN** 400 `invalid_s3`다. 호스트는 정확히 일치하거나 한 레이블 와일드카드로 증명해야 하며 노드 이름이나 주소까지 증명해서도 안 된다
+- **AND** 삭제하거나, 다른 설치 대상으로 바꾸면서 그 대상의 선행 검증을 통과해도 409 `certificate_in_use`다
+
+#### Scenario: API용으로 S3 이름을 요청한다
+
+- **WHEN** 관리 API용으로 `opl.s3.example.com`을 신청했는데 S3의 호스트가 `s3.example.com`이다
+- **THEN** 계정 조회 전에 400 `invalid_request`다. S3 호스트 자체와 그 하위 이름, S3 인증서가 증명하는 이름에도 같은 제한을 둔다
+
 ### Requirement: HTTP-01 인증서는 설치 대상에 따라 응답할 곳을 확인한다
 
-API는 부하 분산기에 설치하는 경우를 빼고 `challenge`가 `http01`인 인증서를 만들거나 바꿀 때 덮는 노드(위트니스를 빼고, `per_node`에 고른 노드가 있으면 그 노드, 아니면 모두) 가운데 기능
+API는 부하 분산기에 설치하는 경우를 빼고 `challenge`가 `http01`인 인증서를 만들거나 바꿀 때 덮는 노드(위트니스를 빼고, `per_node`에 고른 노드가 있으면 그 노드, 아니면 모두이며 S3용은 등록 게이트웨이로 한정) 가운데 기능
 `http01`을 알리지 않은 노드가 있으면 400 `http01_unavailable`로 거절해야 한다(SHALL).
+
+#### Scenario: 게이트웨이가 답하는 HTTP-01
+
+- **WHEN** 관리자가 S3용 HTTP-01 인증서를 신청한다
+- **THEN** `status.rgw`가 비었으면 400 `invalid_acme`로 먼저 S3를 켜거나 DNS-01을 쓰라고 알린다. 등록한 게이트웨이 중 응답 기능이 없는 노드만 오류에 나열한다
+- **AND** 일반 노드 둘 중 게이트웨이인 `node1`만 포트 80 리스너를 갖췄어도 다른 조건이 맞으면 201이다
 
 #### Scenario: 부하 분산기가 답하는 HTTP-01의 주문과 연결 해제
 
@@ -723,6 +747,12 @@ CLI는 `orbivisorctl cert`의 명령으로 계정·DNS 공급자·인증서를 �
 웹 화면 `/settings/certificates`의 인증서 작성기는 `http01`에 와일드카드 이름이 있으면 요청을 보내지 않고, 설치 대상이 `api`이고 `http01`인데 포트 80 리스너가 없는 노드가 있으면 그 이름을
 경고로 보여야 한다(SHALL).
 
+#### Scenario: S3용 인증서와 비슷하게 만든다
+
+- **WHEN** 루트 `cluster.admin`이 있는 관리자가 S3용 공유 인증서에서 비슷하게 만들기를 연다
+- **THEN** 이름 목록과 공유 범위는 이어받고 설치 대상은 API가 된다. 선택지는 API와 부하 분산기뿐이다. API를 유지하면 요청에서 `install`을 생략한다
+- **AND** CLI의 `cert add`에도 S3 설치 대상 선택은 없다. 서버의 `POST /certificates`는 `install=s3`를 받는다
+
 #### Scenario: 부하 분산기에 설치한다
 
 - **WHEN** 웹에서 부하 분산기 설치를 고른다
@@ -806,8 +836,8 @@ API는 `AcmeAccount`·`AcmeDns` 매니페스트를 적용할 때 `/acme-accounts
 | 계정은 연락처와 루트만 바꾸고 그때 CA에 다시 확인한다 | `crates/orbivisor-api/src/acme/api.rs::patch_account` `crates/orbivisor-api/src/acme/api.rs::check_account` | — | 코드 (실기 미확인) |
 | 쓰는 인증서가 있는 계정과 공급자는 지우지 않는다 | `crates/orbivisor-api/src/acme/api.rs::delete_account` `crates/orbivisor-api/src/acme/api.rs::delete_dns` `crates/orbivisor-api/src/acme/api.rs::delete_certificate` | `crates/orbivisor-api/tests/acme_api.rs::accounts_dns_and_certificates_are_redacted_and_checked` | 시험 |
 | DNS 공급자는 다섯 갈래이고 저장하기 전에 꼴을 검사한다 | `crates/orbivisor-types/src/acme.rs::DnsProvider` `crates/orbivisor-types/src/acme.rs::hook_rest` `crates/orbivisor-api/src/acme/api.rs::check_dns` | `crates/orbivisor-types/src/acme.rs::dns_providers_round_trip_and_redact` `crates/orbivisor-api/tests/acme_api.rs::accounts_dns_and_certificates_are_redacted_and_checked` | 시험 |
-| 인증서 스펙은 CA에 묻기 전에 검사한다 | `crates/orbivisor-types/src/acme.rs::CertificateSpec` `crates/orbivisor-api/src/acme/api.rs::check_certificate` `crates/orbivisor-api/src/acme/api.rs::CreateCertificateRequest` | `crates/orbivisor-types/src/acme.rs::certificate_validation_and_names` `crates/orbivisor-api/tests/acme_api.rs::accounts_dns_and_certificates_are_redacted_and_checked` | 시험 |
-| HTTP-01 인증서는 설치 대상에 따라 응답할 곳을 확인한다 | `crates/orbivisor-api/src/acme/api.rs::check_certificate` `crates/orbivisor-api/src/acme/mod.rs::covered_nodes` `crates/orbivisord/src/bootstrap.rs::node_features` `crates/orbivisor-api/src/acme/renewer.rs::tick` `crates/orbivisor-api/src/acme/api.rs::delete_certificate` `crates/orbivisor-api/src/load_balancers/tls.rs::refuse_used` `crates/orbivisor-api/src/load_balancers/tls.rs::check_change` `crates/orbivisor-types/src/acme.rs::validate` | `crates/orbivisor-api/tests/acme_api.rs::accounts_dns_and_certificates_are_redacted_and_checked` `crates/orbivisor-api/tests/lb_tls.rs::attaching_needs_the_right_on_each_new_certificate` | 시험 |
+| 인증서 스펙은 CA에 묻기 전에 검사한다 | `crates/orbivisor-types/src/acme.rs::CertificateSpec` `crates/orbivisor-api/src/acme/api.rs::check_certificate` `crates/orbivisor-api/src/acme/api.rs::CreateCertificateRequest` `crates/orbivisor-api/src/acme/api.rs::patch_certificate` `crates/orbivisor-api/src/acme/api.rs::delete_certificate` `crates/orbivisor-api/src/load_balancers/tls.rs::check_change` `crates/orbivisor-api/src/load_balancers/tls.rs::refuse_used` `crates/orbivisor-api/src/ceph_s3.rs::check_replaced` `crates/orbivisor-api/src/ceph_s3.rs::check_api_names` | `crates/orbivisor-types/src/acme.rs::certificate_validation_and_names` `crates/orbivisor-api/tests/acme_api.rs::accounts_dns_and_certificates_are_redacted_and_checked` `crates/orbivisor-api/tests/ceph.rs::s3_settings_are_shown_and_changed` `crates/orbivisor-api/tests/ceph.rs::an_api_name_under_the_s3_host_is_refused` | 시험 |
+| HTTP-01 인증서는 설치 대상에 따라 응답할 곳을 확인한다 | `crates/orbivisor-api/src/acme/api.rs::check_certificate` `crates/orbivisor-api/src/acme/mod.rs::covered_nodes` `crates/orbivisord/src/bootstrap.rs::node_features` `crates/orbivisor-api/src/acme/renewer.rs::tick` `crates/orbivisor-api/src/acme/api.rs::delete_certificate` `crates/orbivisor-api/src/load_balancers/tls.rs::refuse_used` `crates/orbivisor-api/src/load_balancers/tls.rs::check_change` `crates/orbivisor-types/src/acme.rs::validate` | `crates/orbivisor-api/tests/acme_api.rs::accounts_dns_and_certificates_are_redacted_and_checked` `crates/orbivisor-api/tests/lb_tls.rs::attaching_needs_the_right_on_each_new_certificate` `crates/orbivisor-api/tests/acme_api.rs::an_s3_certificate_is_answered_by_the_gateway_nodes` | 시험 |
 | 리더가 60초마다 받을 인증서를 골라 주문 Task를 만든다 | `crates/orbivisor-api/src/acme/renewer.rs::due` `crates/orbivisor-api/src/acme/renewer.rs::plan` `crates/orbivisor-api/src/acme/renewer.rs::tick` | `crates/orbivisor-api/src/acme/renewer.rs::due_per_node_and_shared` `crates/orbivisor-api/src/acme/renewer.rs::plan_respects_open_tasks_and_the_cluster_limit` `crates/orbivisor-api/src/acme/renewer.rs::orders_sharing_a_txt_name_run_one_at_a_time` | 시험 |
 | 한 칸의 주문은 하나만 돈다 | `crates/orbivisor-api/src/acme/order.rs::claim` `crates/orbivisor-api/src/acme/order.rs::claim_live` `crates/orbivisor-api/src/acme/order.rs::run` | `crates/orbivisor-api/tests/acme_api.rs::one_order_per_certificate_and_node` | 시험 |
 | 지금 갱신은 물러서기를 지우고 곧 주문한다 | `crates/orbivisor-api/src/acme/api.rs::renew_certificate` `crates/orbivisor-types/src/acme.rs::CertificateStatus` | `crates/orbivisor-api/tests/acme_api.rs::accounts_dns_and_certificates_are_redacted_and_checked` | 시험 |
@@ -826,12 +856,15 @@ API는 `AcmeAccount`·`AcmeDns` 매니페스트를 적용할 때 `/acme-accounts
 | 만료 조건은 노드가 낼 인증서 가운데 가장 이른 만료를 본다 | `crates/orbivisor-api/src/acme/mod.rs::soonest_expiry` `crates/orbivisor-api/src/alerts/engine.rs::cert_days` `crates/orbivisor-types/src/alert.rs::AlertCondition` | — | 코드 |
 | 갱신 실패 조건은 이어진 실패 수를 본다 | `crates/orbivisor-api/src/alerts/engine.rs::renew_findings` `crates/orbivisor-types/src/alert.rs::AlertCondition` | `crates/orbivisor-api/tests/alerts.rs::certificate_alerts_follow_expiry_and_renew_failures` `crates/orbivisor-types/src/alert.rs::certificate_and_drift_conditions` | 시험 |
 | CLI는 비밀을 인자로 받지 않고 같은 API를 쓴다 | `crates/orbivisorctl/src/cert.rs::cert` `crates/orbivisorctl/src/cert.rs::secret` `crates/orbivisorctl/src/cert.rs::certificate_body` `crates/orbivisorctl/src/client.rs::wait_task` `crates/orbivisorctl/src/cert.rs::DnsAddArgs` | `crates/orbivisorctl/src/cert.rs::bodies_carry_only_what_was_given` `crates/orbivisorctl/src/cert.rs::rows_per_node` `crates/orbivisorctl/src/cert.rs::renew_reports_the_tasks` | 시험 |
-| 웹은 막히는 스펙을 보내지 않고 리스너가 없는 노드를 미리 알린다 | `web/src/certs/create/cert.tsx::certProblems` `web/src/certs/create/cert.tsx::similarCert` `web/src/certs/create/account.tsx::QuickAccount` `web/src/certs/create/dns.tsx::QuickDns` `web/src/certs/api.ts::http01Missing` `web/src/certs/CertificatesPage.tsx::CertificatesPage` `web/src/certs/create/cert.tsx::certRequest` `crates/orbivisorctl/src/cert.rs::certificate_body` `web/src/certs/CertificatesPage.tsx::IssuedCells` | `web/src/certs/CertificatesPage.test.tsx` `web/src/certs/create/requests.test.ts` | 시험 |
+| 웹은 막히는 스펙을 보내지 않고 리스너가 없는 노드를 미리 알린다 | `web/src/certs/create/cert.tsx::certProblems` `web/src/certs/create/cert.tsx::similarCert` `web/src/certs/create/account.tsx::QuickAccount` `web/src/certs/create/dns.tsx::QuickDns` `web/src/certs/api.ts::http01Missing` `web/src/certs/CertificatesPage.tsx::CertificatesPage` `web/src/certs/create/cert.tsx::certRequest` `crates/orbivisorctl/src/cert.rs::certificate_body` `web/src/certs/CertificatesPage.tsx::IssuedCells` `web/src/certs/create/cert.tsx::certSpec` `web/src/layout/nav.ts::GROUPS` | `web/src/certs/CertificatesPage.test.tsx` `web/src/certs/create/requests.test.ts` | 시험 |
 | Terraform과 매니페스트로도 같은 인증서를 다룬다 | `crates/orbivisor-api/src/declarative/kinds/certificate.rs::CertificateAdapter` `terraform/internal/resources/kinds.go` | `crates/orbivisor-api/tests/declarative_kinds_b.rs::acme_kinds_keep_secrets_out_and_round_trip` `terraform/internal/provider/acc_test.go::TestAccCertificate` | 시험 |
 | ACME 계정과 DNS 공급자도 매니페스트로 다룬다 | `crates/orbivisor-api/src/declarative/kinds/acme_account.rs::AccountAdapter` `crates/orbivisor-api/src/declarative/kinds/acme_dns.rs::DnsAdapter` | `crates/orbivisor-api/tests/declarative_kinds_b.rs::acme_kinds_keep_secrets_out_and_round_trip` | 시험 |
 
 ## 확인 메모
 
+- **계보** — 계획 195에서 S3 전용 공유 인증서를 추가했다. 계획 201에서 관리 화면은 루트 `cluster.admin`으로 제한했다. 인증서 조회 API에는 `cluster.read`를 쓴다.
+- **남은 의문** — 결함 의심 `Q-2063`. 작성기에 S3 선택지가 없다. S3용 공유 인증서에서 비슷하게 만들기를 선택하면 `similarCert`가 설치 대상을 API로 바꾸는 현상을 모의 재현했다. 사용 중인 S3 이름을 유지하면 API용 중복 검사에서 거절될 수 있다(`web/src/certs/create/cert.tsx::certSpec`, `web/src/certs/create/cert.tsx::similarCert`, `web/src/certs/create/cert.tsx::certRequest`, `crates/orbivisor-api/src/acme/api.rs::check_certificate`). 게이트웨이 편집 화면의 기존 인증서 선택은 `s3-gateway`의 `Q-2057`에서 다룬다.
+- **시험이 없는 시나리오** — S3 기능 미지원과 노드별 범위, DNS-01의 게이트웨이 미등록, S3 참조 삭제와 설치 대상 변경, CLI와 웹에서 직접 고를 수 있는 설치 대상의 범위는 코드로 확인했다.
 - **439f0bb0 대조** — RFC 2136 서버와 API 서버 지정 조건을 반영했다. CLI 인자와 본문 변환을 대조했다. 외부 DNS 갱신은 미실행이다.
 
 - **369fe894 대조** — `crates/orbivisor-api/src/acme/renewer.rs::shared_runner`는 위트니스를 계속 제외한다. 후보를 고르는 규칙만 확인했으며 실제 임시 리더에서 인증서 주문을 실행하지 않았다. 인계는 `raft-voters`에 있다.

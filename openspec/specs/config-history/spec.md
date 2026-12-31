@@ -1,6 +1,6 @@
 # config-history
 
-> 기준 main `369fe894` (2026-12-30) · 도메인 automation · 계보 계획 73, 181, 178, 184, 183, 185, 193 · 안내서 `docs/guide/declarative.md#설정-기록`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 automation · 계보 계획 73, 178, 181, 183, 184, 185, 193, 194, 195 · 안내서 `docs/guide/declarative.md#설정-기록`
 
 ## Purpose
 
@@ -31,7 +31,7 @@
 
 ### Requirement: 이력을 남기는 종류와 되돌릴 수 있는 종류는 정해져 있다
 
-상태 머신은 정해진 40개 종류만 이력에 남겨야 하고, 되돌리기 API는 그 가운데 매니페스트로 쓸 수 있는 31개 종류만 받아야 한다(SHALL).
+상태 머신은 정해진 42개 종류만 이력에 남겨야 하고, 되돌리기 API는 그 가운데 매니페스트로 쓸 수 있는 33개 종류만 받아야 한다(SHALL).
 
 #### Scenario: 프로비저닝한 그룹
 
@@ -42,7 +42,7 @@
 
 - **WHEN** 이 종류의 리소스를 바꾼 뒤 그 줄로 되돌리기를 요청한다: `vm` `volume` `network` `router` `floating-ip` `security-group` `load-balancer` `tls-certificate` `storage-pool` `folder`
   `placement-rule` `ha-group` `ha-check` `backup-job` `backup-store` `remote` `grant` `access-role` `group` `alert-rule` `notification-target` `realm` `settings` `certificate`
-  `acme-account` `acme-dns` `node-hardware` `node-power` `gpu-pool` `node-group` `network-zone`
+  `acme-account` `acme-dns` `node-hardware` `node-power` `gpu-pool` `node-group` `network-zone` `shared-folder` `s3-bucket`
 - **THEN** 줄이 남고, 되돌리기 API가 그 종류를 받는다
 
 #### Scenario: 남기기만 하는 종류
@@ -550,7 +550,7 @@ API로 온 바뀜이면, 이력 줄은 사용자와 인증 방식(세션, 또는
 
 ### Requirement: 지운 리소스를 이력에서 살린다
 
-지운 리소스의 줄로 되돌리면, 되돌리기는 그 줄의 설정으로 리소스를 다시 만들고(폴더의 이름은 확인 메모를 본다) `folder`·`grant`·`remote`가 아니면 같은 id를 써야 한다(SHALL).
+지운 리소스를 되돌릴 수 있으면 이력의 설정으로 다시 만들고, 새 이름을 따로 주지 않았고 어댑터가 id 재사용을 지원할 때만 옛 id를 써야 한다(SHALL).
 
 #### Scenario: 같은 id로 살린다
 
@@ -564,6 +564,17 @@ API로 온 바뀜이면, 이력 줄은 사용자와 인증 방식(세션, 또는
 - **WHEN** 지운 것을 되돌린다
 - **THEN** `dry_run`이어도 409 `name_taken`이다
 - **AND** `"name": "web-sg-old"`를 주면 새 id로 살아난다
+
+#### Scenario: 원래 이름으로 복원해도 새 id를 받는다
+
+- **WHEN** 원래 이름을 쓸 수 있는 `shared-folder`나 `s3-bucket`의 복원을 완료한다
+- **THEN** 새 id를 받는다. `folder`·`grant`·`remote`도 옛 id를 재사용하지 않는다
+
+#### Scenario: 접근 키를 발급했던 버킷을 지웠다
+
+- **WHEN** 원래 폴더가 남아 있고 같은 이름을 다시 쓸 수 있어 `POST /history/s3-bucket/{id}/restore`로 복원 계획을 요청한다
+- **THEN** 삭제된 버킷의 설정으로 새로 만드는 단계에 `objects_not_restored` 경고가 붙는다. 버킷 안의 객체와 접근 키는 되살리지 않는다
+- **AND** 아직 있는 버킷은 이 경고 없이 설정을 되돌리며 현재 접근 키는 유지한다
 
 #### Scenario: 비밀이 있던 리소스
 
@@ -774,7 +785,7 @@ API로 온 바뀜이면, 이력 줄은 사용자와 인증 방식(세션, 또는
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 기록 종류의 설정이 바뀔 때마다 이력 한 줄이 남는다 | `crates/orbivisor-cluster/src/history.rs::record` `crates/orbivisor-cluster/src/cluster.rs::attribute` | `crates/orbivisor-cluster/src/state_machine.rs::attributed_writes_leave_history_rows` `crates/orbivisor-cluster/src/state_machine.rs::labels_count_and_secrets_never_reach_history` | 시험 |
-| 이력을 남기는 종류와 되돌릴 수 있는 종류는 정해져 있다 | `crates/orbivisor-types/src/resource.rs::history_tracked` `crates/orbivisor-api/src/declarative/export.rs::parse_kind` | `crates/orbivisor-types/src/resource.rs::every_kind_is_classified_for_history` `crates/orbivisor-types/src/manifest.rs::manifest_kinds_map_to_store_kinds` `crates/orbivisor-api/tests/history_api.rs::timeline_shows_changed_paths_sources_and_comparisons` | 시험 |
+| 이력을 남기는 종류와 되돌릴 수 있는 종류는 정해져 있다 | `crates/orbivisor-types/src/resource.rs::history_tracked` `crates/orbivisor-api/src/declarative/export.rs::parse_kind` `crates/orbivisor-types/src/manifest.rs::ALL` `crates/orbivisor-api/src/declarative/kinds/mod.rs::adapter` | `crates/orbivisor-types/src/resource.rs::every_kind_is_classified_for_history` `crates/orbivisor-types/src/manifest.rs::manifest_kinds_map_to_store_kinds` `crates/orbivisor-api/tests/history_api.rs::timeline_shows_changed_paths_sources_and_comparisons` | 시험 |
 | 모든 구성원이 같은 이력을 갖는다 | `crates/orbivisor-cluster/src/leader.rs` `crates/orbivisor-cluster/src/history.rs::snapshot_rows` `crates/orbivisor-cluster/src/history.rs::install_rows` | `crates/orbivisor-cluster/tests/history.rs::followers_forward_attributed_writes_and_every_node_keeps_the_same_history` `crates/orbivisor-cluster/src/state_machine.rs::history_is_deterministic` `crates/orbivisor-cluster/src/state_machine.rs::snapshot_carries_history_and_is_unchanged_without_it` | 시험 |
 | 모든 노드가 기능을 알 때만 이력이 남고 열린다 | `crates/orbivisor-cluster/src/cluster.rs::attribute` `crates/orbivisor-api/src/history.rs::timeline` `crates/orbivisor-api/src/history.rs::restore_one` | `crates/orbivisor-cluster/tests/history.rs::writes_are_not_attributed_until_every_node_has_the_feature` | 시험 |
 | 줄은 누가 어디서 왜 바꿨는지 담는다 | `crates/orbivisor-api/src/audit.rs::change_meta` `crates/orbivisor-api/src/audit.rs::set_principal` `crates/orbivisor-api/src/audit.rs::note_token_name` `crates/orbivisor-types/src/history.rs::from_client` `crates/orbivisor-types/src/history.rs::clean_reason` | `crates/orbivisor-api/tests/config_history.rs::api_writes_carry_actor_client_reason_and_audit_id` `crates/orbivisor-api/tests/config_history.rs::session_writes_come_from_the_web` `crates/orbivisor-types/src/history.rs::sources_from_client_header` `crates/orbivisor-types/src/history.rs::reasons_are_cleaned` | 시험 |
@@ -793,7 +804,7 @@ API로 온 바뀜이면, 이력 줄은 사용자와 인증 방식(세션, 또는
 | 되돌리기는 그 줄의 설정 전체로 바꾼다 | `crates/orbivisor-api/src/history.rs::restore_doc` `crates/orbivisor-api/src/declarative/plan.rs::make_plan` | `crates/orbivisor-api/tests/history_api.rs::restore_brings_back_fields_that_were_at_their_default` `crates/orbivisor-api/src/declarative/plan.rs::terraform_owns_all_labels_but_the_servers` | 시험 |
 | 비밀과 이름과 전원은 되돌리지 않는다 | `crates/orbivisor-api/src/history.rs::restore_doc` `crates/orbivisor-api/src/history.rs::fill_secrets` | `crates/orbivisor-api/tests/history_api.rs::webhook_targets_restore_without_their_hidden_url_and_headers` `crates/orbivisor-api/tests/history_api.rs::restore_brings_back_fields_that_were_at_their_default` `crates/orbivisor-api/src/history.rs::secret_marks_take_the_live_value_or_go` | 시험 |
 | 되돌릴 수 없는 바뀜은 그 단계만 막는다 | `crates/orbivisor-api/src/history.rs::restore_doc` `crates/orbivisor-api/src/history.rs::acknowledge` `crates/orbivisor-api/src/declarative/plan.rs::make_plan` | `crates/orbivisor-api/tests/history_api.rs::restoring_across_a_target_kind_switch_blocks_only_that_step` `crates/orbivisor-api/tests/overcommit.rs::declarative_apply_and_history_restore_need_an_explicit_memory_acknowledgement` | 시험 |
-| 지운 리소스를 이력에서 살린다 | `crates/orbivisor-api/src/history.rs::restore_one` `crates/orbivisor-api/src/history.rs::fill_secrets` `crates/orbivisor-cluster/src/change.rs::reuse_id` | `crates/orbivisor-api/tests/history_api.rs::deleted_objects_come_back_with_their_id_unless_they_hold_data` `crates/orbivisor-api/tests/history_api.rs::webhook_targets_restore_without_their_hidden_url_and_headers` | 시험 |
+| 지운 리소스를 이력에서 살린다 | `crates/orbivisor-api/src/history.rs::restore_one` `crates/orbivisor-api/src/history.rs::fill_secrets` `crates/orbivisor-cluster/src/change.rs::reuse_id` `crates/orbivisor-api/src/history.rs::restore_doc` `crates/orbivisor-api/src/history.rs::data_block` `crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs::to_manifest` `crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs::update` `crates/orbivisor-api/src/declarative/kinds/mod.rs::keeps_id_on_restore` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::ShareAdapter` `crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs::BucketAdapter` `crates/orbivisor-api/src/declarative/apply.rs::run_step` | `crates/orbivisor-api/tests/history_api.rs::deleted_objects_come_back_with_their_id_unless_they_hold_data` `crates/orbivisor-api/tests/history_api.rs::webhook_targets_restore_without_their_hidden_url_and_headers` `crates/orbivisor-api/tests/buckets.rs::buckets_are_declared_without_their_keys` | 시험 |
 | 데이터가 없어진 리소스는 살리지 않는다 | `crates/orbivisor-api/src/history.rs::data_block` | `crates/orbivisor-api/tests/history_api.rs::deleted_objects_come_back_with_their_id_unless_they_hold_data` | 시험 |
 | 범위 안의 리소스를 한 시점으로 되돌린다 | `crates/orbivisor-api/src/history.rs::restore_point` `crates/orbivisor-api/src/history.rs::at_point` | `crates/orbivisor-api/tests/history_api.rs::a_folder_goes_back_to_a_point_in_time` `crates/orbivisor-api/src/history.rs::points_in_time_are_judged_from_the_rows_before` | 시험 |
 | 시점 뒤에 만든 것은 요청할 때만 지운다 | `crates/orbivisor-api/src/history.rs::restore_point` | `crates/orbivisor-api/tests/history_api.rs::a_folder_goes_back_to_a_point_in_time` | 시험 |
@@ -805,17 +816,20 @@ API로 온 바뀜이면, 이력 줄은 사용자와 인증 방식(세션, 또는
 
 ## 확인 메모
 
+- **8c7a58b3 대조** — 계획 194·195에서 추가한 공유 폴더와 버킷의 기록·복원, 웹의 종류 목록을 대조했다. 버킷 복원 경고는 모의 API 시험의 계획 응답 단언을 확인했다. 실제 객체를 복원하는 실험은 하지 않았다.
+
 - **369fe894 대조** — 전체 리소스 종류는 72개다. `history_tracked`의 기록 대상과 `secret_paths`의 재귀 가리기를 대조했다. SCIM 토큰 해시의 이력 출력은 코드 근거다. 저장 시 잠그는 필드는 별도이며 `crates/orbivisor-types/src/sealed.rs::fields`에서 `scim-group`에는 해당 필드가 없다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-11-25-declarative-design.md` §7·§12·§13과 계획 73이 이력, 되돌리기, 기능 `config-history`를 만들었다.
-    그때의 기록 종류보다 지금이 많다(`node-hardware`·`node-power`·`gpu-pool`·`node-group`·`network-zone`·`pdu`·`key-provider`·`ai-assistant`·`recovery-plan`).
+    그때의 기록 종류보다 지금이 많다(`node-hardware`·`node-power`·`gpu-pool`·`node-group`·`network-zone`·`pdu`·`key-provider`·`ai-assistant`·`recovery-plan`·`shared-folder`·`s3-bucket`).
   - 하나 되돌리기의 "설정 전체로 바꾸기", webhook URL·헤더 가리기, 갈래가 바뀐 비밀의 단계 막힘은 계획 73의 리뷰 1·2에서 더해졌다.
 - **실기 확인**: 설계의 스테이지 7은 실제 orbivisord로 적용·되돌리기 흐름과 브라우저 되돌리기를 돌렸다고 적었다. 64 MiB 이력의 스냅샷 보내기
   시간은 재지 않았다고 같은 절이 적었다.
 - **문서와 코드의 차이**:
-  - `docs/guide/declarative.md` 설정 기록 — 기록 종류를 "매니페스트 스물여섯에 … 더한 서른하나", 되돌릴 것을 "매니페스트 스물여섯 종류"라 한다 — 코드는 40개와
-    31개다.
+  - `docs/guide/declarative.md`의 지운 리소스 살리기는 새 id를 받는 예외에 공유 폴더와 버킷을 들지 않는다. 두 어댑터는 모두 `crates/orbivisor-api/src/declarative/kinds/mod.rs::keeps_id_on_restore`의 기본값 `false`를 따른다.
+  - `docs/guide/declarative.md` 설정 기록 — 기록 종류를 "매니페스트 스물여섯에 … 더한 서른하나", 되돌릴 것을 "매니페스트 스물여섯 종류"라 한다 — 코드는 42개와
+    33개다.
   - 같은 절, `orbivisorctl history --help`, `GET /history`의 API 문서(`crates/orbivisor-api/src/history.rs::HistoryQuery`)의 출처 목록에 `assistant`가 없다 — 서버는 남기고
     거르기에도 받는다.
   - `web/src/history/api.ts`의 주석은 거르기 종류가 서버의 `history_tracked`와 같다고 한다 — 29개뿐이다(아래 남은 의문).
@@ -827,6 +841,7 @@ API로 온 바뀜이면, 이력 줄은 사용자와 인증 방식(세션, 또는
     400이다(아래 결함 의심).
   - `docs/guide/declarative.md`와 `docs/guide/access.md`는 지운 리소스의 기록을 "마지막 폴더 기준"으로 보인다고 한다 — 전체 타임라인과 줄 상세는 줄마다의 폴더를 본다(아래 결함 의심).
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 버킷 복원 시험은 지운 뒤의 계획 경고만 확인한다. 공유 폴더와 버킷의 재생성 id, 기존 버킷의 키 보존은 복원 처리기와 선언형 어댑터를 대조했다.
   - `node-fence` 되돌리기의 400, 흐름 관측의 줄 없음(종류 표 시험은 있다)
   - 이력 읽기와 되돌리기의 409 `cluster_upgrading`(쓰기와 설정 `history` 쪽은 시험이 있다)
   - Task가 쓴 줄에 사유와 `request`가 없는 것, 적용이 따로 시작한 Task의 줄, 공유 인증서의 키가 이력에 없는 것
@@ -858,6 +873,7 @@ API로 온 바뀜이면, 이력 줄은 사용자와 인증 방식(세션, 또는
   - 비밀을 담은 클러스터 상태의 백업 — `state-backup`, 이벤트 구독(이력은 구독할 종류가 아니다) — `watch-stream`
   - 되돌리기가 VM을 만들고 고칠 때 걸리는 규칙 — `vm-nics`를 비롯한 각 리소스의 스펙
 - **남은 의문**(결함 의심은 모두 코드로만 확인, 재현하지 않음):
+  - 결함 의심(`Q-2061`). `crates/orbivisor-api/src/tasks/share.rs::delete`는 관리 CephFS의 스냅샷과 하위 볼륨을 지운다. `crates/orbivisor-types/src/manifest.rs::holds_data`는 공유 폴더도 데이터 보호 대상으로 분류하지만 `crates/orbivisor-api/src/history.rs::data_block`과 `crates/orbivisor-api/src/history.rs::restore_doc`에는 지운 공유 폴더를 위한 차단이나 데이터 유실 경고가 없다. 풀과 상위 폴더가 남아 설정을 다시 만들 수 있어도 삭제된 파일은 돌아오지 않는다.
   - 결함 의심(`Q-1637`): 읽을 수 없던 때의 값이 바뀐 칸에 보인다. 타임라인과 리소스 이력은 바뀐 칸을 만들 때 앞 줄을 읽을 수 있는지 보지 않아, 읽을 수 없는 폴더에 있던 때의 짧은 옛 값(3개까지)과
     바뀐 경로가 옮긴 줄에 보일 수 있다. 줄 상세는 같은 앞 줄을 없는 것으로 다루므로 뜻이 어긋난다. `crates/orbivisor-api/src/history.rs::timeline` `crates/orbivisor-api/src/history.rs::changed`
   - 결함 의심(`Q-1697`): 비밀을 넣기 전의 줄로 되돌리면 보낼 곳이 달라도 막히지 않는다. 되돌릴 줄에 비밀 표시가 없고, 지금은 비밀을 저장하고 있으며(그 뒤 처음 넣었거나 지웠다가 다시 넣었다), 그 비밀을 보내는
@@ -882,8 +898,8 @@ API로 온 바뀜이면, 이력 줄은 사용자와 인증 방식(세션, 또는
   - 결함 의심: 이력이 VM의 cloud-init `vendor_data`를 가리지 않는다. VM 읽기와 구독은 `vm.config`가 없는 사람에게 같은 칸을 가리고 안내서도 그렇게 말하지만, 이력의 줄 상세와 바뀐 칸은
     읽기 권한만으로 보인다(내보내기의 같은 의심은 `manifest-export`에 있다). `crates/orbivisor-types/src/history.rs::history_mask` `crates/orbivisor-api/src/vms.rs::mask_data`
   - 결함 의심: `delete_created`가 Terraform이 관리하는 리소스도 `force_conflicts` 없이 지우기 단계로 둔다. 바꾸기는 `managed_elsewhere`로 막는다. `crates/orbivisor-api/src/declarative/plan.rs::delete_step`
-  - 의문: 웹이 거르기와 되돌리기에 쓰는 종류 목록이 서버보다 적다. `node-hardware`·`node-power`·`gpu-pool`·`node-group`·`network-zone`은 서버가 되돌릴 수 있지만 웹에는 단추가 없고,
-    여기에 `node-fence`·`pdu`·`key-provider`·`ai-assistant`·`recovery-plan`·`port-mirror`까지 열한 종류는 종류 거르기에 없다. `web/src/history/api.ts::restorable`
+  - 의문(`Q-1647`). 웹의 거르기 29종과 되돌리기 26종은 서버의 42종과 33종보다 적다. `node-hardware`·`node-power`·`gpu-pool`·`node-group`·`network-zone`·`shared-folder`·`s3-bucket`은 서버가 되돌릴 수 있지만 웹에는 단추가 없고,
+    여기에 `node-fence`·`pdu`·`key-provider`·`ai-assistant`·`recovery-plan`·`port-mirror`까지 열세 종류는 종류 거르기에 없다. `web/src/history/api.ts::restorable`
   - 의문: 지운 VM을 살릴 때 디스크 볼륨이 남았는지를 이름으로만 본다. 같은 이름으로 새로 만든 볼륨이 있으면 막지 않는다. `crates/orbivisor-api/src/history.rs::data_block`
   - 의문: 줄의 시각은 리더가 찍으므로 시계가 어긋난 노드로 리더가 바뀌면 뒤로 갈 수 있다. 전체 타임라인의 `since`는 앞선 시각의 줄을 처음 만나면 멈추므로 기간 안의 더 오래된 줄을 놓칠 수
     있다(`kind`와 `key`를 함께 주면 멈추지 않는다). `crates/orbivisor-api/src/history.rs::timeline`

@@ -1,6 +1,6 @@
 # diagnose
 
-> 기준 main `439f0bb0` (2026-12-31) · 도메인 observe · 계보 계획 138, 147, 181, 189, 194 · 안내서 `docs/guide/logs.md#원인-찾기`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 observe · 계보 계획 138, 147, 181, 189, 194, 195 · 안내서 `docs/guide/logs.md#원인-찾기`
 
 ## Purpose
 
@@ -123,6 +123,11 @@ API는 `at`을 받으면 그 시각을, 없으면 대상에서 얻은 사건 시
 ### Requirement: 작업과 경보의 증상은 종류로 정한다
 
 API는 Task 대상이면 Task의 종류와 실패 여부로, 경보 대상이면 규칙의 조건 종류로 증상을 고르고 맞는 것이 없으면 `general`로 두어야 한다(SHALL).
+
+#### Scenario: S3 경보의 증상 분류
+
+- **WHEN** 경보 조건이 `s3_down`·`s3_gateway_down`·`bucket_nearly_full` 중 하나다
+- **THEN** 저장소 문제로 분류한다. `bucket_key_expiring` 자체에는 증상 매핑이 없다
 
 #### Scenario: Task
 
@@ -757,6 +762,8 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
 | 요약 단추는 도우미가 로그 도구를 쓸 수 있을 때만 보인다 | `web/src/diagnose/AiSummary.tsx::AiSummary` `web/src/diagnose/AiSummary.tsx::staysInCluster` `web/src/diagnose/AiSummary.tsx::isLoopbackHost` `web/src/assistant/AssistantDrawer.tsx::AssistantDrawer` | `web/src/diagnose/DiagnosePage.test.tsx` `web/src/assistant/AssistantDrawer.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **8c7a58b3 대조** — 저장소 증상에 들어가는 세 조건을 확인했다. 증상 분류는 코드 대조다.
 
 - **419a61f6 대조** — 두 MDS 경보는 `storage_problem`으로 진단한다. 이 분기에서 함께 다루는 기존 FC 포트 경보도 목록에 보완했다. 조건별 진단 결과는 코드 근거다.
 
