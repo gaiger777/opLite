@@ -100,6 +100,7 @@ pub mod power;
 pub mod qemu_version;
 pub mod qos;
 pub mod quota;
+pub mod ransomware;
 pub mod realm;
 pub mod reclaim;
 pub mod recovery_check;

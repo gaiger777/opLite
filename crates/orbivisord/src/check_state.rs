@@ -249,6 +249,8 @@ fn object(kind: Kind, v: &Value) -> Result<Value> {
         Kind::VmReplica => one::<types::dr::replica::VmReplicaSpec>(v),
         Kind::RecoveryProof => one::<types::recovery_proof::RecoveryProofSpec>(v),
         Kind::RecoveryReport => one::<types::recovery_proof::report::RecoveryReportSpec>(v),
+        Kind::RansomwarePolicy => one::<types::ransomware::RansomwarePolicySpec>(v),
+        Kind::RansomwareIncident => one::<types::ransomware::RansomwareIncidentSpec>(v),
         Kind::NodeHardware => one::<types::node_hardware::NodeHardwareSpec>(v),
         Kind::AiAssistant => one::<types::ai::AiAssistantSpec>(v),
         Kind::VolumeSnapshot => one::<types::storage::VolumeSnapshotSpec>(v),

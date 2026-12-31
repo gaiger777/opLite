@@ -104,6 +104,10 @@ pub enum Kind {
     RecoveryProof,
     /// 서명한 복구 증명 보고서(계획 202)
     RecoveryReport,
+    /// 랜섬웨어 자동 대응의 정책(계획 203)
+    RansomwarePolicy,
+    /// 랜섬웨어 사건(계획 203)
+    RansomwareIncident,
     /// 노드 하드웨어 감시 설정 — BMC 연결(계획 82)
     NodeHardware,
     /// AI 운영 도우미 설정 — 싱글턴 `default`(계획 84)
@@ -158,7 +162,7 @@ pub enum Kind {
 
 impl Kind {
     /// 모든 종류(선언 순서). 종류마다 도는 시험과 권한 표가 쓴다.
-    pub const ALL: [Kind; 77] = [
+    pub const ALL: [Kind; 79] = [
         Kind::Vm,
         Kind::StoragePool,
         Kind::Volume,
@@ -211,6 +215,8 @@ impl Kind {
         Kind::VmReplica,
         Kind::RecoveryProof,
         Kind::RecoveryReport,
+        Kind::RansomwarePolicy,
+        Kind::RansomwareIncident,
         Kind::NodeHardware,
         Kind::AiAssistant,
         Kind::VolumeSnapshot,
@@ -292,6 +298,8 @@ impl Kind {
             Kind::VmReplica => "vm-replica",
             Kind::RecoveryProof => "recovery-proof",
             Kind::RecoveryReport => "recovery-report",
+            Kind::RansomwarePolicy => "ransomware-policy",
+            Kind::RansomwareIncident => "ransomware-incident",
             Kind::NodeHardware => "node-hardware",
             Kind::AiAssistant => "ai-assistant",
             Kind::VolumeSnapshot => "volume-snapshot",
@@ -364,6 +372,7 @@ impl Kind {
             | Kind::Certificate
             | Kind::TlsCertificate
             | Kind::RecoveryPlan
+            | Kind::RansomwarePolicy
             | Kind::PortMirror
             | Kind::SharedFolder
             | Kind::S3Bucket
@@ -394,6 +403,8 @@ impl Kind {
             // 계획 202: 일정은 회차마다 status가 바뀌고 보고서는 그 자체가 기록이다(만들기·고치기는 감사 기록에 남는다).
             | Kind::RecoveryProof
             | Kind::RecoveryReport
+            // 계획 203: 사건은 그 자체가 기록이다.
+            | Kind::RansomwareIncident
             // 계획 111-2: 무음은 운영 중의 짧은 조치다(만들기·끝내기는 감사 기록에 남는다).
             | Kind::AlertSilence
             // 계획 118: 업그레이드는 작업 기록이다(자기 status가 이력).
