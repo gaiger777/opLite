@@ -115,6 +115,7 @@ pub(super) async fn open(
                 full_reason,
                 checkpoint: Some(task.id),
                 warning,
+                firmware: Default::default(),
             },
         )),
         Err(e) => {

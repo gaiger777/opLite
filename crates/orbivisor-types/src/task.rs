@@ -739,6 +739,10 @@ pub enum TaskOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
         chain: Option<String>,
+        /// 펌웨어 상태도 읽는다(계획 196, 읽기). `chain`과 같은 기능 뒤에서만 적는다.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        firmware: bool,
     },
     /// 여러 VM 한꺼번에 만들기(계획 124): 받은 노드 메모리의 묶음 계획 `batch`(대상과 같은 id)대로 대마다 새 볼륨 → VM을
     /// 만든 사용자로 만든다. 실패한 대는 그 볼륨을 지우고 다음 대로 간다. `names`는 만들 VM 이름(보이기용). 이어 가지 않는다.

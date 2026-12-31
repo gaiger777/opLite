@@ -663,6 +663,7 @@ mod tests {
             lease_s: 60,
             ticket_sha256: String::new(),
             chain: None,
+            firmware: false,
         };
         let e = check_op(&cluster, &session, root.id).unwrap_err();
         assert_eq!(e.code, "rootfs_volume");

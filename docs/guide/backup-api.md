@@ -1,4 +1,4 @@
-# 공개 백업 API (계획 113)
+# 공개 백업 API (계획 113·196)
 
 바깥 백업 소프트웨어(Veeam·Commvault·Bacula 같은 것, 또는 직접 짠 스크립트)가 Orbivisor VM 디스크를 **스냅샷 시점으로 전체·증분 읽고**, 볼륨에 **되돌려 쓰는** REST 계약이다. VMware VADP의 꼴(스냅샷 → 바뀐 블록 묻기 → 읽기 → changeId)을 따른다.
 
@@ -53,18 +53,67 @@ curl -sX POST "$DATA/finish" -H "x-backup-ticket: $TICKET" -H 'content-type: app
 
 ## 체크포인트 규칙
 
-- 실행 중인 VM의 읽기 세션을 **commit**하면 그 시점부터 바뀐 곳을 따라가는 dirty bitmap(`opl-ext-<세션 id>`)이 디스크에 남는다. 앞 체크포인트는 지운다 — **VM마다 마지막 하나만** 유효하다.
-- 체크포인트가 없어지는 때: 스냅샷으로 되돌리기, 로컬 디스크를 옮긴 라이브 마이그레이션, QEMU 비정상 종료(inconsistent 비트맵), 디스크 바꾸기·늘리기, 다른 바깥 세션의 commit. 그다음 세션은 전체가 되고 `full_reason`이 알린다.
-- Orbivisor 안쪽 백업(`POST /vms/{vm}/backups`, 백업 작업)은 바깥 체크포인트를 지우지 않는다. 두 사슬이 함께 산다.
-- **꺼진 VM**: 디스크를 읽기 전용으로 연다. 바뀐 구역도 체크포인트도 없다(commit해도 `checkpoint` 없음 — 다음은 전체).
-- abort·리스 만료·실패면 체크포인트는 남지 않고 앞 체크포인트가 그대로 유효하다.
+읽기 세션을 **commit**하면 그 시점이 체크포인트로 남고, 다음 세션이 거기서부터 바뀐 구역을 알려 준다. 체크포인트를 두는 방식은 VM의 디스크에 따라 정해진다. 부르는 방법은 같다.
+
+| | dirty bitmap | RBD 스냅샷 |
+|---|---|---|
+| 쓰는 VM | 아래에 들지 않는 VM | 디스크가 모두 암호화하지 않은 Ceph RBD인 VM |
+| 꺼진 VM | 전체만(체크포인트가 남지 않음) | 증분 |
+| VM을 껐다 켠 뒤 | qcow2는 증분, raw 디스크는 전체 | 증분 |
+| 라이브 마이그레이션 뒤 | 공유 풀이면 증분, 로컬 디스크를 옮겼으면 전체 | 증분 |
+| QEMU 비정상 종료 뒤 | 전체 | 증분 |
+| 스냅샷으로 되돌린 뒤 | 전체 | 증분(되돌리며 바뀐 구역도 들어 있음) |
+| 디스크를 늘린 뒤 | 전체 | 증분(늘어난 곳은 쓴 만큼) |
+| 디스크를 더한 뒤 | 전체 | 전체 |
+| 세션이 열려 있는 동안 VM의 다른 작업 | 기다림 | 기다리지 않음 |
+
+- 체크포인트가 없어졌으면 세션은 전체가 되고 `full_reason`이 까닭을 알린다. abort·리스 만료·실패면 체크포인트는 남지 않고 앞 체크포인트가 그대로 유효하다.
+- Orbivisor 안쪽 백업(`POST /vms/{vm}/backups`, 백업 작업)과 바깥 체크포인트는 서로 지우지 않는다.
+- **RBD 스냅샷은 풀의 공간을 쓴다**: 체크포인트 뒤에 바뀐 블록의 옛 내용을 붙잡는다. 7일 동안 쓰지 않은 체크포인트는 지운다(다음 세션은 전체). 백업 간격이 7일보다 길면 [해시](#체크포인트를-잃었을-때-다른-조각만-받기)로 다른 조각만 받을 수 있다.
+- RBD 스냅샷 방식은 모든 노드가 기능 `dr-replication`을 알 때 쓴다. 업그레이드하는 동안에는 dirty bitmap을 쓴다.
+
+### 백업 제품을 둘 이상 쓸 때 (사슬)
+
+체크포인트는 **사슬마다 하나**다. commit하면 같은 사슬의 앞 체크포인트를 지운다. 백업 제품마다 다른 사슬 이름을 주면 서로의 체크포인트를 지우지 않는다.
+
+```sh
+curl -sX POST $URL/api/v1/vms/web01/backup-sessions -H "authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' -d '{"chain":"offsite","since":"019…"}'
+```
+
+이름은 `[a-z0-9-]` 1~32자, VM마다 4개까지다(넘으면 세션이 실패하며 쓰고 있는 이름을 알린다). 주지 않으면 기본 사슬이다.
+
+## 체크포인트를 잃었을 때 다른 조각만 받기
+
+`GET …/disks/{i}/hashes?offset=&length=`는 디스크를 1 MiB씩 셈한 SHA-256을 준다. 앞 사본의 해시와 견주어 다른 조각만 받으면, 체크포인트가 없어도 네트워크로는 바뀐 만큼만 보낸다. 노드는 데이터가 있는 구역을 모두 읽는다.
+
+```sh
+curl -s "$DATA/disks/0/hashes?offset=0" -H "x-backup-ticket: $TICKET"
+# → {"offset":0,"chunk":1048576,"sha256":["9f86…",…],"next":268435456}   (한 쪽 = 256 MiB, next로 이어 묻기)
+```
+
+`offset`은 1 MiB의 배수여야 한다. 디스크 끝의 조각은 남은 길이만 셈한다.
+
+## 펌웨어 상태(UEFI 변수, TPM)
+
+디스크만으로는 부팅 항목·Secure Boot 키와 TPM에 봉인한 비밀(BitLocker·LUKS 키)이 빠진다. 세션을 `{"firmware":true}`로 열면 디스크와 같은 때의 상태를 함께 받는다.
+
+```sh
+curl -s "$DATA/firmware/uefi-vars" -H "x-backup-ticket: $TICKET" -o uefi-vars.fd
+curl -s "$DATA/firmware/tpm" -H "x-backup-ticket: $TICKET" -o tpm2-00.permall
+```
+
+- 세션 정보의 `firmware`가 받을 수 있는 것의 이름이다. VM에 없거나 `firmware` 없이 연 세션이면 404 `no_firmware`다.
+- **TPM 상태는 비밀이다.** 이 파일과 디스크 사본을 함께 가진 사람은 게스트의 디스크 암호화를 풀 수 있다. 읽을 수 있는 사람만 보게 두고(0600), 디스크 사본과 다른 곳에 두거나 암호화한다. 노드는 달라고 한 세션에서만 읽어 메모리에 두고 세션이 끝나면 지운다. 읽을 때마다 감사 로그에 남는다.
+- 암호화 VM(`spec.encryption`)의 TPM 상태는 이 클러스터의 키로 잠겨 있어 다른 곳에서 열 수 없으므로 주지 않는다(409 `tpm_encrypted`).
+- 상태를 읽지 못하면(상태를 가진 노드가 꺼짐) 세션이 실패한다. 빠진 채로 성공하지 않는다.
 
 ## 리스와 줄
 
 - 데이터 요청(또는 `POST …/keepalive`)이 `lease_s`(기본 600초, 60~3600) 동안 없으면 세션이 만료되어 실패로 닫힌다. 세션은 최대 24시간.
-- 세션은 그 VM의 Task 줄에 선다: 세션이 열려 있는 동안 그 VM의 다른 백업·스냅샷·마이그레이션은 기다린다. **다 읽으면 곧바로 finish**한다.
-- VM 전원 끄기는 줄을 서지 않는다 — 읽는 중에 VM을 끄면 읽기가 실패(503 `disk_unavailable`)하고 세션을 abort해야 한다.
-- 실행 중인 VM의 시점은 fleecing으로 잡는다: 읽는 동안 게스트가 쓴 블록의 옛 내용을 VM 상태 디렉터리에 둔다(공간이 모자라면 읽기가 실패 — 안쪽 저장소 백업과 같은 `[backup] fleece_*` 설정).
+- dirty bitmap을 쓰는 세션은 그 VM의 Task 줄에 선다: 세션이 열려 있는 동안 그 VM의 다른 백업·스냅샷·마이그레이션은 기다린다. **다 읽으면 곧바로 finish**한다. VM 전원 끄기는 줄을 서지 않는다 — 읽는 중에 VM을 끄면 읽기가 실패(503 `disk_unavailable`)하고 세션을 abort해야 한다.
+- 그런 VM의 시점은 fleecing으로 잡는다: 읽는 동안 게스트가 쓴 블록의 옛 내용을 VM 상태 디렉터리에 둔다(공간이 모자라면 읽기가 실패 — 안쪽 저장소 백업과 같은 `[backup] fleece_*` 설정).
+- RBD 스냅샷을 쓰는 세션은 스냅샷을 찍는 동안만 줄에 선다. 읽는 동안 VM을 끄거나 옮겨도 된다. 디스크를 지우거나 옮기는 작업은 세션을 닫고 이어 간다.
 - 게스트 에이전트가 있고 `freeze_fs`가 켜져 있으면 시점을 잡을 때 파일 시스템을 얼린다(`quiesce: false`로 끔). 얼리지 못하면 세션 정보 `warning`.
 
 ## 복원
@@ -95,6 +144,9 @@ curl -sX POST "$DATA/finish" -H "x-backup-ticket: $TICKET" -H 'content-type: app
 | 404 `session_not_found` | 없는 세션이거나 티켓이 틀림(어느 쪽인지 알리지 않는다) |
 | 416 `range_not_satisfiable` | `Range`가 없거나 디스크 밖 |
 | 400 `range_too_large` | 한 요청이 64 MiB를 넘음 |
+| 400 `unaligned` | 해시의 `offset`이 1 MiB의 배수가 아님 |
+| 404 `no_firmware` | VM에 없거나 `firmware` 없이 연 세션 |
+| 409 `tpm_encrypted` | 암호화 VM의 TPM 상태는 주지 않음 |
 | 503 `disk_unavailable` | NBD 읽기·쓰기 실패(VM이 꺼짐, fleecing 공간 부족) |
 
 ## 예제 클라이언트
@@ -102,15 +154,16 @@ curl -sX POST "$DATA/finish" -H "x-backup-ticket: $TICKET" -H 'content-type: app
 ```sh
 export ORBIVISOR_URL=https://vip:8006 ORBIVISOR_TOKEN=… ORBIVISOR_CA=/etc/orbivisor/ca.pem
 scripts/backup-api-client.py backup web01 ./bk/web01      # 처음은 전체, 다음부터 증분
+scripts/backup-api-client.py backup web01 ./bk/web01 --chain offsite --resync --firmware
 scripts/backup-api-client.py restore ./bk/web01/disk0.raw web01-root-restored
 scripts/backup-api-client.py --self-test
 ```
 
-`./bk/web01`에는 `disk<i>.raw`(희소 파일)와 `state.json`(마지막 체크포인트)이 남는다. 실제 백업 제품은 받은 구역을 자기 저장소 형식에 담는다 — 이 스크립트는 계약을 보이려는 예다.
+`./bk/web01`에는 `disk<i>.raw`(희소 파일)와 `state.json`(마지막 체크포인트)이 남는다. `--chain`은 사슬 이름, `--resync`는 증분이 되지 않을 때 앞 사본과 해시를 견주어 다른 조각만 받기, `--firmware`는 UEFI 변수와 TPM 상태도 받기(0600)다. 실제 백업 제품은 받은 구역을 자기 저장소 형식에 담는다 — 이 스크립트는 계약을 보이려는 예다.
 
 ## 확인한 것과 아직인 것
 
 - 자동 시험(`crates/orbivisor-api/tests/backup_api.rs`, 가짜 하이퍼바이저의 fleecing NBD와 가짜 저장 장치): 전체 → commit → 증분(바뀐 구역이 가짜가 알린 것과 같음) → 옛 체크포인트는 전체, Range 읽기 내용, abort, 리스 만료, 남의 세션 404, 다른 노드 421, 복원 세션 쓰기·0 쓰기 내용, 기능 없는 노드 409.
 - 실제 QEMU fleecing·qemu-nbd로의 왕복(복원 → 꺼진 VM 전체 → 실행 중 전체 → 1 MiB 쓰기 → 증분, 내용 sha256 비교)은 실험실 2노드에서 확인했다([설계 §11](../superpowers/specs/2026-12-16-plan113-migrate-backup-api-design.md#11-스테이지-보고)에 결과).
 - 상용 백업 제품과의 연동은 확인하지 않았다(그 제품들이 이 API용 플러그인을 만들어야 한다).
-- 나중 할 일: 체크포인트 여러 개, 꺼진 VM 체크포인트, TLS NBD 데이터 평면, 여러 VM 일관성 그룹.
+- 나중 할 일: 꺼진 VM의 체크포인트(RBD가 아닌 디스크), TLS NBD 데이터 평면, 여러 VM 일관성 그룹.

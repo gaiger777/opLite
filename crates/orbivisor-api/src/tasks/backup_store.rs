@@ -727,7 +727,7 @@ async fn choose_base(
 }
 
 /// VM의 UEFI 변수·TPM 상태(있으면)를 읽는다. TPM 상태를 얻지 못하면 실패한다(풀 백업의 `copy_firmware`와 같은 규칙).
-async fn read_firmware(ctx: &Ctx, vm: &Vm) -> Result<Firmware, String> {
+pub(super) async fn read_firmware(ctx: &Ctx, vm: &Vm) -> Result<Firmware, String> {
     let Some(state) = &ctx.config.state_dir else {
         return Ok(Firmware::default());
     };

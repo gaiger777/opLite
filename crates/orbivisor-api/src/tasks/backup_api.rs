@@ -14,23 +14,25 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
+use bytes::Bytes;
 use orbivisor_driver::{FleeceRequest, MirrorProgress, NbdSource, NbdTarget, nbd_source};
 use orbivisor_types::backup_api::{
-    DataDisk, LABEL_CHECKPOINT, LABEL_CLOSE, LABEL_RESULT, MAX_CHAINS, SESSION_MAX_S, SessionMode,
-    checkpoint_name, parse_checkpoint,
+    DataDisk, FIRMWARE_TPM, FIRMWARE_UEFI_VARS, LABEL_CHECKPOINT, LABEL_CLOSE, LABEL_RESULT,
+    MAX_CHAINS, SESSION_MAX_S, SessionMode, checkpoint_name, parse_checkpoint,
 };
 use orbivisor_types::storage::{StoragePool, Volume, VolumeSpec};
 use orbivisor_types::task::{Task, TaskSpec};
 use orbivisor_types::vm::{PowerState, VmPhase};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
-use super::backup_store::socket_path;
+use super::backup_store::{Firmware, socket_path};
 use super::migrate::write_progress;
 use super::snapshot::{check_local, check_settled, get_vm, is_down, ready_disks};
 use super::{Ctx, volume_secret};
 use crate::backup_api::{
     ApiSession, BackupApiSessions, Close, OpenDisk, Ready, STAGE_CLOSING, STAGE_READY,
-    set_task_label,
+    SessionFirmware, set_task_label,
 };
 
 /// 닫기 전에 도는 데이터 요청을 기다리는 한도
@@ -46,6 +48,7 @@ pub(super) struct Args<'a> {
     pub lease_s: u32,
     pub ticket_sha256: &'a str,
     pub chain: Option<&'a str>,
+    pub firmware: bool,
 }
 
 /// 등록부에서 뺀다(버려도 — 실행기가 멈춰 Task가 끊겨도).
@@ -100,10 +103,16 @@ pub(super) async fn run(ctx: &Ctx, task: &Task, args: Args<'_>) -> Result<Option
         sessions,
         session: session.clone(),
     };
-    let (opened, ready) = match args.mode {
+    let firmware = if args.firmware {
+        read_firmware(ctx, task.spec.target).await?
+    } else {
+        SessionFirmware::default()
+    };
+    let (opened, mut ready) = match args.mode {
         SessionMode::Read => open_read(ctx, task, &args).await?,
         SessionMode::Write => open_write(ctx, task).await?,
     };
+    ready.firmware = firmware;
     let checkpoint = ready.checkpoint;
     let snapshots = match &opened {
         Opened::Snapshots(s) => Some(s.disks.clone()),
@@ -218,6 +227,25 @@ async fn prune_bitmaps(ctx: &Ctx, vm: Uuid, chain: Option<&str>, keep: Uuid) {
     }
 }
 
+/// VM의 펌웨어 상태를 메모리에 읽는다(저장소 백업이 담는 것과 같다). 암호화 VM의 TPM 상태는 담지 않는다.
+async fn read_firmware(ctx: &Ctx, vm: Uuid) -> Result<SessionFirmware, String> {
+    let vm = get_vm(ctx, vm)?;
+    let Firmware { vars, tpm } = super::backup_store::read_firmware(ctx, &vm).await?;
+    let tpm_encrypted = tpm.is_some() && vm.spec.encryption.is_some();
+    let tpm = tpm.map(Zeroizing::new).filter(|_| !tpm_encrypted);
+    let blobs = [
+        (FIRMWARE_UEFI_VARS, vars.map(Bytes::from)),
+        (FIRMWARE_TPM, tpm.map(Bytes::from_owner)),
+    ];
+    Ok(SessionFirmware {
+        blobs: blobs
+            .into_iter()
+            .filter_map(|(name, b)| Some((name, b?)))
+            .collect(),
+        tpm_encrypted,
+    })
+}
+
 async fn open_read(ctx: &Ctx, task: &Task, args: &Args<'_>) -> Result<(Opened, Ready), String> {
     let vm = get_vm(ctx, task.spec.target)?;
     check_settled(&vm)?;
@@ -290,6 +318,7 @@ async fn open_read(ctx: &Ctx, task: &Task, args: &Args<'_>) -> Result<(Opened, R
             full_reason,
             checkpoint: Some(task.id),
             warning: export.quiesced.warning(),
+            firmware: Default::default(),
             disks: export
                 .disks
                 .iter()
@@ -354,6 +383,7 @@ async fn open_read(ctx: &Ctx, task: &Task, args: &Args<'_>) -> Result<(Opened, R
             .map(|_| "the VM is stopped; this backup is full".to_string()),
         checkpoint: None,
         warning: None,
+        firmware: Default::default(),
         disks: out,
     };
     Ok((Opened::Sources(opened), ready))
@@ -398,6 +428,7 @@ async fn open_write(ctx: &Ctx, task: &Task) -> Result<(Opened, Ready), String> {
         full_reason: None,
         checkpoint: None,
         warning: None,
+        firmware: Default::default(),
         disks: vec![OpenDisk {
             info: DataDisk {
                 index: 0,

@@ -24,6 +24,13 @@ pub const SESSION_MAX_S: u64 = 24 * 3600;
 pub const MAX_TRANSFER: u64 = 64 << 20;
 /// 구역 질의 한 쪽이 덮는 디스크 길이
 pub const EXTENT_PAGE: u64 = 1 << 30;
+/// 해시 하나가 덮는 길이(1 MiB)
+pub const HASH_CHUNK: u32 = 1 << 20;
+/// 해시 질의 한 쪽이 덮는 디스크 길이
+pub const HASH_PAGE: u64 = 256 << 20;
+/// 펌웨어 상태의 이름(`GET /backup-data/{id}/firmware/{kind}`)
+pub const FIRMWARE_UEFI_VARS: &str = "uefi-vars";
+pub const FIRMWARE_TPM: &str = "tpm";
 /// 데이터 평면 티켓 헤더
 pub const TICKET_HEADER: &str = "x-backup-ticket";
 
@@ -88,6 +95,10 @@ pub struct OpenBackupSession {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub chain: Option<String>,
+    /// 펌웨어 상태(UEFI 변수, TPM)도 받는다(계획 196). TPM 상태에는 게스트가 봉인한 비밀이 있으므로 달라고 할 때만 읽는다.
+    /// 읽지 못하면 세션이 실패한다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub firmware: bool,
 }
 
 /// 복원(쓰기) 세션 열기 본문
@@ -197,6 +208,9 @@ pub struct DataInfo {
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub warning: Option<String>,
     pub disks: Vec<DataDisk>,
+    /// 받을 수 있는 펌웨어 상태(`uefi-vars`, `tpm`). 열 때 `firmware`를 달라고 한 세션만
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub firmware: Vec<String>,
     /// 리스가 끝날 때까지(초)
     pub expires_in_s: u64,
 }
@@ -225,6 +239,19 @@ pub struct DataExtent {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ExtentPage {
     pub extents: Vec<DataExtent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub next: Option<u64>,
+}
+
+/// 해시 질의의 답: `offset`부터 `chunk` 바이트마다의 SHA-256(16진). 디스크 끝의 조각은 남은 길이만 셈한다. `next`가 있으면
+/// 거기서 다시 묻는다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct HashPage {
+    pub offset: u64,
+    pub chunk: u32,
+    pub sha256: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub next: Option<u64>,

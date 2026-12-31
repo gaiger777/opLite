@@ -961,6 +961,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(backup_api::data_info))
         .routes(routes!(backup_api::data_keepalive))
         .routes(routes!(backup_api::data_extents))
+        .routes(routes!(backup_api::data_hashes))
+        .routes(routes!(backup_api::data_firmware))
         .routes(routes!(backup_api::data_read, backup_api::data_write))
         .routes(routes!(backup_api::data_zero))
         .routes(routes!(backup_api::data_finish))

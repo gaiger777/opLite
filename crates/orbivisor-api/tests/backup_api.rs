@@ -8,11 +8,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{Client, Env, FakeStorage, vm_request};
+use orbivisor_driver::{tpm_state_path, uefi_vars_path};
 use orbivisor_types::backup_api::{TICKET_HEADER, checkpoint_name, parse_checkpoint};
 use orbivisor_types::node::{BACKUP_API, DR_REPLICATION};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::storage::{PoolBackend, StoragePoolSpec, VolumeSpec};
 use orbivisor_types::task::TaskSpec;
+use orbivisor_types::vm::VmSpec;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -414,6 +416,14 @@ async fn restore_session_writes_a_stopped_volume() {
     wait_state(&admin, &id, "ready").await;
     let (_, info) = json_of(data(&env, reqwest::Method::GET, &id, &ticket)).await;
     assert_eq!(info["mode"], "write");
+    for path in ["disks/0/hashes", "firmware/tpm"] {
+        let (status, e) = get(&env, &format!("{id}/{path}"), &ticket).await;
+        assert_eq!(
+            (status, e["code"].as_str()),
+            (StatusCode::CONFLICT, Some("write_only_session")),
+            "{e}"
+        );
+    }
     assert_eq!(info["disks"][0]["volume_id"], vol.to_string());
     // 쓰기·0 쓰기
     let resp = data(
@@ -588,14 +598,14 @@ async fn a_named_chain_needs_every_node() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{e}");
     env.without_feature(DR_REPLICATION).await;
-    let (status, e) = admin
-        .post("/vms/web/backup-sessions", json!({ "chain": "dr" }))
-        .await;
-    assert_eq!(
-        (status, e["code"].as_str()),
-        (StatusCode::CONFLICT, Some("cluster_upgrading")),
-        "{e}"
-    );
+    for body in [json!({ "chain": "dr" }), json!({ "firmware": true })] {
+        let (status, e) = admin.post("/vms/web/backup-sessions", body).await;
+        assert_eq!(
+            (status, e["code"].as_str()),
+            (StatusCode::CONFLICT, Some("cluster_upgrading")),
+            "{e}"
+        );
+    }
     back_up(&env, &admin, json!({})).await;
 }
 
@@ -934,4 +944,160 @@ async fn unused_rbd_checkpoints_are_removed() {
     assert_eq!(storage.tags(root).len(), 2, "both are in use");
     finish(&env, &admin, &b, &ticket, false).await;
     assert!(gone(checkpoint(&a)).await, "eight days old");
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    hex::encode(sha2::Sha256::digest(bytes))
+}
+
+async fn get(env: &Env, path: &str, ticket: &str) -> (StatusCode, Value) {
+    json_of(data(env, reqwest::Method::GET, path, ticket)).await
+}
+
+#[tokio::test]
+async fn hashes_match_the_disk() {
+    let (env, admin, _, vm) = setup().await;
+    // 1.5 MiB: 조각 둘(둘째는 512 KiB), 3.5 MiB: 앞만 데이터이고 뒤가 빈 디스크
+    let disks = vec![image(7, MIB + MIB / 2), image(9, 3 * MIB + MIB / 2)];
+    env.hv.set_fleece_images(vm, disks.clone());
+    let (id, ticket) = open(&admin, json!({})).await;
+    wait_state(&admin, &id, "ready").await;
+    for (i, disk) in disks.iter().enumerate() {
+        let (status, page) = get(&env, &format!("{id}/disks/{i}/hashes"), &ticket).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let want: Vec<String> = disk.chunks(MIB).map(sha256).collect();
+        assert_eq!(
+            page,
+            json!({ "offset": 0, "chunk": MIB, "sha256": want }),
+            "disk {i}"
+        );
+    }
+    // 길이는 조각의 배수로 올리고 남으면 next, 디스크 밖은 빈 쪽
+    let path = format!("{id}/disks/1/hashes?offset={MIB}&length={}", MIB + 1);
+    let (_, page) = get(&env, &path, &ticket).await;
+    assert_eq!(
+        page,
+        json!({
+            "offset": MIB, "chunk": MIB, "next": 3 * MIB,
+            "sha256": [sha256(&vec![0; MIB]), sha256(&vec![0; MIB])],
+        })
+    );
+    let path = format!("{id}/disks/1/hashes?offset={}", 4 * MIB);
+    let (_, page) = get(&env, &path, &ticket).await;
+    assert_eq!(page["sha256"], json!([]), "{page}");
+    // 배수가 아닌 시작
+    let (status, e) = get(&env, &format!("{id}/disks/0/hashes?offset=512"), &ticket).await;
+    assert_eq!(
+        (status, e["code"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("unaligned")),
+        "{e}"
+    );
+    let (status, _) = get(&env, &format!("{id}/disks/0/hashes"), "nope").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_hash_request_is_bounded() {
+    let (env, admin, _, vm) = setup().await;
+    env.hv
+        .set_fleece_images(vm, vec![image(7, 300 * MIB), image(9, MIB)]);
+    let (id, ticket) = open(&admin, json!({})).await;
+    wait_state(&admin, &id, "ready").await;
+    let path = format!("{id}/disks/0/hashes?length={}", 300 * MIB);
+    let (_, page) = get(&env, &path, &ticket).await;
+    assert_eq!(page["sha256"].as_array().unwrap().len(), 256);
+    assert_eq!(page["next"], 256 * MIB);
+    let path = format!("{id}/disks/0/hashes?offset={}", 256 * MIB);
+    let (_, page) = get(&env, &path, &ticket).await;
+    assert_eq!(page["sha256"].as_array().unwrap().len(), 44);
+    assert!(page.get("next").is_none(), "{page}");
+}
+
+/// VM `web`의 드라이버 자리에 UEFI 변수와 TPM 상태를 둔다. VM이 TPM을 쓰게 고친다.
+async fn put_firmware(env: &Env, vm: Uuid, encrypted: bool) {
+    let mut res = env.cluster.get::<VmSpec>(vm).unwrap().unwrap();
+    res.spec.tpm = true;
+    res.spec.encryption = encrypted.then(|| {
+        serde_json::from_value(json!({ "provider": "main", "kek_id": "kek-1", "wrapped": "AA==" }))
+            .unwrap()
+    });
+    env.cluster
+        .update_spec(vm, None, res.labels.clone(), &res.spec)
+        .await
+        .unwrap();
+    let state = env.dir.path().join("state");
+    for (path, bytes) in [
+        (uefi_vars_path(&state, vm), b"vars".as_slice()),
+        (tpm_state_path(&state, vm), b"guest-secret"),
+    ] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn firmware_goes_only_to_the_ticket() {
+    let (env, admin, _, vm) = setup().await;
+    put_firmware(&env, vm, false).await;
+    env.hv
+        .set_fleece_images(vm, vec![image(7, 2 * MIB), image(9, MIB)]);
+    // 달라고 하지 않은 세션에는 없다
+    let (id, ticket) = open(&admin, json!({})).await;
+    wait_state(&admin, &id, "ready").await;
+    assert!(info_of(&env, &id, &ticket).await.get("firmware").is_none());
+    let (status, e) = get(&env, &format!("{id}/firmware/tpm"), &ticket).await;
+    assert_eq!(
+        (status, e["code"].as_str()),
+        (StatusCode::NOT_FOUND, Some("no_firmware")),
+        "{e}"
+    );
+    finish(&env, &admin, &id, &ticket, false).await;
+
+    let (id, ticket) = open(&admin, json!({ "firmware": true })).await;
+    wait_state(&admin, &id, "ready").await;
+    let info = info_of(&env, &id, &ticket).await;
+    assert_eq!(info["firmware"], json!(["uefi-vars", "tpm"]), "{info}");
+    let (status, _) = get(&env, &format!("{id}/firmware/tpm"), "nope").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    for (kind, bytes) in [("uefi-vars", "vars"), ("tpm", "guest-secret")] {
+        let path = format!("{id}/firmware/{kind}");
+        let resp = data(&env, reqwest::Method::GET, &path, &ticket)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers()["cache-control"], "no-store");
+        assert_eq!(resp.text().await.unwrap(), bytes);
+    }
+    let (status, _) = get(&env, &format!("{id}/firmware/other"), &ticket).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // 읽은 것은 감사에 남고, 내용은 남지 않는다
+    env.audit_written().await;
+    let log = std::fs::read_to_string(env.dir.path().join("audit/audit.log")).unwrap();
+    assert!(log.contains("backup-session open web firmware"), "{log}");
+    assert!(log.contains("backup-session firmware tpm web"), "{log}");
+    assert!(!log.contains("guest-secret"));
+    // 닫으면 받을 수 없다
+    finish(&env, &admin, &id, &ticket, true).await;
+    let (status, _) = get(&env, &format!("{id}/firmware/tpm"), &ticket).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn an_encrypted_tpm_is_refused() {
+    let (env, admin, _, vm) = setup().await;
+    put_firmware(&env, vm, true).await;
+    env.hv
+        .set_fleece_images(vm, vec![image(7, 2 * MIB), image(9, MIB)]);
+    let (id, ticket) = open(&admin, json!({ "firmware": true })).await;
+    wait_state(&admin, &id, "ready").await;
+    let info = info_of(&env, &id, &ticket).await;
+    assert_eq!(info["firmware"], json!(["uefi-vars"]), "{info}");
+    let (status, e) = get(&env, &format!("{id}/firmware/tpm"), &ticket).await;
+    assert_eq!(
+        (status, e["code"].as_str()),
+        (StatusCode::CONFLICT, Some("tpm_encrypted")),
+        "{e}"
+    );
 }

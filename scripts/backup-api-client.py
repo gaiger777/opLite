@@ -1,21 +1,27 @@
 #!/usr/bin/env python3
-"""Orbivisor 공개 백업 API 예제 클라이언트 (계획 113 — docs/guide/backup-api.md).
+"""Orbivisor 공개 백업 API 예제 클라이언트 (계획 113·196 — docs/guide/backup-api.md).
 
 표준 라이브러리만 쓴다. 바깥 백업 소프트웨어가 할 일을 그대로 보인다:
 
   backup  VM의 디스크를 디렉터리에 raw 파일로 받는다. 같은 디렉터리에 앞 백업이 있으면 그 체크포인트에서
           바뀐 구역만 받아 덮어쓴다(증분). 다 받으면 commit해 다음 체크포인트를 남긴다.
+          --chain     백업 사슬의 이름(백업 제품마다 다르게 주면 서로의 체크포인트를 지우지 않는다)
+          --resync    증분이 되지 않으면 앞 사본과 해시를 견주어 다른 조각만 받는다
+          --firmware  UEFI 변수와 TPM 상태도 받는다(TPM 상태는 비밀이다 — 0600으로 쓴다)
   restore 디렉터리의 raw 파일 하나를 볼륨에 쓴다(볼륨을 쓰는 VM은 꺼져 있어야 한다). 0인 구역은 zero로 보낸다.
 
   export ORBIVISOR_URL=https://vip:8006 ORBIVISOR_TOKEN=... ORBIVISOR_CA=/path/ca.pem
   backup-api-client.py backup web01 ./bk/web01
+  backup-api-client.py backup web01 ./bk/web01 --chain offsite --resync --firmware
   backup-api-client.py restore ./bk/web01/disk0.raw restored-root
   backup-api-client.py --self-test
 
-디렉터리에는 disk<i>.raw와 state.json(마지막 체크포인트·디스크 크기)이 남는다.
+디렉터리에는 disk<i>.raw와 state.json(마지막 체크포인트·디스크 크기), --firmware면 uefi-vars와 tpm이 남는다.
 """
 
 import argparse
+import hashlib
+import io
 import json
 import os
 import ssl
@@ -105,6 +111,18 @@ class Data:
             offset = page.get("next")
         return out
 
+    def hashes(self, disk):
+        """(시작, 조각 길이, SHA-256)을 차례로"""
+        offset = 0
+        while offset is not None:
+            page = request("GET", f"{self.url}/disks/{disk}/hashes?offset={offset}", self.headers)
+            for i, digest in enumerate(page["sha256"]):
+                yield offset + i * page["chunk"], page["chunk"], digest
+            offset = page.get("next")
+
+    def firmware(self, kind):
+        return request("GET", f"{self.url}/firmware/{kind}", self.headers, want_json=False)
+
     def read(self, disk, offset, length):
         h = dict(self.headers, range=f"bytes={offset}-{offset + length - 1}")
         return request("GET", f"{self.url}/disks/{disk}", h, want_json=False)
@@ -155,6 +173,28 @@ def zero_runs(data, base, min_run=64 << 10):
     return out
 
 
+def different(f, hashes, size):
+    """앞 사본 `f`와 해시가 다른 조각들(붙은 것은 합침)"""
+    out = []
+    for at, chunk, digest in hashes:
+        n = min(chunk, size - at)
+        f.seek(at)
+        if hashlib.sha256(f.read(n)).hexdigest() == digest:
+            continue
+        if out and sum(out[-1]) == at:
+            out[-1] = (out[-1][0], out[-1][1] + n)
+        else:
+            out.append((at, n))
+    return out
+
+
+def write_private(path, data):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        os.fchmod(fd, 0o600)
+        f.write(data)
+
+
 def open_session(ctl, path, body):
     opened = ctl.call("POST", path, body)
     ctl.wait(opened["id"], ("ready",))
@@ -162,11 +202,15 @@ def open_session(ctl, path, body):
     return opened, Data(data_url, opened["ticket"])
 
 
-def backup(ctl, vm, out):
+def backup(ctl, vm, out, chain=None, resync=False, firmware=False):
     os.makedirs(out, exist_ok=True)
     state_file = os.path.join(out, "state.json")
     state = json.load(open(state_file)) if os.path.exists(state_file) else {}
     body = {"since": state["checkpoint"]} if state.get("checkpoint") else {}
+    if chain:
+        body["chain"] = chain
+    if firmware:
+        body["firmware"] = True
     opened, d = open_session(ctl, f"/vms/{urllib.parse.quote(vm)}/backup-sessions", body)
     commit = False
     try:
@@ -174,23 +218,27 @@ def backup(ctl, vm, out):
         if info.get("warning"):
             print("warning:", info["warning"], file=sys.stderr)
         incremental = info["incremental"] and state.get("sizes") == [x["size"] for x in info["disks"]]
-        if body and not incremental:
+        if body.get("since") and not incremental:
             print("full backup:", info.get("full_reason") or "disks changed", file=sys.stderr)
         moved = 0
         for disk in info["disks"]:
             i, size = disk["index"], disk["size"]
             path = os.path.join(out, f"disk{i}.raw")
-            kind = "changed" if incremental else "allocated"
-            ranges = d.extents(i, kind, size)
+            compare = resync and not incremental and os.path.exists(path)
+            kind = "changed" if incremental else "different" if compare else "allocated"
             # 전체 백업은 새 파일(truncate가 만든 구멍 = 할당되지 않은 0 구역), 증분은 앞 파일에 덮어쓴다.
-            mode = "r+b" if incremental and os.path.exists(path) else "wb"
+            mode = "r+b" if compare or (incremental and os.path.exists(path)) else "wb"
             with open(path, mode) as f:
                 f.truncate(size)
+                ranges = different(f, d.hashes(i), size) if compare else d.extents(i, kind, size)
                 for off, n in split(ranges):
                     f.seek(off)
                     f.write(d.read(i, off, n))
                     moved += n
             print(f"disk{i} ({disk['volume']}): {kind} {sum(n for _, n in ranges)} bytes")
+        for kind in info.get("firmware", []):
+            write_private(os.path.join(out, kind), d.firmware(kind))
+            print(f"firmware: {kind}")
         commit = True
         state = {"checkpoint": info.get("checkpoint"), "sizes": [x["size"] for x in info["disks"]],
                  "session": opened["id"], "vm": vm}
@@ -236,6 +284,10 @@ def self_test():
     assert zero_runs(data, 100, min_run=4) == [(100, 2, False), (102, 10, True), (112, 1, False)]
     assert zero_runs(bytes(8), 0, min_run=4) == [(0, 8, True)]
     assert zero_runs(b"x", 0, min_run=4) == [(0, 1, False)]
+    old, new = b"a" * 4 + b"b" * 4 + b"c" * 2, b"a" * 4 + b"x" * 4 + b"y" * 2
+    hashes = [(at, 4, hashlib.sha256(new[at : at + 4]).hexdigest()) for at in range(0, 10, 4)]
+    assert different(io.BytesIO(old), hashes, 10) == [(4, 6)]
+    assert different(io.BytesIO(new), hashes, 10) == []
     print("self-test ok")
 
 
@@ -246,6 +298,9 @@ def main():
     b = sub.add_parser("backup")
     b.add_argument("vm")
     b.add_argument("dir")
+    b.add_argument("--chain")
+    b.add_argument("--resync", action="store_true")
+    b.add_argument("--firmware", action="store_true")
     r = sub.add_parser("restore")
     r.add_argument("file")
     r.add_argument("volume")
@@ -256,7 +311,7 @@ def main():
         p.error("choose backup or restore")
     ctl = Control(os.environ["ORBIVISOR_URL"], os.environ["ORBIVISOR_TOKEN"])
     if args.cmd == "backup":
-        backup(ctl, args.vm, args.dir)
+        backup(ctl, args.vm, args.dir, args.chain, args.resync, args.firmware)
     else:
         restore(ctl, args.file, args.volume)
 

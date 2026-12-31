@@ -16,19 +16,22 @@ use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use orbivisor_store::nbd::{BASE_ALLOCATION, NbdClient, STATE_DIRTY, STATE_ZERO};
+use bytes::Bytes;
+use orbivisor_store::nbd::{BASE_ALLOCATION, NbdClient, NbdError, STATE_DIRTY, STATE_ZERO};
 use orbivisor_types::authz::Privilege;
 use orbivisor_types::backup_api::{
-    DataDisk, DataInfo, EXTENT_PAGE, ExtentKind, ExtentPage, FinishSession, LABEL_CHECKPOINT,
-    LABEL_CLOSE, LABEL_RESULT, MAX_TRANSFER, OpenBackupSession, OpenRestoreSession, SessionMode,
-    SessionOpened, SessionState, SessionView, TICKET_HEADER, ZeroRange, check_chain, clip_extents,
-    lease, parse_content_range, parse_range, ticket_digest, ticket_matches,
+    DataDisk, DataInfo, EXTENT_PAGE, ExtentKind, ExtentPage, FIRMWARE_TPM, FinishSession,
+    HASH_CHUNK, HASH_PAGE, HashPage, LABEL_CHECKPOINT, LABEL_CLOSE, LABEL_RESULT, MAX_TRANSFER,
+    OpenBackupSession, OpenRestoreSession, SessionMode, SessionOpened, SessionState, SessionView,
+    TICKET_HEADER, ZeroRange, check_chain, clip_extents, lease, parse_content_range, parse_range,
+    ticket_digest, ticket_matches,
 };
 use orbivisor_types::node::{BACKUP_API, DR_REPLICATION, NodeSpec};
 use orbivisor_types::storage::{VolumeSpec, is_shared, pool_usable_on};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState};
 use orbivisor_types::vm::VmSpec;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 use utoipa::IntoParams;
 use uuid::Uuid;
@@ -101,6 +104,23 @@ pub(crate) struct OpenDisk {
     pub changed: Option<Arc<Vec<(u64, u64)>>>,
 }
 
+/// 세션을 열 때 읽은 펌웨어 상태. TPM 상태에 게스트의 비밀이 있으므로 이 노드의 메모리에만 두고, `Debug`에는 이름만 보인다.
+/// 내용은 세션이 끝나면(마지막 참조가 없어지면) 지운다.
+#[derive(Clone, Default)]
+pub(crate) struct SessionFirmware {
+    pub blobs: Vec<(&'static str, Bytes)>,
+    /// 암호화 VM의 TPM 상태는 이 클러스터의 키로 잠겨 있어 내주지 않는다.
+    pub tpm_encrypted: bool,
+}
+
+impl std::fmt::Debug for SessionFirmware {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list()
+            .entries(self.blobs.iter().map(|(name, _)| name))
+            .finish()
+    }
+}
+
 /// 준비된 세션의 내용(세션 Task가 채운다)
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Ready {
@@ -109,6 +129,7 @@ pub(crate) struct Ready {
     pub full_reason: Option<String>,
     pub checkpoint: Option<Uuid>,
     pub warning: Option<String>,
+    pub firmware: SessionFirmware,
 }
 
 /// 열린 세션 하나
@@ -240,11 +261,18 @@ impl ApiSession {
             checkpoint: ready.checkpoint,
             warning: ready.warning,
             disks: ready.disks.iter().map(|d| d.info.clone()).collect(),
+            firmware: ready
+                .firmware
+                .blobs
+                .iter()
+                .map(|(name, _)| name.to_string())
+                .collect(),
             expires_in_s: self.remaining().as_secs(),
         }
     }
 
-    fn disk(&self, index: usize) -> Result<OpenDisk, ApiError> {
+    /// 준비된 내용에서 `get`을 얻는다(아직이거나 닫는 중이면 409).
+    fn ready<T>(&self, get: impl FnOnce(&Ready) -> T) -> Result<T, ApiError> {
         match self.state() {
             SessionState::Ready => {}
             SessionState::Starting => {
@@ -255,10 +283,16 @@ impl ApiSession {
             }
             _ => return Err(closed()),
         }
-        let ready = self.ready.lock().unwrap();
-        ready
+        self.ready
+            .lock()
+            .unwrap()
             .as_ref()
-            .and_then(|r| r.disks.get(index).cloned())
+            .map(get)
+            .ok_or_else(closed)
+    }
+
+    fn disk(&self, index: usize) -> Result<OpenDisk, ApiError> {
+        self.ready(|r| r.disks.get(index).cloned())?
             .ok_or_else(|| ApiError::not_found(format!("disk {index} not found")))
     }
 }
@@ -437,6 +471,8 @@ pub async fn open_backup_session(
     require_feature(&state.cluster, BACKUP_API)?;
     if let Some(chain) = &req.chain {
         check_chain(chain).map_err(ApiError::bad_request)?;
+    }
+    if req.chain.is_some() || req.firmware {
         require_feature(&state.cluster, DR_REPLICATION)?;
     }
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;
@@ -463,13 +499,14 @@ pub async fn open_backup_session(
     )?;
     let ticket = crate::auth::random_hex(32);
     audit.detail(format!(
-        "backup-session open {}{}{}",
+        "backup-session open {}{}{}{}",
         vm.name,
         req.since
             .map_or_else(String::new, |s| format!(" since {s}")),
         req.chain
             .as_ref()
-            .map_or_else(String::new, |c| format!(" chain {c}"))
+            .map_or_else(String::new, |c| format!(" chain {c}")),
+        if req.firmware { " firmware" } else { "" }
     ));
     let task = create_task(
         &state.cluster,
@@ -480,6 +517,7 @@ pub async fn open_backup_session(
             lease_s,
             ticket_sha256: ticket_digest(&ticket),
             chain: req.chain,
+            firmware: req.firmware,
         },
         vm.id,
         node,
@@ -528,6 +566,7 @@ pub async fn open_restore_session(
             lease_s,
             ticket_sha256: ticket_digest(&ticket),
             chain: None,
+            firmware: false,
         },
         volume.id,
         node,
@@ -787,6 +826,26 @@ fn nbd_failed(e: impl std::fmt::Display) -> ApiError {
     )
 }
 
+/// `[offset, offset+len)`에서 문맥 `context`의 표시 `flag`가 `want`인 구역
+async fn ranges(
+    c: &mut NbdClient,
+    context: &str,
+    flag: u32,
+    want: bool,
+    offset: u64,
+    len: u64,
+) -> Result<Vec<(u64, u64)>, NbdError> {
+    let mut at = offset;
+    let mut out = Vec::new();
+    for e in c.extents(context, offset, len).await? {
+        if (e.flags & flag != 0) == want {
+            out.push((at, e.length));
+        }
+        at += e.length;
+    }
+    Ok(out)
+}
+
 /// `[offset, offset+length)` 안의 구역(차례대로, 붙은 것은 합침). 다 덮지 못했으면 `next`.
 #[utoipa::path(get, path = "/backup-data/{id}/disks/{disk}/extents", tag = "backup-api",
     params(("id" = Uuid, Path, description = "session id"), ("disk" = usize, Path, description = "disk index"),
@@ -800,12 +859,7 @@ pub async fn data_extents(
 ) -> Result<Json<ExtentPage>, ApiError> {
     let s = data_session(&state, id, &headers)?;
     let _busy = Busy::new(s.clone());
-    if s.mode != SessionMode::Read {
-        return Err(ApiError::conflict(
-            "write_only_session",
-            "a restore session has no extents to read",
-        ));
-    }
+    check_readable(&s)?;
     let d = s.disk(disk)?;
     let size = d.info.size;
     if q.offset >= size {
@@ -848,19 +902,9 @@ pub async fn data_extents(
         .await
         .map_err(nbd_failed)?;
     let ranges = if c.has_context(&context) {
-        let ext = c
-            .extents(&context, q.offset, len)
+        ranges(&mut c, &context, flag, want, q.offset, len)
             .await
-            .map_err(nbd_failed)?;
-        let mut at = q.offset;
-        let mut out = Vec::new();
-        for e in ext {
-            if (e.flags & flag != 0) == want {
-                out.push((at, e.length));
-            }
-            at += e.length;
-        }
-        out
+            .map_err(nbd_failed)?
     } else if q.kind == ExtentKind::Allocated {
         // 할당 정보가 없는 내보내기는 모두 데이터로 본다.
         vec![(q.offset, len)]
@@ -885,12 +929,7 @@ pub async fn data_read(
 ) -> Result<Response, ApiError> {
     let s = data_session(&state, id, &headers)?;
     let _busy = Busy::new(s.clone());
-    if s.mode != SessionMode::Read {
-        return Err(ApiError::conflict(
-            "write_only_session",
-            "a restore session cannot be read",
-        ));
-    }
+    check_readable(&s)?;
     let d = s.disk(disk)?;
     let size = d.info.size;
     let range = headers
@@ -939,6 +978,144 @@ pub async fn data_read(
         data,
     )
         .into_response())
+}
+
+/// 해시 질의 조건
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub struct HashParams {
+    /// 시작(바이트, 1 MiB의 배수, 기본 0)
+    #[serde(default)]
+    pub offset: u64,
+    /// 길이(기본·최대 256 MiB, 1 MiB의 배수로 올림)
+    pub length: Option<u64>,
+}
+
+/// 디스크를 1 MiB씩 셈한 SHA-256(계획 196): 이미 가진 사본과 견주어 다른 조각만 받을 때 쓴다. 할당하지 않은 조각은 읽지 않고
+/// 0의 해시를 준다.
+#[utoipa::path(get, path = "/backup-data/{id}/disks/{disk}/hashes", tag = "backup-api",
+    params(("id" = Uuid, Path, description = "session id"), ("disk" = usize, Path, description = "disk index"),
+        ("x-backup-ticket" = String, Header, description = "the ticket from opening the session"), HashParams),
+    responses((status = 200, body = HashPage), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn data_hashes(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((id, disk)): Path<(Uuid, usize)>,
+    Query(q): Query<HashParams>,
+) -> Result<Json<HashPage>, ApiError> {
+    let s = data_session(&state, id, &headers)?;
+    let _busy = Busy::new(s.clone());
+    check_readable(&s)?;
+    let d = s.disk(disk)?;
+    let chunk = u64::from(HASH_CHUNK);
+    if q.offset % chunk != 0 {
+        return Err(
+            ApiError::bad_request(format!("offset must be a multiple of {chunk}"))
+                .with_code("unaligned"),
+        );
+    }
+    let size = d.info.size;
+    let mut page = HashPage {
+        offset: q.offset,
+        chunk: HASH_CHUNK,
+        sha256: vec![],
+        next: None,
+    };
+    if q.offset >= size {
+        return Ok(Json(page));
+    }
+    let len = q
+        .length
+        .unwrap_or(HASH_PAGE)
+        .clamp(1, HASH_PAGE)
+        .next_multiple_of(chunk)
+        .min(size - q.offset);
+    let end = q.offset + len;
+    let mut c = NbdClient::connect(&d.socket, &d.export, &[BASE_ALLOCATION])
+        .await
+        .map_err(nbd_failed)?;
+    let data = if c.has_context(BASE_ALLOCATION) {
+        ranges(&mut c, BASE_ALLOCATION, STATE_ZERO, false, q.offset, len)
+            .await
+            .map_err(nbd_failed)?
+    } else {
+        vec![(q.offset, len)]
+    };
+    let digest = |bytes: &[u8]| hex::encode(Sha256::digest(bytes));
+    let zero = digest(&vec![0; HASH_CHUNK as usize]);
+    let mut data = data.into_iter().peekable();
+    for at in (q.offset..end).step_by(HASH_CHUNK as usize) {
+        let n = chunk.min(end - at);
+        while data.next_if(|(start, len)| start + len <= at).is_some() {}
+        let hash = if data.peek().is_some_and(|(start, _)| *start < at + n) {
+            digest(&c.read(at, n as u32).await.map_err(nbd_failed)?)
+        } else if n == chunk {
+            zero.clone()
+        } else {
+            digest(&vec![0; n as usize])
+        };
+        page.sha256.push(hash);
+    }
+    let _ = c.disconnect().await;
+    page.next = (end < size).then_some(end);
+    Ok(Json(page))
+}
+
+/// 세션을 열 때 읽은 펌웨어 상태(`uefi-vars`·`tpm`, 계획 196) — 200. 열 때 `firmware`를 달라고 하지 않았거나 VM에 없으면 404
+/// `no_firmware`, 암호화 VM의 TPM이면 409 `tpm_encrypted`. 읽을 때마다 감사에 남는다.
+#[utoipa::path(get, path = "/backup-data/{id}/firmware/{kind}", tag = "backup-api",
+    params(("id" = Uuid, Path, description = "session id"), ("kind" = String, Path, description = "uefi-vars or tpm"),
+        ("x-backup-ticket" = String, Header, description = "the ticket from opening the session")),
+    responses((status = 200, content_type = "application/octet-stream", description = "the bytes"),
+        (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn data_firmware(
+    audit: AuditNote,
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((id, kind)): Path<(Uuid, String)>,
+) -> Result<Response, ApiError> {
+    let s = data_session(&state, id, &headers)?;
+    let _busy = Busy::new(s.clone());
+    check_readable(&s)?;
+    let firmware = s.ready(|r| r.firmware.clone())?;
+    if firmware.tpm_encrypted && kind == FIRMWARE_TPM {
+        return Err(ApiError::conflict(
+            "tpm_encrypted",
+            "the TPM state of an encrypted VM is locked with a key of this cluster and cannot be used elsewhere",
+        ));
+    }
+    let (name, bytes) = firmware
+        .blobs
+        .into_iter()
+        .find(|(name, _)| *name == kind)
+        .ok_or_else(|| {
+            ApiError::not_found("this session has no such firmware state").with_code("no_firmware")
+        })?;
+    let vm = state
+        .cluster
+        .get::<TaskSpec>(id)?
+        .and_then(|t| t.labels.get(TARGET_NAME).cloned())
+        .unwrap_or_default();
+    audit.detail(format!("backup-session firmware {name} {vm}"));
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/octet-stream"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+fn check_readable(s: &ApiSession) -> Result<(), ApiError> {
+    if s.mode == SessionMode::Read {
+        return Ok(());
+    }
+    Err(ApiError::conflict(
+        "write_only_session",
+        "a restore session cannot be read",
+    ))
 }
 
 async fn write_session(s: &Arc<ApiSession>, disk: usize) -> Result<OpenDisk, ApiError> {
@@ -1094,4 +1271,25 @@ pub async fn data_finish(
         Close::Abort("finished without commit".into())
     });
     Ok(StatusCode::ACCEPTED)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn firmware_never_shows_in_debug() {
+        let ready = Ready {
+            firmware: SessionFirmware {
+                blobs: vec![(FIRMWARE_TPM, Bytes::from_static(b"guest-secret"))],
+                tpm_encrypted: false,
+            },
+            ..Ready::default()
+        };
+        let text = format!("{ready:?}");
+        assert!(
+            text.contains("tpm") && !text.contains("guest-secret"),
+            "{text}"
+        );
+    }
 }

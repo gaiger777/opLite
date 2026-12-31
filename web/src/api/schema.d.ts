@@ -1309,6 +1309,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backup-data/{id}/disks/{disk}/hashes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 디스크를 1 MiB씩 셈한 SHA-256(계획 196): 이미 가진 사본과 견주어 다른 조각만 받을 때 쓴다. 할당하지 않은 조각은 읽지 않고
+         *     0의 해시를 준다.
+         */
+        get: operations["data_hashes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backup-data/{id}/disks/{disk}/zero": {
         parameters: {
             query?: never;
@@ -1340,6 +1360,26 @@ export interface paths {
          *     `committed`·`aborted`가 되면 끝.
          */
         post: operations["data_finish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup-data/{id}/firmware/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 세션을 열 때 읽은 펌웨어 상태(`uefi-vars`·`tpm`, 계획 196) — 200. 열 때 `firmware`를 달라고 하지 않았거나 VM에 없으면 404
+         *     `no_firmware`, 암호화 VM의 TPM이면 409 `tpm_encrypted`. 읽을 때마다 감사에 남는다.
+         */
+        get: operations["data_firmware"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4072,7 +4112,7 @@ export interface paths {
         };
         /**
          * 허브 자신과 원격 클러스터들(허브 자신이 먼저, 그다음 원격 이름 순)의 요약과 신선함(`fresh`·`stale`·`unreachable`·
-         *     `limited`·`unauthorized`). 원격 값은 리더가 15초마다 모은 캐시다. 루트 `cluster.read`, 모든 노드가 `fleet-view`를 알릴 때만.
+         *     `limited`·`unauthorized`). 원격 값은 리더가 15초마다 모은 캐시다. 루트 `cluster.admin`, 모든 노드가 `fleet-view`를 알릴 때만.
          */
         get: operations["fleet_overview"];
         put?: never;
@@ -4092,7 +4132,7 @@ export interface paths {
         };
         /**
          * 클러스터 하나(원격 이름, 허브 자신은 그 클러스터 이름)의 요약·신선함과 인벤토리 쪽(종류로 거른 뒤 `offset`부터 `limit`줄).
-         *     없는 이름은 404, 모르는 종류는 400. 루트 `cluster.read`.
+         *     없는 이름은 404, 모르는 종류는 400. 루트 `cluster.admin`.
          */
         get: operations["fleet_cluster"];
         put?: never;
@@ -4275,7 +4315,7 @@ export interface paths {
         /**
          * 모든 클러스터(허브 자신 + 원격 캐시)의 VM·노드·네트워크·풀 찾기. `q`: 낱말(이름 부분·대소문자 무시), `ip:`·`mac:`·`id:`
          *     (앞부분), `label:<열쇠>[=<값>]` — 여럿은 AND. 순서는 (맞음 정도, 클러스터, 이름), 같은 VM id가 두 클러스터에 보이면(옮기는
-         *     중) 한 줄. 신선하지 않거나 잘린 원격은 `incomplete`. 루트 `cluster.read`(허브 자신의 줄은 볼 수 있는 것만).
+         *     중) 한 줄. 신선하지 않거나 잘린 원격은 `incomplete`. 루트 `cluster.admin`.
          */
         get: operations["fleet_search"];
         put?: never;
@@ -6945,8 +6985,8 @@ export interface paths {
         /**
          * 켜진 VM들의 게스트 OS에 패치를 설치한다(계획 199). 하나면 Task `vm-os-patch`, 여럿이면 차례로 하는 Task `vm-os-patch-many`다. VM마다
          *     스냅샷 → 패치 → 다시 확인 → 재부팅(고르고 필요할 때)을 한다. 하나가 실패하면 남은 VM은 시작하지 않고, 같은 로드 밸런서의 VM은 동시에
-         *     하지 않는다. 실패한 VM의 스냅샷은 남긴다(되돌리기는 사람이 고른다). 패키지는 게스트에 이미 있는 배포판의 키로 확인한다. VM마다
-         *     `vm.config`와 `vm.power`(스냅샷을 만들면 `vm.snapshot`도) 권한이 있어야 한다. VM 하나가 패치할 수 없는 상태면 아무것도 시작하지 않는다
+         *     하지 않는다. 실패한 VM의 스냅샷은 남긴다(되돌리기는 사람이 고른다). 패키지는 게스트에 이미 있는 배포판의 키로 확인한다. 관리자만
+         *     (루트 `cluster.admin`) 한다. VM 하나가 패치할 수 없는 상태면 아무것도 시작하지 않는다
          *     (409 `vm_not_running`·`guest_agent_unavailable`·`vm_busy`·`snapshot_unsupported`).
          */
         post: operations["patch_vms"];
@@ -9341,7 +9381,7 @@ export interface paths {
         put?: never;
         /**
          * 읽기(백업) 세션을 연다(§5). 실행 중인 VM은 그 노드에서 fleecing으로, 꺼진 VM은 읽기 전용으로 디스크를 연다. `since`가
-         *     그 VM의 마지막 체크포인트면 증분이다. 답의 `ticket`은 다시 보이지 않는다. 기능 `backup-api`가 없는 노드가 있으면 409
+         *     그 VM의(사슬 `chain`의) 마지막 체크포인트면 증분이다. 답의 `ticket`은 다시 보이지 않는다. 기능 `backup-api`가 없는 노드가 있으면 409
          *     `cluster_upgrading`, 시작·정지·이주 중이면 409 `vm_busy`.
          */
         post: operations["open_backup_session"];
@@ -10131,7 +10171,7 @@ export interface paths {
         /**
          * 켜진 VM의 게스트 OS에 설치하지 않은 보안 패치가 있는지 지금 확인한다(계획 199, Task `vm-os-patch-check`). `source`를 주면 그 패치 파일을
          *     읽기 전용 디스크로 잠깐 붙여 확인한다(네트워크가 없는 게스트). 확인하지 못하면 Task가 실패하고 까닭이 VM의 `status.os_patches`에도
-         *     남는다. 꺼진 VM은 409 `vm_not_running`, 에이전트 채널이 없으면 409 `guest_agent_unavailable`, 다른 일이 도는 VM은 409 `vm_busy`.
+         *     남는다. 관리자만(루트 `cluster.admin`) 한다. 꺼진 VM은 409 `vm_not_running`, 에이전트 채널이 없으면 409 `guest_agent_unavailable`, 다른 일이 도는 VM은 409 `vm_busy`.
          */
         post: operations["check_vm_os_patches"];
         delete?: never;
@@ -17059,6 +17099,8 @@ export interface components {
              * @description 리스가 끝날 때까지(초)
              */
             expires_in_s: number;
+            /** @description 받을 수 있는 펌웨어 상태(`uefi-vars`, `tpm`). 열 때 `firmware`를 달라고 한 세션만 */
+            firmware?: string[];
             /** @description 증분을 바랐는데 전체가 된 까닭(체크포인트가 없어짐, 꺼진 VM) */
             full_reason?: string;
             /** Format: uuid */
@@ -21266,6 +21308,19 @@ export interface components {
             sources: components["schemas"]["SourceState"][];
             /** @description 부품이 128개를 넘어 뒤를 잘랐다. */
             truncated?: boolean;
+        };
+        /**
+         * @description 해시 질의의 답: `offset`부터 `chunk` 바이트마다의 SHA-256(16진). 디스크 끝의 조각은 남은 길이만 셈한다. `next`가 있으면
+         *     거기서 다시 묻는다.
+         */
+        HashPage: {
+            /** Format: int32 */
+            chunk: number;
+            /** Format: int64 */
+            next?: number;
+            /** Format: int64 */
+            offset: number;
+            sha256: string[];
         };
         /**
          * @description 헬스 체크 결과. 200과 503이 같은 모양이다. `status`·`failed` 밖의 필드는 로그인(세션·토큰)한 요청에만
@@ -30259,6 +30314,16 @@ export interface components {
         /** @description 읽기 세션 열기 본문 */
         OpenBackupSession: {
             /**
+             * @description 백업 사슬의 이름(`[a-z0-9-]` 1~32자, 계획 196). 체크포인트는 사슬마다 하나라, 이름이 다른 백업 제품끼리 서로의
+             *     체크포인트를 지우지 않는다. VM마다 4개까지. 없으면 기본 사슬이다.
+             */
+            chain?: string;
+            /**
+             * @description 펌웨어 상태(UEFI 변수, TPM)도 받는다(계획 196). TPM 상태에는 게스트가 봉인한 비밀이 있으므로 달라고 할 때만 읽는다.
+             *     읽지 못하면 세션이 실패한다.
+             */
+            firmware?: boolean;
+            /**
              * Format: int32
              * @description 리스(초, 60~3600, 기본 600): 이만큼 데이터 요청이 없으면 세션이 만료된다
              */
@@ -37729,6 +37794,8 @@ export interface components {
         SessionState: "starting" | "ready" | "closing" | "committed" | "aborted" | "failed";
         /** @description 제어 평면의 세션 보기 */
         SessionView: {
+            /** @description 백업 사슬의 이름(기본 사슬이면 없음) */
+            chain?: string;
             /**
              * Format: uuid
              * @description 성공으로 끝난 읽기 세션이 남긴 체크포인트(다음 세션의 `since`)
@@ -40649,6 +40716,10 @@ export interface components {
             kind: "volume-move";
             pool: string;
         } | {
+            /** @description 백업 사슬(계획 196, 읽기). 옛 노드는 이 칸을 풀지 못하므로 기능 `dr-replication`이 모든 노드에 있을 때만 적는다. */
+            chain?: string;
+            /** @description 펌웨어 상태도 읽는다(계획 196, 읽기). `chain`과 같은 기능 뒤에서만 적는다. */
+            firmware?: boolean;
             /** @enum {string} */
             kind: "backup-api-session";
             /** Format: int32 */
@@ -47595,6 +47666,46 @@ export interface operations {
             };
         };
     };
+    data_hashes: {
+        parameters: {
+            query?: {
+                /** @description 시작(바이트, 1 MiB의 배수, 기본 0) */
+                offset?: number;
+                /** @description 길이(기본·최대 256 MiB, 1 MiB의 배수로 올림) */
+                length?: number;
+            };
+            header: {
+                /** @description the ticket from opening the session */
+                "x-backup-ticket": string;
+            };
+            path: {
+                /** @description session id */
+                id: string;
+                /** @description disk index */
+                disk: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HashPage"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     data_zero: {
         parameters: {
             query?: never;
@@ -47656,6 +47767,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    data_firmware: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ticket from opening the session */
+                "x-backup-ticket": string;
+            };
+            path: {
+                /** @description session id */
+                id: string;
+                /** @description uefi-vars or tpm */
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description the bytes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
             };
             "4XX": {
                 headers: {
