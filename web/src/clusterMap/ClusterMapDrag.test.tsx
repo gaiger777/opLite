@@ -5,6 +5,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { http, HttpResponse } from "msw";
 
 import { ClusterMapPage } from "@/clusterMap/ClusterMapPage";
+import InfraMap from "@/clusterMap/InfraMap";
 // 판정 함수는 서랍 조각과 함께 그림을 그린 뒤 온다 — 미리 읽어 두어 그림이 뜨면 끌 수 있게
 import "@/clusterMap/MapSheet";
 import { layoutCluster, nodeTop } from "@/clusterMap/layout";
@@ -36,7 +37,7 @@ const READER = {
   objects: [],
 };
 
-function world({ reader = false } = {}) {
+function world({ reader = false, home = false } = {}) {
   mockLists({ node: NODES, vm: VMS });
   if (reader) {
     server.use(http.get(apiUrl("/permissions/mine"), () => HttpResponse.json(READER)));
@@ -64,7 +65,11 @@ function world({ reader = false } = {}) {
       HttpResponse.json({ alerts: [], unreachable: [], unsupported: [] }),
     ),
   );
-  renderPage(<ClusterMapPage />, { path: "/cluster/map" });
+  if (home) {
+    renderPage(<InfraMap variant="home" onSelect={() => {}} />, { path: "/" });
+  } else {
+    renderPage(<ClusterMapPage />, { path: "/cluster/map" });
+  }
 }
 
 // 그림과 같은 배치(같은 노드·VM)에서 타일·노드의 화면 점 — 시험의 SVG 행렬은 같은 좌표다.
@@ -129,6 +134,21 @@ it("drags a running VM tile onto a node, lights the nodes that can take it and o
   // 끌기 뒤의 누르기는 서랍을 열지 않았다(대화상자 하나)
   expect(screen.getAllByRole("dialog")).toHaveLength(1);
   expect(css(map)).not.toContain("var(--brand)");
+});
+
+it("drags the same way on the dashboard map, but a finger there scrolls the page", async () => {
+  world({ home: true });
+  const map = await picture();
+  fireEvent.pointerDown(map, at(tileAt(WEB.id), "touch"));
+  await new Promise((r) => setTimeout(r, LONG_PRESS_MS + 50));
+  expect(css(map)).not.toContain("var(--brand)");
+  fireEvent.pointerUp(map, at(tileAt(WEB.id), "touch"));
+  fireEvent.pointerDown(map, at(tileAt(WEB.id)));
+  fireEvent.pointerMove(map, at(nodeAt(N2.id)));
+  expect(css(map)).toContain("var(--brand)");
+  fireEvent.pointerUp(map, at(nodeAt(N2.id)));
+  const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
+  await waitFor(() => expect(within(dialog).getByLabelText("Target node")).toHaveValue(N2.id));
 });
 
 it("opens nothing when dropped on a blocked node, the VM's own node or empty space, and says why", async () => {
