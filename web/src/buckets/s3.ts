@@ -45,18 +45,26 @@ export interface S3Values {
 
 export const addressList = (text: string) => text.split(/[\s,]+/).filter(Boolean);
 
-/** 서버 `CephS3::validate`의 모양만 미리 본다: 점이 있는 소문자 DNS 이름, IPv4/접두사, 포트 */
+/** 서버 `s3::MAX_HOST`(인증서의 `*.이름`까지 들어가는 길이)와 관리 API의 포트 */
+const MAX_HOST = 189;
+const API_PORT = 8006;
+
+/** 서버 `CephS3::validate`의 모양만 미리 본다: 점이 있는 소문자 DNS 이름(IP 주소가 아닌), IPv4/접두사, 포트 */
 export function s3Errors(v: S3Values) {
   const port = Number(v.port);
   return {
     host:
-      v.host.length > 200 ||
+      v.host.length > MAX_HOST ||
+      /^[\d.]+$/.test(v.host) ||
       !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(v.host)
         ? "buckets.s3.errors.host"
         : undefined,
     addresses: addressList(v.addresses).every((a) => /^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/.test(a))
       ? undefined
       : "buckets.s3.errors.addresses",
-    port: /^\d+$/.test(v.port) && port >= 1 && port <= 65535 ? undefined : "buckets.s3.errors.port",
+    port:
+      /^\d+$/.test(v.port) && port >= 1 && port <= 65535 && port !== API_PORT
+        ? undefined
+        : "buckets.s3.errors.port",
   };
 }

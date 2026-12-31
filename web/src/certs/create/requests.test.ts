@@ -160,3 +160,11 @@ it("asks for a load balancer certificate only when chosen", () => {
     install: "load_balancer",
   });
 });
+
+it("keeps where a certificate is used when making a similar one", () => {
+  const cert = certificate("s3", 40);
+  for (const install of ["s3", "none"] as const) {
+    const like = similarCert({ ...cert, spec: { ...cert.spec, install } }, ["s3"]);
+    expect(certRequest(like)).toMatchObject({ scope: { kind: "shared" }, install });
+  }
+});

@@ -285,16 +285,17 @@ function S3Sheet({
   const acme = useCertificates();
   const now = view?.settings;
   const [tried, setTried] = useState(false);
-  const [v, setV] = useState<S3Values>({
+  const [first] = useState<S3Values>({
     host: now?.host ?? "",
     addresses: now?.addresses?.join(", ") ?? "",
     port: String(now?.port ?? 443),
     certificate: now?.certificate ? certKey(now.certificate) : "",
     nodes: [],
   });
+  const [v, setV] = useState(first);
   const set = (patch: Partial<S3Values>) => setV((o) => ({ ...o, ...patch }));
   const errors = s3Errors(v);
-  const certs = certChoices(uploaded.data ?? [], acme.data ?? [], perms, null);
+  const certs = certChoices(uploaded.data ?? [], acme.data ?? [], perms, null, "s3");
   const known = v.certificate === "" || certs.some((c) => c.id === v.certificate);
   const text = (key: "host" | "addresses" | "port", placeholder?: string) => (
     <Field
@@ -333,9 +334,19 @@ function S3Sheet({
           port: Number(v.port),
         };
         const certificate = v.certificate === "" ? null : certRef(v.certificate);
+        const change = {
+          ...(v.host !== first.host && { host: settings.host }),
+          ...(v.addresses !== first.addresses && { addresses: settings.addresses }),
+          ...(v.port !== first.port && { port: settings.port }),
+          ...(v.certificate !== first.certificate && { certificate }),
+        };
+        // 바꾼 것만 보낸다: 그사이 다른 관리자가 바꾼 설정을 되돌리지 않는다.
+        if (now && Object.keys(change).length === 0) {
+          return;
+        }
         const task = await call(
           now
-            ? api.PATCH("/ceph/s3", { body: { ...settings, certificate } })
+            ? api.PATCH("/ceph/s3", { body: change })
             : api.POST("/ceph/s3", {
                 body: {
                   s3: { ...settings, ...(certificate && { certificate }) },
@@ -432,7 +443,12 @@ function GatewaySheet({
       returnFocus={returnFocus}
       onClose={onClose}
       onSubmit={async () => {
-        const task = await call(api.POST("/ceph/rgw", { body: { node: node! } }));
+        // 게이트웨이가 하나도 없으면 활성화가 도중에 멈춘 것이다. 같은 설정으로 다시 활성화해 멈춘 곳부터 잇는다.
+        const task = await call(
+          view && view.gateways.length === 0
+            ? api.POST("/ceph/s3", { body: { s3: view.settings, nodes: [node!] } })
+            : api.POST("/ceph/rgw", { body: { node: node! } }),
+        );
         trackTask(task, t("tasks.op.ceph-rgw-add", { node }));
         await queryClient.invalidateQueries({ queryKey: CEPH_KEY });
       }}

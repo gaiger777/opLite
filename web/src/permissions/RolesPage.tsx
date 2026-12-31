@@ -513,7 +513,7 @@ export function RolesPage() {
               onRemove={setRemoving}
             />
           </section>
-          {current && !isMenuRole(current.name) ? (
+          {current && !(current.builtin && isMenuRole(current.name)) ? (
             <section aria-labelledby="role-menus-title" className={CARD}>
               <h2 id="role-menus-title" className="text-sm font-semibold">
                 {t("roleInfo.page.menus")}

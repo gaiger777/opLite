@@ -12,6 +12,7 @@ import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Node } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
+import { CEPH_S3_FEATURE } from "@/buckets/s3";
 import {
   type AcmeAccount,
   type AcmeDns,
@@ -35,11 +36,13 @@ import { Composer } from "@/composer/Composer";
 import type { Problem } from "@/composer/problems";
 import { toName, uniqueName } from "@/composer/suggest";
 import type { ComposerSpec, CreateCtx, PickerProps } from "@/composer/types";
+import { clusterHas } from "@/storage/san";
 
 // 목록 화면의 빠른 카드도 이 조각에서 받는다(`load.ts`)
 export { QuickAccount, QuickDns };
 
 type Key = "ecdsa-p256" | "ecdsa-p384";
+type Install = NonNullable<Certificate["spec"]["install"]>;
 
 export interface CertForm {
   name: string;
@@ -47,8 +50,8 @@ export interface CertForm {
   nameAuto: boolean;
   names: string[];
   account: string;
-  /** 쓰는 곳: 관리 화면(8006)이나 부하 분산기의 TLS 리스너(공유만 — 계획 178-3) */
-  install: "api" | "load_balancer";
+  /** 쓰는 곳: 관리 화면(8006), 부하 분산기의 TLS 리스너나 S3 게이트웨이(둘은 공유만), 받기만 함 */
+  install: Install;
   scope: "shared" | "per_node";
   challenge: "http01" | "dns01";
   /** DNS-01 공급자 이름 */
@@ -95,6 +98,19 @@ export function initialCert(world: CertWorld): CertForm {
   };
 }
 
+/** 부하 분산기와 S3 게이트웨이에는 공유 인증서만 쓴다 */
+const onlyShared = (install: Install) => install === "load_balancer" || install === "s3";
+
+/** 고를 수 있는 사용 위치. S3는 모든 노드가 알 때, "설치 안 함"은 그런 인증서와 비슷하게 만들 때만 */
+function installs(v: CertForm, world: CertWorld): Install[] {
+  return [
+    "api",
+    "load_balancer",
+    ...(v.install === "s3" || clusterHas(world.nodes, CEPH_S3_FEATURE) ? (["s3"] as const) : []),
+    ...(v.install === "none" ? (["none"] as const) : []),
+  ];
+}
+
 /** 비슷하게 만들기: 같은 이름들·계정·도전·키, 인증서 이름만 겹치지 않게 */
 export function similarCert(cert: Certificate, taken: readonly string[]): CertForm {
   const challenge = cert.spec.challenge;
@@ -103,7 +119,7 @@ export function similarCert(cert: Certificate, taken: readonly string[]): CertFo
     nameAuto: false,
     names: [...cert.spec.names],
     account: cert.spec.account,
-    install: cert.spec.install === "load_balancer" ? "load_balancer" : "api",
+    install: cert.spec.install ?? "api",
     scope: cert.spec.scope?.kind === "shared" ? "shared" : "per_node",
     challenge: challenge.kind,
     provider: challenge.kind === "dns01" ? challenge.dns : "",
@@ -123,13 +139,13 @@ export function certRequest(v: CertForm): CreateCertificateRequest {
     key: v.key,
     precheck: true,
     ...(v.profile && { profile: v.profile }),
-    ...(v.install === "load_balancer" && { install: v.install }),
+    ...(v.install !== "api" && { install: v.install }),
   };
 }
 
-/** HTTP-01에 답하지 못하는 노드. 부하 분산기용은 프록시가 답하므로 노드를 보지 않는다. */
+/** HTTP-01에 답하지 못하는 노드. 부하 분산기용은 프록시가, S3용은 게이트웨이 노드가(서버가 확인한다) 답하므로 보지 않는다. */
 function missingNodes(v: CertForm, nodes: readonly Node[]): string[] {
-  return v.install === "load_balancer" ? [] : http01Missing(nodes, v.scope === "per_node", []);
+  return onlyShared(v.install) ? [] : http01Missing(nodes, v.scope === "per_node", []);
 }
 
 /** 옛 서랍의 검사(막음)와 알림(포트 80 리스너가 없는 노드, 공유 인증서의 `{node}`) */
@@ -432,17 +448,16 @@ export function certSpec(
         wide: true,
         at: { col: 2, row: 5 },
         summary: (v) => t(`certCreate.cert.installs.${v.install}`),
-        picker: ({ v, choose }) => (
+        picker: ({ v, ctx, choose }) => (
           <ChoiceCards
             label={t("certCreate.cert.install")}
-            choices={(["api", "load_balancer"] as const).map((install) => ({
+            choices={installs(v, ctx.world).map((install) => ({
               id: install,
               label: t(`certCreate.cert.installs.${install}`),
               description: t(`certCreate.cert.installLine.${install}`),
               current: v.install === install,
-              // 부하 분산기에는 공유 인증서만 붙는다
               onChoose: () =>
-                choose({ ...v, install, scope: install === "load_balancer" ? "shared" : v.scope }),
+                choose({ ...v, install, scope: onlyShared(install) ? "shared" : v.scope }),
             }))}
           />
         ),
@@ -451,7 +466,7 @@ export function certSpec(
         id: "scope",
         title: t("certCreate.cert.scope"),
         wide: true,
-        visible: (v) => v.install === "api",
+        visible: (v) => !onlyShared(v.install),
         at: { col: 1, row: 3 },
         summary: (v) => t(`certs.scope.${v.scope}`),
         auto: (v) => (v.scope === "shared" ? t("certCreate.cert.why.scope") : null),
@@ -496,7 +511,9 @@ export function certSpec(
                     detail: t(
                       v.install === "load_balancer"
                         ? "certCreate.cert.challengeLine.http01Lb"
-                        : "certCreate.cert.challengeLine.http01",
+                        : v.install === "s3"
+                          ? "certCreate.cert.challengeLine.http01S3"
+                          : "certCreate.cert.challengeLine.http01",
                     ),
                     warn:
                       missing.length > 0

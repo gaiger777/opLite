@@ -398,6 +398,21 @@ it("lists every kind of resource outside workspaces under shared", async () => {
     name: "sg-web",
     summary: {},
   });
+  // 사용량이 0인 버킷과 아직 재지 않은 공유 폴더도 상한을 보인다.
+  world.items.push(
+    {
+      kind: "s3-bucket",
+      id: "019a0f3c-0000-7000-800c-0000000000f2",
+      name: "zz-bucket",
+      summary: { used_bytes: 0, capacity_bytes: 1024 ** 3 },
+    },
+    {
+      kind: "shared-folder",
+      id: "019a0f3c-0000-7000-800c-0000000000f3",
+      name: "zz-files",
+      summary: { capacity_bytes: 2 * 1024 ** 3 },
+    },
+  );
   useFakeInventory(world);
   const user = userEvent.setup();
   open();
@@ -412,8 +427,10 @@ it("lists every kind of resource outside workspaces under shared", async () => {
         .getAllByRole("row")
         .slice(1)
         .map((r) => r.querySelector("td:nth-child(2)")?.textContent),
-    ).toEqual(["ceph-hdd", "db-01", "locked-vm", "sg-web"]),
+    ).toEqual(["ceph-hdd", "db-01", "locked-vm", "sg-web", "zz-bucket", "zz-files"]),
   );
+  expect(within(table).getByRole("row", { name: /zz-bucket/ })).toHaveTextContent("0 B / 1 GiB");
+  expect(within(table).getByRole("row", { name: /zz-files/ })).toHaveTextContent("— / 2 GiB");
   const chips = screen.getByRole("group", { name: "Show resources of" });
   await user.click(within(chips).getByRole("button", { name: "Security groups 1" }));
   await waitFor(() =>

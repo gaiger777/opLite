@@ -3,6 +3,13 @@
 // 없는 사용자에게는 쓰는 법 대신 `helpInfo.<주제>.page.view`(이 화면에서 확인할 것)를 보인다.
 import type { Permissions, Privilege } from "@/auth/permissions";
 
+export type HelpPart = "what" | "when" | "how" | "example" | "caution" | "view";
+const FULL: readonly HelpPart[] = ["what", "when", "how", "example", "caution"];
+const READ_ONLY: readonly HelpPart[] = ["what", "view", "how"];
+
+/** 화면 설명에 보이는 구역(차례대로). 도움말의 검색도 이것만 찾는다. */
+export const lessonParts = (readOnly: boolean) => (readOnly ? READ_ONLY : FULL);
+
 export const PAGE_PRIVILEGES: Readonly<Record<string, readonly Privilege[]>> = {
   alerts: ["alert.manage"],
   // 적용은 YAML에 든 리소스마다의 권한을 본다

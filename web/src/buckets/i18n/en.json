@@ -123,8 +123,7 @@
     "secretOnce": "You cannot see the secret key again after closing this window. Copy it now and keep it safe.",
     "saved": "I saved it",
     "notApplied": "The key is saved but not yet applied to the S3 gateway. It is applied automatically within 10 minutes once the gateway is healthy.",
-    "oldKeyFor_one": "The old key is renamed to {{name}} and keeps working for {{count}} hour.",
-    "oldKeyFor_other": "The old key is renamed to {{name}} and keeps working for {{count}} hours.",
+    "oldKeyFor": "The old key is renamed to {{name}} and works until {{time}}.",
     "oldKeyUntilApplied": "The old key keeps working until the new key is applied.",
     "oldKeyStopped": "The old key has been stopped.",
     "connect": "Connection settings",
@@ -193,9 +192,9 @@
         "offline": "Node offline"
       },
       "errors": {
-        "host": "Enter a lowercase DNS name with a dot, for example s3.example.com",
+        "host": "Enter a lowercase DNS name with a dot, up to 189 characters and not an IP address, for example s3.example.com",
         "addresses": "Enter IPv4 addresses with a prefix length, for example 192.168.0.50/24",
-        "port": "Enter a whole number from 1 to 65535"
+        "port": "Enter a whole number from 1 to 65535 other than 8006, the port of the management API"
       }
     }
   }

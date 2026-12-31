@@ -54,6 +54,7 @@
     "pageHint": "ACME CA(Let's Encrypt·ZeroSSL·사내 step-ca)에서 API·웹 리스너의 공개 인증서를 발급받습니다. 리더가 발급을 요청하고 갱신하며, 노드는 재시작 없이 교체합니다.",
     "renewNow": "지금 갱신",
     "forLoadBalancers": "로드 밸런서용",
+    "forS3": "S3용",
     "notAttached": "로드 밸런서의 TLS 리스너에 연결하면 발급을 요청합니다."
   }
 }

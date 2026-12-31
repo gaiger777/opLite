@@ -237,6 +237,16 @@ impl Owners {
                 o.put_vm(vm.id, &vm.spec);
             }
         }
+        if task.op.is_share()
+            && let Some(s) = cluster.get::<orbivisor_types::share::ShareSpec>(t)?
+        {
+            o.routing.insert(t, (Kind::SharedFolder, s.spec.folder));
+        }
+        if task.op.is_bucket()
+            && let Some(b) = cluster.get::<orbivisor_types::bucket::BucketSpec>(t)?
+        {
+            o.routing.insert(t, (Kind::S3Bucket, b.spec.folder));
+        }
         Ok(o)
     }
 

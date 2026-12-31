@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import {
   CA_FILE,
   type CreatedKey,
+  type KeyAccess,
   snippet,
   type Tool,
   TOOLS,
@@ -19,18 +20,18 @@ import { saveText } from "@/declarative/api";
 export function ConnectionGuide({
   bucket,
   created,
-  list,
+  access,
 }: {
   bucket: string;
   created?: CreatedKey;
-  /** 거짓이면 목록을 볼 수 없는 키(쓰기 전용) */
-  list?: boolean;
+  /** `created`의 권한 */
+  access?: KeyAccess;
 }) {
   const { t } = useTranslation();
   const connection = useConnection(bucket);
   const [tool, setTool] = useState<Tool>("aws");
   const data = connection.data;
-  const text = data && snippet(tool, bucket, data, created, list);
+  const text = data && snippet(tool, bucket, data, created, access);
   return (
     <Section
       title={t("buckets.connect")}

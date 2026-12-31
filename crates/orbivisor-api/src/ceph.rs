@@ -1702,10 +1702,19 @@ pub(crate) async fn check_ok_to_stop(state: &AppState, node: &Node) -> Result<St
     };
     let rgw = &ceph.status.rgw;
     let serves = |n: &Node| rgw.contains(&n.id) && !ceph.status.rgw_down.contains(&n.id);
-    if rgw.contains(&node.id) && !nodes.iter().any(|n| stays(n) && serves(n)) {
-        return Err(refuse(
-            "no other S3 gateway would take over, so S3 would stop".into(),
-        ));
+    if rgw.contains(&node.id) {
+        let left: Vec<&Node> = nodes.iter().filter(|n| stays(n) && serves(n)).collect();
+        if left.is_empty() {
+            return Err(refuse(
+                "no other S3 gateway would take over, so S3 would stop".into(),
+            ));
+        }
+        // 게이트웨이마다 닿는 서브넷이 다를 수 있다: 이 노드가 쥘 수 있는 주소마다 남는 게이트웨이가 있어야 한다.
+        if let Some(address) = crate::ceph_s3::left_behind(&ceph, node, &left) {
+            return Err(refuse(format!(
+                "no other S3 gateway has an address in the subnet of {address}, so that S3 address would stop answering"
+            )));
+        }
     }
     if mon.is_none() && fs.is_none() && !ceph.status.osd_nodes.contains(&node.id) {
         return Ok(guard);

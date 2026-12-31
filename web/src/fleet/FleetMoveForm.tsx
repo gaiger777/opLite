@@ -5,7 +5,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type ReactNode, type RefObject, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { call, useApi } from "@/api/client";
+import { ApiError, call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Folder, Network, SecurityGroup, StoragePool, Task, Vm } from "@/api/types";
 import { useVmCan } from "@/auth/usePermissions";
@@ -228,7 +228,9 @@ export function FleetMoveSheet({
       )}
       {fleet.isError && (
         <p role="alert" className="text-sm text-destructive">
-          {errorMessage(t, fleet.error)}
+          {fleet.error instanceof ApiError && fleet.error.status === 403
+            ? t("fleet.move.adminOnly")
+            : errorMessage(t, fleet.error)}
         </p>
       )}
       <fieldset className="flex flex-col gap-2">

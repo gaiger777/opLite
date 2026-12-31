@@ -162,7 +162,15 @@ impl CephHost {
         let class = policy.device_class.as_deref();
         for pool in POOLS {
             let ec = policy.ec.filter(|_| pool == DATA_POOL);
-            if !before.iter().any(|p| p.name == pool) {
+            let made = before.iter().find(|p| p.name == pool);
+            // 앞의 켜기가 만든 풀의 저장 방식은 바꿀 수 없다. 이레이저 코딩으로 만든 풀은 그대로 쓴다.
+            let coded = made.is_some_and(|p| p.erasure_code_profile.is_some());
+            if made.is_some() && ec.is_some() && !coded {
+                return Err(CephError::Command(format!(
+                    "pool {pool} was already made as a replicated pool by an earlier attempt; enable S3 again without erasure coding"
+                )));
+            }
+            if made.is_none() {
                 let profile = match ec {
                     Some(ec) => Some(
                         self.set_ec_profile(ec.k, ec.m, class, policy.failure_domain)
@@ -189,7 +197,7 @@ impl CephHost {
             }
             self.ceph(&["osd", "pool", "application", "enable", pool, "rgw"])
                 .await?;
-            if ec.is_none() {
+            if ec.is_none() && !coded {
                 self.set_pool_size(pool, plan.size).await?;
                 self.apply_replicated_rule(pool, class, policy.failure_domain)
                     .await?;
@@ -656,6 +664,38 @@ mod tests {
         assert!(ec[0].starts_with("osd pool create s3.rgw.buckets.data erasure "));
         let sized = |p: &str| changes.contains(&format!("osd pool set {p} size 2"));
         assert!(sized("s3.rgw.buckets.index") && !sized(DATA_POOL));
+    }
+
+    /// 앞의 켜기가 만든 객체 풀의 저장 방식은 그대로 둔다. 바꿀 수 없는 것을 청하면 알린다.
+    #[tokio::test]
+    async fn an_object_pool_made_earlier_keeps_its_kind() {
+        let made = |profile: &str| {
+            let list: Vec<String> = POOLS
+                .iter()
+                .map(|p| match *p == DATA_POOL && !profile.is_empty() {
+                    true => format!(r#"{{"pool_name":"{p}","erasure_code_profile":"{profile}"}}"#),
+                    false => format!(r#"{{"pool_name":"{p}"}}"#),
+                })
+                .collect();
+            format!("[{}]", list.join(","))
+        };
+        let e = env();
+        e.ceph("osd pool ls detail", &made("opl-ec-2-1-host"));
+        e.ceph(
+            "pg ls-by-pool",
+            r#"{"pg_ready":true,"pg_stats":[{"pgid":"2.0","state":"active+clean"}]}"#,
+        );
+        e.host.create_s3_pools(&plan()).await.unwrap();
+        let changes = e.changes();
+        assert!(!changes.contains(&format!("osd pool set {DATA_POOL} size 2")));
+        assert!(changes.contains(&"osd pool set s3.rgw.control size 2".to_string()));
+
+        let e = env();
+        e.ceph("osd pool ls detail", &made(""));
+        let mut plan = plan();
+        plan.policy.ec = Some(orbivisor_types::ceph::CephEc { k: 2, m: 1 });
+        let err = e.host.create_s3_pools(&plan).await.unwrap_err();
+        assert!(err.to_string().contains("without erasure coding"), "{err}");
     }
 
     #[tokio::test]

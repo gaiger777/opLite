@@ -11,15 +11,15 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { closeManual, openManual } from "@/guide/manualEntry";
+import { lessonParts, pageAccess } from "@/guide/access";
 import { PageLesson } from "@/guide/PageLesson";
 import { CHAPTERS } from "@/guide/path";
 import { HelpText } from "@/help/HelpText";
 import { useMenuGate } from "@/layout/menuGate";
-import { navOf, pageTitleKey, pageVisible } from "@/layout/nav";
+import { itemPresent, navOf, pageTitleKey, pageVisible } from "@/layout/nav";
 
 /** 메뉴 이름만으로는 무엇인지 알 수 없는 화면("개요")은 그 항목의 이름으로 */
 const TITLE_KEYS: Record<string, string> = { "/fleet": "nav.menu.fleet" };
-const PARTS = ["what", "when", "how", "caution"] as const;
 /** 맨 앞 단원 "내 역할"(메뉴 화면이 아니다) */
 const ROLE = "role";
 
@@ -40,6 +40,7 @@ export function Manual({ nav }: { nav: string }) {
   const { t } = useTranslation();
   const role = useOptionalPrincipal()?.role ?? "admin";
   const gate = useMenuGate();
+  const perms = usePermissions();
   const [query, setQuery] = useState("");
   const chapters = [
     {
@@ -52,7 +53,10 @@ export function Manual({ nav }: { nav: string }) {
       title: t(`pageGuide.manual.chapter.${c.id}.title`),
       units: c.units.flatMap((to): Unit[] => {
         const hit = navOf(to);
-        return hit?.page && pageVisible(hit.page, gate) && !gate.hides?.(hit.item.id)
+        return hit?.page &&
+          pageVisible(hit.page, gate) &&
+          itemPresent(hit.item, gate) &&
+          !gate.hides?.(hit.item.id)
           ? [{ to, help: hit.page.help, title: t(TITLE_KEYS[to] ?? pageTitleKey(hit)) }]
           : [];
       }),
@@ -65,7 +69,9 @@ export function Manual({ nav }: { nav: string }) {
     const text = [
       chapter,
       u.title,
-      ...PARTS.map((p) => t(`helpInfo.${u.help}.page.${p}`, { defaultValue: "" })),
+      ...lessonParts(pageAccess(u.help, perms).readOnly).map((p) =>
+        t(`helpInfo.${u.help}.page.${p}`, { defaultValue: "" }),
+      ),
     ]
       .join("\n")
       .toLowerCase();

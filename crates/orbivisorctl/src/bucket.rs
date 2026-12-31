@@ -493,11 +493,13 @@ async fn key(
             let file = output.open()?;
             let at = format!("{}/rotate", key_path(&bucket, &name));
             let made = client.post(&at, &json!({ "overlap_hours": overlap })).await;
+            let until = made.as_ref().ok().map(|m| m["old_expires_at"].clone());
             show(&output.keep(made, &file)?, file, &output, json_out, out)?;
-            if overlap > 0 {
+            if let Some(until) = until.filter(|u| overlap > 0 && u.is_u64()) {
                 writeln!(
                     std::io::stderr(),
-                    "the old key works for {overlap} more hours as {name}-old"
+                    "the old key works until {} as {name}-old",
+                    crate::alerts::ms_time(&until)
                 )?;
             }
         }
