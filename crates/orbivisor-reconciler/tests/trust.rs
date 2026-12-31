@@ -68,11 +68,13 @@ async fn a_vm_that_requires_trust_starts_only_after_this_boot_is_verified() {
     assert_eq!(refusal(&env, &a), "host trust is off");
     env.wait(free.id, "free running", running).await;
 
-    let mut settings = SettingsSpec::default();
-    settings.host_trust = Some(HostTrustSettings {
-        mode: HostTrustMode::Audit,
+    let settings = SettingsSpec {
+        host_trust: Some(HostTrustSettings {
+            mode: HostTrustMode::Audit,
+            ..Default::default()
+        }),
         ..Default::default()
-    });
+    };
     let settings: Settings = Resource::new(SETTINGS_NAME, settings);
     env.cluster.create(&settings).await.unwrap();
     assert_eq!(refusal(&env, &a), "unknown");
