@@ -5623,11 +5623,11 @@ async fn clear_fleecing(qmp: &QmpClient, dir: &Path) -> Result<(), DriverError> 
         let ours = |n: &String| n.starts_with(FLEECE_PREFIX);
         nodes.into_iter().filter(ours).collect()
     };
-    let mut left = fleecing(nodes_now(qmp).await?);
-    if !left.is_empty() && fleeces_by_job(qmp).await? {
+    // 작업은 노드 없이도 남을 수 있고(이미지를 만들다 끊김), 남으면 다음 플리싱이 같은 이름을 쓰지 못한다.
+    if fleeces_by_job(qmp).await? {
         clear_jobs(qmp, &[FLEECE_JOB_PREFIX]).await?;
-        left = fleecing(nodes_now(qmp).await?);
     }
+    let left = fleecing(nodes_now(qmp).await?);
     if !left.is_empty() {
         tracing::warn!(nodes = ?left, "removing the fleecing left by an earlier run");
         let filter = format!("{FLEECE_PREFIX}cbw-");
@@ -10895,6 +10895,7 @@ time.sleep(60)
         let done = |id: &str| serde_json::json!([repl_job(id, "concluded", 0, None)]);
         fake.jobs.lock().unwrap().extend([
             serde_json::json!([]),
+            serde_json::json!([]),
             done("opl-flj-new"),
             done("opl-flj-new"),
         ]);
@@ -11006,6 +11007,7 @@ time.sleep(60)
         let done = |id: &str| serde_json::json!([repl_job(id, "concluded", 0, None)]);
         fake.jobs.lock().unwrap().extend([
             serde_json::json!([]),
+            serde_json::json!([]),
             done("opl-flj-new"),
             done("opl-flj-new"),
             done("opl-flj-1"),
@@ -11032,6 +11034,40 @@ time.sleep(60)
         );
         let e = hv.fleece_end(id, &req, true).await.unwrap_err();
         assert!(e.to_string().contains("ran out of space"), "{e}");
+    }
+
+    /// 백업 작업을 시작하는 명령의 답을 잃어도(QEMU에서는 시작했을 수 있다) 작업을 남기지 않고, 그사이 멈춘 VM을 이어서 실행한다.
+    #[tokio::test]
+    async fn a_failed_start_leaves_no_fleecing_jobs() {
+        let tmp = short_tempdir();
+        let (hv, id, fake, _qemu) = running_vm(tmp.path()).await;
+        *fake.package.lock().unwrap() = "qemu-kvm-10.1.0-28.el10_3.1";
+        let both = |status: &str| {
+            let job = |i: u8| repl_job(&format!("opl-flj-{i}"), status, 0, None);
+            serde_json::json!([job(0), job(1)])
+        };
+        let made = serde_json::json!([repl_job("opl-flj-new", "concluded", 0, None)]);
+        let none = serde_json::json!([]);
+        fake.jobs.lock().unwrap().extend([
+            none.clone(),
+            none,
+            made.clone(),
+            made,
+            both("running"),
+            both("concluded"),
+        ]);
+        fake.failing.lock().unwrap().push("transaction");
+        fake.statuses
+            .lock()
+            .unwrap()
+            .extend(["running", "io-error"]);
+        hv.fleece_begin(id, &store_read("opl-n")).await.unwrap_err();
+        let seen = sent(&fake, &["job-cancel", "cont"]);
+        assert_eq!(
+            names_of(&seen),
+            ["cont", "job-cancel", "job-cancel", "cont"],
+            "{seen:?}"
+        );
     }
 
     /// 배포판 QEMU의 플리싱을 붙인 채 opld가 죽었으면 다시 붙을 때 작업을 취소하고(필터가 빠진다) 노드를 닫은 뒤,

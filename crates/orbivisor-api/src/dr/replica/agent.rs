@@ -17,7 +17,7 @@ use orbivisor_types::cluster::ClusterSpec;
 use orbivisor_types::disk_key::Purpose;
 use orbivisor_types::dr::replica::{
     ReplicaDisk, ReplicaPhase, ReplicaPoint, ReplicationPolicy, VmReplica, VmReplicaSpec,
-    VmReplicaStatus, due, expired, parse_point_tag, point_tag,
+    VmReplicaStatus, due, expired, parse_point_tag, point_tag, protect_last,
 };
 use orbivisor_types::dr::{DrRunSpec, RecoveryPlan, RecoveryPlanSpec};
 use orbivisor_types::node::NodeSpec;
@@ -25,7 +25,7 @@ use orbivisor_types::remote::RemoteSpec;
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::storage::{
-    StoragePool, StoragePoolSpec, Volume, VolumePhase, VolumeSpec, pool_usable_on,
+    PoolBackend, StoragePool, StoragePoolSpec, Volume, VolumePhase, VolumeSpec, pool_usable_on,
 };
 use orbivisor_types::task::{TaskOp, TaskSpec};
 use orbivisor_types::vm::{Vm, VmSpec};
@@ -48,6 +48,10 @@ const POOL_NO_POINTS: u64 = 85;
 const POOL_STOP: u64 = 95;
 /// 옮기는 동안 멈춤을 보는 간격
 const PAUSE_POLL: Duration = Duration::from_millis(500);
+/// 실패한 회차의 세션을 닫으며 운영 쪽의 답을 기다리는 시간. 답이 없으면 다음 회차가 닫는다.
+const ABORT_WAIT: Duration = Duration::from_secs(3);
+/// 시점들의 VM 설정을 더한 크기의 한도. Raft 기록 하나에 든다.
+const MAX_SETTINGS: usize = 4 << 20;
 /// 한 회차에 디스크의 이만큼(%) 넘게 바뀌면 의심하고 그 앞 시점을 지킨다.
 const SUSPICIOUS: u64 = 30;
 const PROTECT_SECS: u64 = 7 * 86_400;
@@ -316,6 +320,39 @@ impl Round<'_> {
         RoundError::Cancelled
     }
 
+    /// 운영 쪽의 답 `f`를 기다리되, 복제를 멈추거나 장애 조치하면 곧 그만둔다.
+    async fn answered<T>(
+        &self,
+        f: impl Future<Output = Result<T, RoundError>>,
+    ) -> Result<T, RoundError> {
+        tokio::select! {
+            done = f => done,
+            e = self.interrupted() => Err(e),
+        }
+    }
+
+    /// 풀이 [`POOL_STOP`]까지 찰 때까지 기다린다.
+    pub async fn filled(&self, pool: &StoragePool) -> RoundError {
+        loop {
+            tokio::time::sleep(self.agent.config.fence).await;
+            if let Err(e @ RoundError::Retry(_)) = self.room(pool).await {
+                return e;
+            }
+        }
+    }
+
+    /// 풀이 찬 정도(%). [`POOL_STOP`]부터는 오류다.
+    async fn room(&self, pool: &StoragePool) -> Result<u64, RoundError> {
+        let used = self.used_percent(pool).await?;
+        match used >= POOL_STOP {
+            true => Err(RoundError::Retry(format!(
+                "storage pool {:?} is {used}% full; replication waits below {POOL_STOP}% so that the recovery points it holds stay intact",
+                pool.name
+            ))),
+            false => Ok(used),
+        }
+    }
+
     /// 대역 한도가 있으면 `n`바이트를 받아도 될 때까지 기다린다.
     pub async fn pace(&self, n: usize) {
         if let Some(bucket) = &self.bucket {
@@ -356,22 +393,18 @@ impl Round<'_> {
                 ))
             })?;
         let pool = self.pool(&replica.spec.pool)?;
-        let used = self.used_percent(&pool).await?;
-        if used >= POOL_STOP {
-            return Err(RoundError::Retry(format!(
-                "storage pool {:?} is {used}% full; replication waits below {POOL_STOP}% so that the recovery points it holds stay intact",
-                pool.name
-            )));
-        }
+        self.room(&pool).await?;
         let (_, info) = self.cluster().list::<ClusterSpec>().map_err(retry)?;
         let chain = super::chain(info.first().map_or(Uuid::nil(), |c| c.id), &plan.name);
-        let session = self.open(&remote.spec, replica, &chain).await?;
+        let session = self
+            .answered(self.open(&remote.spec, replica, &chain))
+            .await?;
         let done = self
-            .copy(&session, remote.spec.identity(), replica, &pool, used)
+            .copy(&session, remote.spec.identity(), replica, &pool)
             .await;
         if let Err(e) = &done {
             tracing::debug!(vm = %replica.spec.vm, session = %session.id, error = %e, "closing the backup session of a failed round");
-            session.abort().await;
+            let _ = tokio::time::timeout(ABORT_WAIT, session.abort()).await;
         }
         done
     }
@@ -430,7 +463,6 @@ impl Round<'_> {
         source_ca: &str,
         replica: &VmReplica,
         pool: &StoragePool,
-        used: u64,
     ) -> Result<(), RoundError> {
         let info = &session.info;
         let mut warnings: Vec<String> = info.warning.iter().cloned().collect();
@@ -444,6 +476,7 @@ impl Round<'_> {
             targets.push(target);
         }
         let settings = local_settings(session, &targets);
+        check_settings(&replica.status, &settings)?;
         // 켜진 적 없이 그대로인 꺼진 VM은 다시 견주지 않는다. 장애 조치하다 만 머리는 되돌아가 있을 수 있다.
         let stopped = info.checkpoint.is_none();
         let known = self.agent.idle.lock().unwrap().get(&self.id).copied();
@@ -465,13 +498,13 @@ impl Round<'_> {
             };
             let done = t.head.sync(self, session, i, mode).await?;
             received += done.received;
-            // 처음 채우는 것은 바뀐 것이 아니다.
-            if !t.fresh {
+            // 처음 채우는 것은 바뀐 것이 아니다. 시점이 생긴 뒤의 새 디스크는 앞 시점과 다른 내용이다.
+            if !t.fresh || !replica.status.points.is_empty() {
                 changed += done.changed;
             }
         }
         if !info.firmware.is_empty() {
-            let blob = firmware(session).await?;
+            let blob = self.answered(firmware(session)).await?;
             let target = self
                 .target(pool, None, blob.len() as u64, encrypted)
                 .await?;
@@ -491,6 +524,7 @@ impl Round<'_> {
         }
 
         self.confirm().await?;
+        let used = self.room(pool).await?;
         let point = match used >= POOL_NO_POINTS {
             true => {
                 warnings.push(format!(
@@ -523,17 +557,15 @@ impl Round<'_> {
             s.source_ca = Some(source_ca.into());
             s.pending = info.checkpoint;
             if let Some(p) = &point {
-                if p.suspicious
-                    && let Some(last) = s.points.last_mut()
-                {
-                    last.keep_until = Some(self.started + PROTECT_SECS);
+                if p.suspicious {
+                    protect_last(&mut s.points, self.started, PROTECT_SECS);
                 }
                 s.settings.insert(p.settings.clone(), settings.clone());
                 s.points.push(p.clone());
             }
         })
         .await?;
-        session.commit().await?;
+        self.answered(session.commit()).await?;
         if stopped
             && let Some(revision) = session.revision
             && !same
@@ -575,8 +607,8 @@ impl Round<'_> {
             s.full_reason = info.full_reason.as_deref().map(clip);
         })
         .await?;
-        let sources = info.disks.iter().map(|d| Some(d.volume_id)).chain([None]);
-        if let Err(e) = self.sweep(pool, &sources.collect::<Vec<_>>()).await {
+        let heads: Vec<Uuid> = targets.iter().map(|t| t.head.volume.id).collect();
+        if let Err(e) = self.sweep(pool, &heads).await {
             tracing::warn!(error = %e, "cannot remove old recovery points of a replica");
         }
         Ok(())
@@ -635,20 +667,24 @@ impl Round<'_> {
             let Some(mut v) = self.volume(d.volume)? else {
                 continue;
             };
-            if v.spec.replica_of == Some(self.id) {
-                continue;
-            }
+            let mut mark = async |replica_of| {
+                v.spec.replica_of = replica_of;
+                let written = cluster.update_spec(v.id, None, v.labels.clone(), &v.spec);
+                written.await.map(drop).map_err(retry)
+            };
+            // 표시한 뒤에는 VM에 붙일 수 없으므로, 그 전에 붙였는지는 표시하고 본다.
+            mark(Some(self.id)).await?;
+            self.confirm().await?;
             let (_, vms) = cluster.list::<VmSpec>().map_err(retry)?;
-            let used = |vm: &&Vm| vm.spec.disks.iter().any(|disk| disk.volume == v.name);
+            let name = self.volume(d.volume)?.map(|v| v.name).unwrap_or_default();
+            let used = |vm: &&Vm| vm.spec.disks.iter().any(|disk| disk.volume == name);
             if let Some(vm) = vms.iter().find(used) {
+                mark(None).await?;
                 return Err(RoundError::Stop(format!(
-                    "volume {:?} is attached to VM {:?} now; detach it to continue",
-                    v.name, vm.name
+                    "volume {name:?} is attached to VM {:?} now; detach it to continue",
+                    vm.name
                 )));
             }
-            v.spec.replica_of = Some(self.id);
-            let written = cluster.update_spec(v.id, Some(v.revision), v.labels.clone(), &v.spec);
-            written.await.map_err(retry)?;
         }
         super::failover::update_spec(cluster, self.id, |s| s.reuse = None)
             .await
@@ -677,13 +713,17 @@ impl Round<'_> {
         encrypted: bool,
     ) -> Result<Target<'s>, RoundError> {
         let size = size.next_multiple_of(1 << 20);
-        let id = self.volume_id(source).await?;
+        let id = self.volume_id(source, encrypted).await?;
         let (mut volume, fresh) = match self.volume(id)? {
             Some(v) if v.status.phase == VolumePhase::Ready => (v, false),
-            _ => (self.create(pool, id, size, encrypted).await?, true),
+            _ => {
+                self.fits(pool, size).await?;
+                (self.create(pool, id, size, encrypted).await?, true)
+            }
         };
         let grown = volume.spec.size_bytes < size;
         if grown {
+            self.fits(pool, size - volume.spec.size_bytes).await?;
             volume = self.grow(pool, volume, size).await?;
         }
         let keys = self.agent.state.keys.as_ref();
@@ -714,16 +754,39 @@ impl Round<'_> {
         })
     }
 
+    /// 볼륨이 만들 때 크기만큼 차지하는 풀에서 `bytes`를 더 잡아도 [`POOL_STOP`]을 넘지 않는지. 크기는 운영 쪽이 정하므로 풀을 가득
+    /// 채울 수 있다. 쓴 만큼만 차지하는 풀은 옮기는 동안 본다([`Self::filled`]).
+    async fn fits(&self, pool: &StoragePool, bytes: u64) -> Result<(), RoundError> {
+        if !matches!(pool.spec.backend, PoolBackend::LvmShared { .. }) {
+            return Ok(());
+        }
+        let c = self.agent.storage.capacity(pool).await.map_err(retry)?;
+        let spare = c.total_bytes / 100 * (100 - POOL_STOP);
+        match c.available_bytes >= bytes.saturating_add(spare) {
+            true => Ok(()),
+            false => Err(RoundError::Retry(format!(
+                "storage pool {:?} has {} MiB free, too little for {} MiB more; add space or choose another pool for the plan",
+                pool.name,
+                c.available_bytes >> 20,
+                bytes >> 20
+            ))),
+        }
+    }
+
     fn volume(&self, id: Uuid) -> Result<Option<Volume>, RoundError> {
         self.cluster().get::<VolumeSpec>(id).map_err(retry)
     }
 
-    /// 머리의 볼륨 id. 볼륨을 만들기 전에 복제에 적으므로, 만들다 끊겨도 다음 회차가 같은 것을 이어 만든다.
-    async fn volume_id(&self, source: Option<Uuid>) -> Result<Uuid, RoundError> {
+    /// 머리의 볼륨 id. 볼륨을 만들기 전에 복제에 적으므로, 만들다 끊겨도 다음 회차가 같은 것을 이어 만든다. 운영 쪽이 나중에
+    /// 암호화했으면(`encrypted`) 암호화하지 않은 머리는 쓰지 않는다. 그것은 담은 시점이 다 지나면 치워진다.
+    async fn volume_id(&self, source: Option<Uuid>, encrypted: bool) -> Result<Uuid, RoundError> {
         loop {
             let replica = self.replica()?;
-            if let Some(d) = replica.spec.volumes.iter().find(|d| d.source == source) {
-                return Ok(d.volume);
+            for d in replica.spec.volumes.iter().filter(|d| d.source == source) {
+                let plain = self.volume(d.volume)?;
+                if !encrypted || plain.is_none_or(|v| v.spec.encryption.is_some()) {
+                    return Ok(d.volume);
+                }
             }
             let mut spec = replica.spec.clone();
             spec.volumes.push(ReplicaDisk {
@@ -867,9 +930,9 @@ impl Round<'_> {
         Ok(())
     }
 
-    /// 시점에 없는 스냅샷(지난 시점, 끊긴 회차, 옛 VM의 백업 기준)을 지운다. 운영 쪽에서 뺀 디스크(`sources`에 없음)는 담은 시점이 다 지났을 때 복제에서
-    /// 빼고, 그 볼륨은 리더가 치운다([`super::keeper`]).
-    async fn sweep(&self, pool: &StoragePool, sources: &[Option<Uuid>]) -> Result<(), RoundError> {
+    /// 시점에 없는 스냅샷(지난 시점, 끊긴 회차, 옛 VM의 백업 기준)을 지운다. 이 회차의 머리(`heads`)가 아닌 볼륨(운영 쪽에서 뺀 디스크)은 담은
+    /// 시점이 다 지났을 때 복제에서 빼고, 그 볼륨은 리더가 치운다([`super::keeper`]).
+    async fn sweep(&self, pool: &StoragePool, heads: &[Uuid]) -> Result<(), RoundError> {
         let storage = &self.agent.storage;
         let replica = self.replica()?;
         let mut spec = replica.spec.clone();
@@ -894,7 +957,7 @@ impl Round<'_> {
                     .await
                     .map_err(retry)?;
             }
-            if points == 0 && !sources.contains(&d.source) {
+            if points == 0 && !heads.contains(&d.volume) {
                 spec.volumes.retain(|other| other.volume != d.volume);
             }
         }
@@ -938,6 +1001,21 @@ fn local_settings(session: &SourceSession, targets: &[Target<'_>]) -> serde_json
         }
     }
     settings
+}
+
+/// 시점들의 VM 설정에 `new`를 더해도 [`MAX_SETTINGS`]를 넘지 않는지. 운영 쪽이 회차마다 설정을 바꾸면 끝없이 는다.
+fn check_settings(status: &VmReplicaStatus, new: &serde_json::Value) -> Result<(), RoundError> {
+    if status.settings.contains_key(&settings_key(new)) {
+        return Ok(());
+    }
+    let kept = status.settings.values().chain([new]);
+    match kept.map(|s| s.to_string().len()).sum::<usize>() > MAX_SETTINGS {
+        true => Err(RoundError::Stop(format!(
+            "the recovery points already hold {} MiB of different VM settings, so no new point is made; if the source VM is meant to change this often, remove it from the plan and add it again",
+            MAX_SETTINGS >> 20
+        ))),
+        false => Ok(()),
+    }
 }
 
 /// VM 설정의 열쇠. 같은 설정은 한 번만 둔다.

@@ -410,7 +410,9 @@ async fn wait(
 async fn close_left(client: &RemoteClient, vm: Uuid, chain: &str) -> Result<(), RoundError> {
     let path = format!("/backup-sessions?target={vm}&open=true");
     let left: Vec<SessionView> = client.get_json(&path).await.map_err(control)?;
-    for s in left.iter().filter(|s| s.chain.as_deref() == Some(chain)) {
+    let ours = |s: &&SessionView| s.chain.as_deref() == Some(chain);
+    // 운영 쪽이 끝없이 있다고 답해도 다 기다려 주지 않는다.
+    for s in left.iter().filter(ours).take(4) {
         tracing::info!(session = %s.id, "closing a backup session left open by an interrupted round");
         abort(client, s.id).await;
         let open = |s| {

@@ -554,6 +554,24 @@ async fn a_full_pool_stops_new_points() {
     assert_eq!((r.status.points.len(), r.status.warning), (2, None));
 }
 
+/// 옮기는 동안 풀이 차면 그 회차를 멈춘다: 시작할 때만 보면 첫 복사가 풀을 가득 채운다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pool_that_fills_up_stops_the_running_round() {
+    let prod = Prod::start(rbd()).await;
+    let dr = Dr::start(&prod, json!({ "bandwidth_mib": 1 })).await;
+    let _agent = dr.agent();
+    let began = std::time::Instant::now();
+    dr.wait("the first head", |r| !r.spec.volumes.is_empty())
+        .await;
+    dr.storage.fill(97);
+    let r = dr.wait("the round", |r| r.status.last_try.is_some()).await;
+    // 1 MiB/s로 6 MiB를 다 받기 전이다.
+    assert!(began.elapsed() < Duration::from_secs(4));
+    let error = r.status.error.unwrap();
+    assert!(error.contains("97% full"), "{error}");
+    assert!(r.status.points.is_empty());
+}
+
 /// 30% 넘게 바뀐 시점에 표시를 달고 그 앞 시점을 7일 지킨다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_large_change_is_marked_and_protects_the_point_before_it() {
@@ -574,6 +592,54 @@ async fn a_large_change_is_marked_and_protects_the_point_before_it() {
     let days = (points[0].keep_until.unwrap() - points[0].at) / 86_400;
     assert_eq!((points.len(), days), (2, 7), "{points:?}");
     dr.assert_point(&prod, &r, points[0].id, &clean);
+}
+
+/// 운영 쪽 디스크를 새 볼륨으로 바꿔 온 것도 바뀐 양에 든다. VM 설정이 끝없이 쌓이면 새 시점을 만들지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_replaced_disk_is_a_large_change_and_settings_do_not_pile_up() {
+    let prod = Prod::start(rbd()).await;
+    let dr = Dr::start(&prod, json!({})).await;
+    let _agent = dr.agent();
+    dr.wait("the first round", |r| r.status.last_try.is_some())
+        .await;
+    let spec = json!({ "pool": "ceph", "size_bytes": 4 * MIB, "format": "raw" });
+    let task = ok(prod
+        .admin
+        .post("/volumes", json!({ "name": "other", "spec": spec }))
+        .await)
+    .await;
+    prod.admin.wait_task(&task).await;
+    let id = task["spec"]["target"].as_str().unwrap().parse().unwrap();
+    prod.storage.seed(id, vec![9; 4 * MIB]);
+    let cluster = &prod.env.cluster;
+    let vm = cluster.get_by_name::<VmSpec>("web").unwrap().unwrap();
+    let mut spec = vm.spec.clone();
+    spec.disks[0].volume = "other".into();
+    cluster
+        .update_spec(vm.id, None, vm.labels.clone(), &spec)
+        .await
+        .unwrap();
+    let r = dr.good_round().await;
+    let points = &r.status.points;
+    assert!(points[1].suspicious, "{points:?}");
+    assert!(points[0].keep_until.is_some(), "{points:?}");
+
+    dr.change(|s| {
+        for i in 0..17 {
+            let text = "x".repeat(256 << 10);
+            s.settings.insert(i.to_string(), json!({ "text": text }));
+        }
+    })
+    .await;
+    spec.memory_mib += 1;
+    cluster
+        .update_spec(vm.id, None, vm.labels.clone(), &spec)
+        .await
+        .unwrap();
+    let r = dr.round().await;
+    let error = r.status.error.unwrap();
+    assert!(error.contains("settings"), "{error}");
+    assert_eq!(r.status.points.len(), 2);
 }
 
 /// VM이 많아도 노드마다 네 회차만 함께 돌고, 기다린 것도 다 돈다.
@@ -802,6 +868,59 @@ async fn an_encrypted_source_makes_an_encrypted_replica() {
     assert!(volume(prod.disks[0]).spec.encryption.is_none());
 }
 
+/// 디스크를 나중에 암호화하면 펌웨어 상태(TPM 비밀)를 담는 볼륨도 암호화한 새 볼륨으로 바꾼다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_firmware_moves_to_an_encrypted_volume() {
+    let prod = Prod::start(dir()).await;
+    put_firmware(&prod, b"vars", b"guest-secret").await;
+    let provider = json!({ "name": "main", "kind": { "builtin": {} } });
+    ok(prod.admin.post("/key-providers", provider.clone()).await).await;
+    let dr = Dr::start(&prod, json!({})).await;
+    ok(dr.admin.post("/key-providers", provider).await).await;
+    let _agent = dr.agent();
+    let r = dr
+        .wait("the first round", |r| r.status.last_try.is_some())
+        .await;
+    let plain = dr.head(&r, None).unwrap();
+
+    let encrypted =
+        json!({ "pool": "ceph", "size_bytes": MIB, "format": "qcow2", "encryption": {} });
+    let task = ok(prod
+        .admin
+        .post("/volumes", json!({ "name": "secret", "spec": encrypted }))
+        .await)
+    .await;
+    prod.admin.wait_task(&task).await;
+    let cluster = &prod.env.cluster;
+    let vm = cluster.get_by_name::<VmSpec>("web").unwrap().unwrap();
+    let mut spec = vm.spec.clone();
+    spec.disks[1].volume = "secret".into();
+    cluster
+        .update_spec(vm.id, None, vm.labels.clone(), &spec)
+        .await
+        .unwrap();
+    let r = dr.good_round().await;
+    let firmware = r.spec.volumes.iter().filter(|d| d.source.is_none());
+    let firmware: Vec<Uuid> = firmware.map(|d| d.volume).collect();
+    let [old, now] = firmware[..] else {
+        panic!("{firmware:?}");
+    };
+    let volume = dr.env.cluster.get::<VolumeSpec>(now).unwrap().unwrap();
+    assert!(volume.spec.encryption.is_some());
+    // 앞 시점의 것은 그 시점과 함께 남고, 새 시점의 것은 평문 볼륨에 들지 않는다.
+    let tag = |i: usize| vec![point_tag(r.status.points[i].id)];
+    assert_eq!((old, dr.storage.tags(old)), (plain, tag(0)));
+    assert_eq!(dr.storage.tags(now), tag(1));
+    let vm = recovered(
+        &dr,
+        &recover(&dr, r.status.points[1].id, false, json!({})).await,
+    )
+    .await;
+    let state = dr.env.dir.path().join("state");
+    let tpm = std::fs::read(tpm_state_path(&state, vm.id)).unwrap();
+    assert_eq!(tpm, b"guest-secret");
+}
+
 /// 시점 `point`로 VM `web-dr`을 만드는 Task를 넣는다. `extra`는 `folder`·`remap`이다.
 async fn recover(dr: &Dr, point: Uuid, test: bool, extra: Value) -> Task {
     let mut op = json!({
@@ -986,6 +1105,87 @@ async fn a_running_round_lets_go_first() {
     assert!(took < Duration::from_secs(4), "{took:?}");
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(disk_contents(&dr, &vm), history[0]);
+}
+
+/// 운영 쪽이 세션을 열다 말고 답하지 않아도 장애 조치는 기다리지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_silent_source_does_not_hold_a_failover() {
+    let silent = Arc::new(AtomicUsize::new(0));
+    let seen = silent.clone();
+    let prod = Prod::start_with(rbd(), |app| {
+        app.layer(axum::middleware::from_fn(
+            move |req: axum::extract::Request, next: axum::middleware::Next| {
+                let seen = seen.clone();
+                async move {
+                    if seen.load(Ordering::SeqCst) > 0 {
+                        seen.fetch_add(1, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_secs(8)).await;
+                    }
+                    next.run(req).await
+                }
+            },
+        ))
+    })
+    .await;
+    let dr = Dr::start(&prod, json!({})).await;
+    let _agent = dr.agent();
+    let (first, history) = history(&prod, &dr, 1).await;
+    silent.store(1, Ordering::SeqCst);
+    dr.change(|s| s.last_try = None).await;
+    let until = tokio::time::Instant::now() + WAIT;
+    while silent.load(Ordering::SeqCst) < 2 {
+        assert!(tokio::time::Instant::now() < until);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let began = std::time::Instant::now();
+    let point = first.status.points[0].id;
+    let vm = recovered(&dr, &recover(&dr, point, false, json!({})).await).await;
+    let took = began.elapsed();
+    assert!(took < Duration::from_secs(4), "{took:?}");
+    assert_eq!(disk_contents(&dr, &vm), history[0]);
+}
+
+/// VM을 만들지 못한 장애 조치는 고른 시점보다 앞의 시점을 하나도 지우지 않는다. 만들면 다섯만 스냅샷으로 남는다. 디스크를
+/// 건드리기 전에 실패하면 복제도 그대로 돈다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_failover_keeps_every_older_point() {
+    let prod = Prod::start(rbd()).await;
+    let keep = json!({ "keep": { "last": 20, "hourly": 0, "daily": 0 } });
+    let dr = Dr::start(&prod, keep).await;
+    let _agent = dr.agent();
+    let (r, history) = history(&prod, &dr, 9).await;
+    let points: Vec<Uuid> = r.status.points.iter().map(|p| p.id).collect();
+    let head = dr.head(&r, Some(prod.disks[0])).unwrap();
+    let tags = |n: std::ops::Range<usize>| -> Vec<String> {
+        points[n].iter().map(|p| point_tag(*p)).collect()
+    };
+    let fail = async |extra: Value| {
+        let task = recover(&dr, points[7], false, extra).await;
+        let done = dr.admin.wait_task(&json!({ "id": task.id })).await;
+        assert_eq!(done["status"]["state"], "failed", "{done}");
+        dr.replica().unwrap()
+    };
+    // 이 클러스터가 받지 않는 VM 설정
+    let settings = r.status.settings.clone();
+    dr.change(|s| {
+        for v in s.settings.values_mut() {
+            v["memory_mib"] = 0.into();
+        }
+    })
+    .await;
+    let r = fail(json!({})).await;
+    assert_eq!((r.spec.paused, r.status.failover), (false, None));
+    assert_eq!(dr.storage.tags(head), tags(0..9));
+    dr.change(|s| s.settings = settings.clone()).await;
+
+    let r = fail(json!({ "folder": Uuid::now_v7() })).await;
+    assert!(r.spec.paused && r.status.failover.is_some());
+    assert_eq!(dr.storage.tags(head), tags(0..8));
+    let vm = recovered(&dr, &recover(&dr, points[7], false, json!({})).await).await;
+    assert_eq!(disk_contents(&dr, &vm), history[7]);
+    assert_eq!(dr.storage.tags(head), tags(2..8));
+    let (_, snapshots) = dr.env.cluster.list::<SnapshotSpec>().unwrap();
+    assert_eq!(snapshots.len(), 6);
 }
 
 /// 되돌린 뒤 VM을 만들지 못하면 시점이 남아 있어, 다시 해도 되고 복제를 다시 돌려도 된다.
@@ -1286,7 +1486,7 @@ async fn a_session_left_open_is_closed_by_the_next_round() {
     assert_eq!(open, [&json!(left[1])]);
 }
 
-/// 켜진 VM의 디스크는 넘겨받지 않는다: 요청에서도, 첫 회차 전에 켠 때에도.
+/// 켜진 VM의 디스크는 넘겨받지 않는다: 요청에서도, 첫 회차 전에 켠 때에도. 켰던 VM은 다시 꺼도 새로 쓴 것이 있으므로 지우지 않는다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_running_vm_is_never_taken_over() {
     let prod = Prod::start(rbd()).await;
@@ -1309,19 +1509,20 @@ async fn a_running_vm_is_never_taken_over() {
     power("stop?mode=force").await;
     ok(dr.plan("?overwrite_vms=web", json!({})).await).await;
     power("start").await;
+    let r = dr.wait("the refusal", |r| r.spec.reuse.is_none()).await;
+    let error = r.status.error.unwrap();
+    assert!(error.contains("VM \"web\" was started"), "{error}");
+    assert!(r.spec.paused);
+    power("stop?mode=force").await;
     let _agent = dr.agent();
+    let resume = format!("/dr-replicas/{}/actions/resume", r.name);
+    ok(dr.admin.post(&resume, json!({})).await).await;
     let r = dr
         .wait("the first round", |r| r.status.last_try.is_some())
         .await;
-    let error = r.status.error.unwrap();
-    assert!(
-        error.contains("cannot take over the disks of VM \"web\""),
-        "{error}"
-    );
-    assert_eq!(old.map(|id| dr.storage.contents(id).unwrap()), theirs);
-    power("stop?mode=force").await;
-    let r = dr.good_round().await;
     dr.assert_last_point(&prod, &r, &prod.contents());
+    assert_eq!(old.map(|id| dr.storage.contents(id).unwrap()), theirs);
+    assert_eq!(dr.vm("web").spec.disks[0].volume, "old-0");
 }
 
 /// 맞는 디스크가 없으면 옛 VM을 그대로 두고 처음부터 받으며, 그 까닭을 알린다.

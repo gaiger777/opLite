@@ -18,6 +18,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use orbivisor_store::nbd::{BASE_ALLOCATION, NbdClient, NbdError, STATE_DIRTY, STATE_ZERO};
+use orbivisor_types::audit::AuditAuth;
 use orbivisor_types::authz::Privilege;
 use orbivisor_types::backup_api::{
     DataDisk, DataInfo, EXTENT_PAGE, ExtentKind, ExtentPage, FIRMWARE_TPM, FinishSession,
@@ -1100,11 +1101,15 @@ pub async fn data_firmware(
         .ok_or_else(|| {
             ApiError::not_found("this session has no such firmware state").with_code("no_firmware")
         })?;
-    let vm = state
-        .cluster
-        .get::<TaskSpec>(id)?
-        .and_then(|t| t.labels.get(TARGET_NAME).cloned())
-        .unwrap_or_default();
+    let task = state.cluster.get::<TaskSpec>(id)?;
+    let label = |t: &Task| t.labels.get(TARGET_NAME).cloned();
+    let vm = task.as_ref().and_then(label).unwrap_or_default();
+    // 이름 없는 항목은 IP마다 수를 막으므로, 세션을 연 사용자의 이름으로 남긴다.
+    if let Some(user) = task.as_ref().and_then(owner_of)
+        && let Some(principal) = state.principal_for(user)?
+    {
+        audit.principal(principal, AuditAuth::None);
+    }
     audit.detail(format!("backup-session firmware {name} {vm}"));
     Ok((
         [

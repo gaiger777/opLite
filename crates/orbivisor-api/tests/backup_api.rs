@@ -1098,7 +1098,12 @@ async fn firmware_goes_only_to_the_ticket() {
     env.audit_written().await;
     let log = std::fs::read_to_string(env.dir.path().join("audit/audit.log")).unwrap();
     assert!(log.contains("backup-session open web firmware"), "{log}");
-    assert!(log.contains("backup-session firmware tpm web"), "{log}");
+    let read = log
+        .lines()
+        .find(|l| l.contains("backup-session firmware tpm web"));
+    let read: Value = serde_json::from_str(read.expect("the read")).unwrap();
+    // 표로 읽었어도 세션을 연 사용자의 이름으로 남는다(인증 없는 항목은 IP마다 수를 막아 빠질 수 있다).
+    assert_eq!(read["user"], "admin", "{read}");
     assert!(!log.contains("guest-secret"));
     // 닫으면 받을 수 없다
     finish(&env, &admin, &id, &ticket, true).await;

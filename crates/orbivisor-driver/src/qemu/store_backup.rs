@@ -289,8 +289,19 @@ impl QemuHypervisor {
                 if let Err(clear) = clear_store_exports(qmp, &dir).await {
                     tracing::warn!(%id, error = %clear, "cannot close the backup exports");
                 }
+                let by_job = fleeces.iter().any(|f| f.by_job);
                 if let Err(clear) = stop_fleecing(qmp, &mut fleeces).await {
                     tracing::warn!(%id, error = %clear, "cannot remove the fleecing");
+                }
+                // 답을 잃은 명령이 QEMU에서는 됐을 수 있다. 남은 작업은 게스트의 쓰기를 붙잡아 VM을 멈춘다.
+                if by_job {
+                    if let Err(clear) = clear_fleecing(qmp, &dir).await {
+                        tracing::warn!(%id, error = %clear, "cannot remove the fleecing jobs");
+                    }
+                    let continued = continue_after_fleecing(id, &handle, &self.pausing).await;
+                    if let Err(e) = continued {
+                        tracing::error!(%id, error = %e, "cannot continue the VM after a failed backup read");
+                    }
                 }
                 // 새 비트맵은 없을 수 있다(transaction 전에 실패).
                 drop_bitmap(qmp, &req.bitmap).await;

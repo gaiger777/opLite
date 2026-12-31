@@ -178,6 +178,7 @@ impl Head<'_> {
                 tokio::select! {
                     copied = copy(round, session, disk, mode, &mut client, &mut at, &mut done) => copied,
                     e = round.interrupted() => Err(e.into()),
+                    e = round.filled(self.pool) => Err(e.into()),
                 }
             };
             if self.close(target, client, copied).await?.is_some() {
@@ -247,6 +248,7 @@ async fn copy(
         };
         let (data, zero) = split(&changed, &allocated);
         for (offset, len) in zero {
+            round.check().await?;
             stall(client.write_zeroes(offset, len)).await?;
         }
         let data = cbt::coalesce(&data, GAP);

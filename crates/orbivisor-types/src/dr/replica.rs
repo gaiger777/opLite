@@ -352,23 +352,40 @@ pub fn redact_status_json(status: &mut serde_json::Value) {
     }
 }
 
-/// 시점 `point`로 장애 조치할 때 남기는 시점(오래된 것부터, 끝이 `point`): 그 앞의 새것 [`KEEP_OLDER`]개까지, 디스크가 같은 것만.
-/// 되살린 VM의 스냅샷이 된다. `point`가 없으면 비어 있다.
+/// 시점 `point`로 장애 조치할 때 남기는 시점(오래된 것부터, 끝이 `point`): 그 앞의 새것 [`KEEP_OLDER`]개와 [`protect_last`]가 지킨
+/// 것, 볼륨이 같은 것만. 되살린 VM의 스냅샷이 된다. `point`가 없으면 비어 있다.
 pub fn kept_points(status: &VmReplicaStatus, point: Uuid) -> Vec<ReplicaPoint> {
     let Some(at) = status.points.iter().position(|p| p.id == point) else {
         return Vec::new();
     };
-    let disks = |p: &ReplicaPoint| status.settings.get(&p.settings).map(|s| s.get("disks"));
+    let disks = |p: &ReplicaPoint| -> Option<Vec<&str>> {
+        let disks = status.settings.get(&p.settings)?.get("disks")?.as_array()?;
+        disks.iter().map(|d| d.get("volume")?.as_str()).collect()
+    };
     let chosen = disks(&status.points[at]);
     let older = status.points[..at].iter().rev();
     let mut kept: Vec<ReplicaPoint> = older
         .filter(|p| disks(p) == chosen)
-        .take(KEEP_OLDER)
-        .cloned()
+        .enumerate()
+        .filter(|(i, p)| *i < KEEP_OLDER || p.keep_until.is_some())
+        .map(|(_, p)| p.clone())
         .collect();
     kept.reverse();
     kept.push(status.points[at].clone());
     kept
+}
+
+/// 한 번에 많이 바뀐 회차(`now`)의 바로 앞 시점을 보관 규칙이 `secs`초 동안 지우지 않게 한다. 그 시점도 많이 바뀐 것이면 지킬 까닭이
+/// 없고, 회차마다 많이 바뀌는 VM의 시점이 끝없이 쌓이지 않게 한 시간에 하나만 지킨다.
+pub fn protect_last(points: &mut [ReplicaPoint], now: u64, secs: u64) {
+    let until = now + secs;
+    let lately = |p: &ReplicaPoint| p.keep_until.is_some_and(|t| t + 3600 > until);
+    if points.iter().any(lately) {
+        return;
+    }
+    if let Some(last) = points.last_mut().filter(|p| !p.suspicious) {
+        last.keep_until = Some(until);
+    }
 }
 
 /// 가장 새 시점의 VM 설정을 이 클러스터가 읽지 못하는지(운영 쪽이 더 새 버전이라 모르는 칸이 있다)
@@ -487,6 +504,37 @@ mod tests {
         assert_eq!(kept(&status, id(8)), [2, 3, 4, 5, 7, 8].map(id));
         assert_eq!(kept(&status, id(6)), [id(6)]);
         assert!(kept(&status, id(99)).is_empty());
+        // 볼륨이 같으면 디스크의 다른 설정이 바뀌었어도 되돌릴 수 있다.
+        status.settings.insert(
+            "b".into(),
+            serde_json::json!({ "disks": [{ "volume": "x", "cache": "none" }] }),
+        );
+        assert_eq!(kept(&status, id(8)), (3..=8).map(id).collect::<Vec<_>>());
+        // 많이 바뀌기 앞이라 지키는 시점은 다섯보다 오래됐어도 남는다.
+        status.points[0].keep_until = Some(1);
+        let want: Vec<Uuid> = [1].into_iter().chain(3..=8).map(id).collect();
+        assert_eq!(kept(&status, id(8)), want);
+    }
+
+    /// 많이 바뀐 시점의 바로 앞을 지키되, 그 앞도 많이 바뀐 것이거나 한 시간 안에 지킨 것이 있으면 더하지 않는다.
+    #[test]
+    fn protected_points_do_not_pile_up() {
+        let week = 7 * 86_400;
+        let mut left: Vec<ReplicaPoint> = Vec::new();
+        for (i, mut p) in points(2 * 7 * 24 * 60, 60).into_iter().enumerate() {
+            let now = p.at;
+            p.suspicious = i % 3 != 0;
+            if p.suspicious {
+                protect_last(&mut left, now, week);
+            }
+            left.push(p);
+            let gone = expired(&left, &KeepPoints::default(), &[], now);
+            left.retain(|p| !gone.contains(&p.id));
+        }
+        let safe = |p: &&ReplicaPoint| p.keep_until.is_some();
+        assert!(left.iter().filter(safe).all(|p| !p.suspicious));
+        let count = left.iter().filter(safe).count();
+        assert!((150..=170).contains(&count), "{count}");
     }
 
     #[test]

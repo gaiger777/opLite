@@ -20,7 +20,7 @@ use orbivisor_types::storage::{
     StoragePool, StoragePoolSpec, Volume, VolumeSpec, is_shared, pool_usable_on,
 };
 use orbivisor_types::task::{Task, TaskOp, TaskSpec};
-use orbivisor_types::vm::{Vm, VmSpec};
+use orbivisor_types::vm::{PowerState, Vm, VmSpec};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -156,6 +156,32 @@ async fn step(
             continue;
         }
         left.push(r);
+    }
+
+    // 덮어써도 된다고 한 뒤에 VM을 켰으면 그 디스크에는 새로 쓴 것이 있다. 넘겨받지 않고 다시 묻는다.
+    for r in &left {
+        let Some(old) = r.spec.reuse else { continue };
+        let vm = cluster.get::<VmSpec>(old).map_err(text)?;
+        let Some(vm) = vm.filter(|vm| vm.spec.power != PowerState::Stopped) else {
+            continue;
+        };
+        tracing::warn!(vm = %vm.name, "keeping a VM that was started before a replica took over its disks");
+        let mut spec = r.spec.clone();
+        (spec.reuse, spec.paused) = (None, true);
+        spec.volumes.clear();
+        let labels = r.labels.clone();
+        settled(
+            cluster
+                .update_spec(r.id, Some(r.revision), labels, &spec)
+                .await,
+        )?;
+        let why = format!(
+            "VM {:?} was started after you agreed to overwrite its disks, so it is kept; resume to copy everything to new disks, \
+             or delete the plan and create it again to overwrite the VM",
+            vm.name
+        );
+        let noted = super::failover::update_status(cluster, r.id, |s| s.error = Some(why.clone()));
+        noted.await.map_err(text)?;
     }
 
     let mut load = BTreeMap::new();

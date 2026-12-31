@@ -1371,7 +1371,7 @@
       },
       "replication": {
         "what": "Continuous replication copies only the changed data of production VMs to this cluster at a short interval.",
-        "how": "The whole disks are copied once, then only the changes at each interval. Every sync creates a recovery point of that moment.\nTest: starts a VM from a copy of a recovery point on an isolated network. The copy takes time in proportion to the disk size, and replication continues meanwhile.\nFailover: the disks are not copied but reverted to the recovery point, so VMs start right away.\nUp to 5 older recovery points stay as snapshots of the recovered VM, so you can go further back if the data was already damaged.",
+        "how": "The whole disks are copied once, then only the changes at each interval. Every sync creates a recovery point of that moment.\nTest: starts a VM from a copy of a recovery point on an isolated network. The copy takes time in proportion to the disk size, and replication continues meanwhile.\nFailover: the disks are not copied but reverted to the recovery point, so VMs start right away.\nThe 5 previous recovery points, and any kept because of possible ransomware, stay as snapshots of the recovered VM, so you can go further back if the data was already damaged.",
         "when": "Use it for VMs where a daily backup is not enough and the loss must stay within minutes. It does not replace backups: keep backups of important VMs as well.",
         "example": "Interval 5 minutes, latest 6 and hourly 24: go back in 5-minute steps for the last half hour and in hourly steps for a day.",
         "caution": "Deleting the production VM does not delete the recovery points, but deleting this plan does.",
