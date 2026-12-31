@@ -25,7 +25,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { dragBlock, dropCheck, toVerdict } from "@/clusterMap/drop";
+import { canDrag, dropCheck, toVerdict } from "@/clusterMap/drop";
 import { linkText } from "@/clusterMap/labels";
 import { HardwareMini } from "@/hardware/HardwareChip";
 import { hardwareOf } from "@/hardware/model";
@@ -507,5 +507,5 @@ export function MapSheet({
  * 지도 조각이 그 모듈을 직접 읽어 첫 화면 묶음의 조각이 쪼개지는 일(+0.4 KB)이 없다. 쪽은 그림을 그린 뒤 미리 받는다.
  */
 /** 끌기 판정과 그림의 끌기 몫(`sceneMove`) — 그림을 그린 뒤 함께 받는다 */
-export const dragLogic = { dropCheck, dragBlock, toVerdict, localDisks, scene: sceneMove };
+export const dragLogic = { dropCheck, canDrag, toVerdict, localDisks, scene: sceneMove };
 export type DragLogic = typeof dragLogic;

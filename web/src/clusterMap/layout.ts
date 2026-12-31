@@ -1212,3 +1212,16 @@ function sceneBounds(
   }
   return b;
 }
+
+/** 판 차례(장면의 판 목록 차례) */
+function slabIndex(scene: MapScene): Map<string, number> {
+  return new Map(scene.slabs.map((s, i) => [s.key, i]));
+}
+
+/** 읽는 차례: 판 → 줄(증인 −1 먼저) → 열. 목록 보기의 노드 차례다. */
+export function readingOrder(scene: MapScene): NodeItem[] {
+  const slab = slabIndex(scene);
+  return [...scene.nodes].sort(
+    (a, b) => slab.get(a.slab)! - slab.get(b.slab)! || a.row - b.row || a.col - b.col,
+  );
+}

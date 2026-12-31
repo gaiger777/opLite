@@ -1,6 +1,5 @@
 // 지도에서 고른 것(계획 75 §4): 홈의 자세히 판과 지도가 주고받는 모양, `?focus=` 글, 장면 열쇠 사이의 바꿈(순수).
 // 홈(`dashboard/selection.ts`)도 이 모양을 다시 내보내 쓴다.
-import type { Focus } from "@/clusterMap/keys";
 import type { MapScene } from "@/clusterMap/layout";
 import type { ClusterModel } from "@/clusterMap/model";
 
@@ -13,6 +12,15 @@ export type MapSelection =
   | { kind: "vm"; id: string }
   | { kind: "port"; node: string; port: string }
   | { kind: "rail"; id: string };
+
+/** 그림에서 가리킨 원소(장면 열쇠)와 그 노드 */
+export type Focus =
+  | { kind: "node"; key: string }
+  | { kind: "tile"; node: string; key: string }
+  /** 포트 줄의 포트(`port:` 열쇠)와 그 노드 열쇠 */
+  | { kind: "port"; node: string; key: string }
+  /** 레일(`rail:` 열쇠) — 들어온 노드 열쇠를 지닌다(화면 초점은 그 노드에) */
+  | { kind: "rail"; node: string; key: string };
 
 /** `?focus=`(또는 홈의 `focus`)의 뜻 — 노드·VM은 이름 또는 id */
 export type FocusTarget =

@@ -1,6 +1,6 @@
 // 그린 지도(진짜 DOM)의 원소 수와 다시 그리기(계획 70 §9.2): 그린 SVG 원소 수가 그리기 없는 셈(`elementCount`)과 꼭 같고
 // 예산 안이며, 가리키기·초점 이동·끌기가 노드 블록을 다시 그리지 않는다(블록은 `memo`, 밝히기는 `<style>` 한 줄).
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 
 import { layoutCluster, nodeTop } from "@/clusterMap/layout";
 import { mapLabels } from "@/clusterMap/labels";
@@ -43,7 +43,6 @@ const ALL: MapLayer[] = ["load", "storage", "network", "ha", "recommendations"];
 function draw(
   model: ClusterModel,
   layers: MapLayer[] = ALL,
-  onSummaryEnter: (key: string) => void = () => {},
   onOpen: (key: string) => void = () => {},
   selected?: string,
 ) {
@@ -60,7 +59,6 @@ function draw(
       slabName={(s) => s.name ?? "—"}
       onOpen={(o) => onOpen(o.key)}
       onDetail={() => {}}
-      onSummaryEnter={onSummaryEnter}
       onLod={(l, dense) => {
         lod.current = l;
         lod.dense = dense;
@@ -124,15 +122,6 @@ it("draws 30 busy nodes × 150 VMs as counted bundles, then grids as you zoom in
   // 상태별 수(켜짐·바뀌는 중·실패·꺼짐)와 노드마다 "VM 150"
   expect(within(svg).getAllByText("▶75 ↻25 ✕25 ■25")).toHaveLength(30);
   expect(within(svg).getAllByText("VM 150")).toHaveLength(30);
-  // `]`로 칸에 들어가면 그 노드만 격자로 펼치고(키보드로 모든 VM에 닿음), `[`로 나오면 다시 묶음
-  const first = svg.querySelector<SVGGElement>("g[role=button][tabindex='0']")!;
-  act(() => first.focus());
-  fireEvent.keyDown(first, { key: "]" });
-  expect(lod.dense.agg.size).toBe(29);
-  expect(lod.dense.agg.has(first.dataset.key!)).toBe(false);
-  expect(count()).toBe(expected());
-  fireEvent.keyDown(first, { key: "[" });
-  expect(lod.dense.agg.size).toBe(30);
   for (let i = 0; i < 12 && lod.dense.agg.size > 0; i++) {
     fireEvent.click(zoomIn);
   }
@@ -148,7 +137,7 @@ it("outlines the whole bundle when the selected VM sits in an aggregated node", 
   const node = scene.nodes[0]!;
   const vm = node.grid!.cells.find((c) => c.kind === "vm")!.key;
   const outline = (selected: string) => {
-    const one = draw(toModel(bigCluster(30, 150, 3)), ["load"], undefined, undefined, selected);
+    const one = draw(toModel(bigCluster(30, 150, 3)), ["load"], undefined, selected);
     for (let i = 0; i < 12 && one.lod.current === "summary"; i++) {
       fireEvent.click(within(one.container).getByRole("button", { name: "Zoom in" }));
     }
@@ -214,10 +203,9 @@ it("draws exactly the counted elements in the detailed view with every mark", ()
   expect(count()).toBe(expected());
 });
 
-it("does not redraw node blocks on hover, keyboard moves or drags", () => {
+it("does not redraw node blocks on hover or drags", () => {
   drawn.blocks = 0;
   const { svg, scene } = draw(toModel(bigCluster(40, 20, 4)));
-  const first = within(svg).getAllByRole("button")[0]!;
   expect(drawn.blocks).toBeGreaterThanOrEqual(40);
   drawn.blocks = 0;
   for (const g of within(svg).getAllByRole("button").slice(0, 10)) {
@@ -226,26 +214,11 @@ it("does not redraw node blocks on hover, keyboard moves or drags", () => {
   // 밝히기는 `<style>` 한 줄
   expect(svg.querySelector("style")!.textContent).toContain("opacity:.35");
   fireEvent.pointerLeave(svg);
-  act(() => first.focus());
-  for (let i = 0; i < 10; i++) {
-    fireEvent.keyDown(document.activeElement!, { key: i % 2 === 0 ? "ArrowRight" : "ArrowDown" });
-  }
-  expect(document.activeElement).not.toBe(first);
   fireEvent.pointerDown(svg, { pointerId: 1, clientX: 10, clientY: 10, button: 0 });
   fireEvent.pointerMove(svg, { pointerId: 1, clientX: 60, clientY: 40 });
   fireEvent.pointerUp(svg, { pointerId: 1, clientX: 60, clientY: 40 });
   expect(drawn.blocks).toBe(0);
   expect(scene.nodes.length).toBe(40);
-});
-
-it("opens the node's VM list with ] in the summary view instead of entering tiles", () => {
-  const entered: string[] = [];
-  const { svg, lod } = draw(toModel(bigCluster(100, 50, 10)), ["load"], (key) => entered.push(key));
-  expect(lod.current).toBe("summary");
-  const first = within(svg).getAllByRole("button")[0]!;
-  act(() => first.focus());
-  expect(fireEvent.keyDown(first, { key: "]" })).toBe(false);
-  expect(entered).toEqual([first.getAttribute("data-key")]);
 });
 
 it("sizes tag pills for wide Hangul glyphs as well as Latin ones", () => {
@@ -281,7 +254,6 @@ it("does not redraw node blocks while a VM tile is dragged across nodes", () => 
           slabName={(s) => s.name ?? "—"}
           onOpen={() => {}}
           onDetail={() => {}}
-          onSummaryEnter={() => {}}
           renderCard={(key) => labels.get(key)}
           drag={{
             item: (key) => ({ id: key, label: key }),
@@ -357,7 +329,7 @@ it("lights the selected rail's wires and ports over a dimmed network floor (plan
   const { model } = netModel();
   const scene = layoutCluster(model, { rails: true });
   const rail = [...scene.rails.values()].find((r) => r.carrier === "vmbr0")!;
-  const { svg, unmount } = draw(model, ALL, undefined, undefined, rail.key);
+  const { svg, unmount } = draw(model, ALL, undefined, rail.key);
   await within(svg).findByText("vmbr0");
   const floor = svg.querySelector('g[opacity="0.35"]');
   expect(floor).not.toBeNull();
@@ -399,50 +371,12 @@ it("counts the network layer exactly in the summary and tile views of a big clus
   expect(count()).toBe(expected());
 });
 
-it("walks into a node's ports with p, to the port's rail with ↓ and back out", () => {
-  const { model } = netModel();
-  const { svg, scene, unmount } = draw(model);
-  const n1 = within(svg).getByRole("button", { name: /^Node n1,/ });
-  expect(n1.getAttribute("aria-label")).toContain("2 link faults");
-  act(() => n1.focus());
-  const live = () => svg.parentElement!.querySelector("[aria-live]")!.textContent;
-  drawn.blocks = 0;
-  expect(fireEvent.keyDown(n1, { key: "p" })).toBe(false);
-  expect(live()).toBe(
-    "Port eno1 on n1, down, bond bond0, Rail vmbr0, 10 Gb/s, switch sw1 port Gi1/0/1, " +
-      "no redundancy for networks 2, VMs 3",
-  );
-  fireEvent.keyDown(n1, { key: "ArrowRight" });
-  expect(live()).toMatch(/^Port eno2 on n1, up, bond bond0/);
-  fireEvent.keyDown(n1, { key: "ArrowDown" });
-  const vmbr0 = [...scene.rails.values()].find((r) => r.carrier === "vmbr0")!;
-  expect(live()).toBe("Rail vmbr0, 2 networks, 2 nodes, 1 degraded");
-  fireEvent.keyDown(n1, { key: "ArrowLeft" });
-  expect(live()).toBe("Rail Underlay (VXLAN), 1 network, 2 nodes, 1 down");
-  fireEvent.keyDown(n1, { key: "ArrowRight" });
-  expect(live()).toContain("Rail vmbr0");
-  fireEvent.keyDown(n1, { key: "ArrowUp" });
-  expect(live()).toMatch(/^Port eno1 on n1/);
-  fireEvent.keyDown(n1, { key: "Escape" });
-  expect(live()).toMatch(/^Node n1,/);
-  // 화면 초점은 늘 노드 하나(한 탭 정지), 블록은 다시 그리지 않음
-  expect(document.activeElement).toBe(n1);
-  expect(drawn.blocks).toBe(0);
-  expect(vmbr0.nodes).toBe(2);
-  // 포트 줄을 그리지 않은(레이어 끔) 그림에서는 `p`를 받지 않는다
-  unmount();
-  const off = draw(model, ["load"]);
-  const m1 = within(off.svg).getByRole("button", { name: /^Node n1,/ });
-  act(() => m1.focus());
-  expect(fireEvent.keyDown(m1, { key: "p" })).toBe(true);
-});
-
 it("hits ports and rails under the pointer and lights the rail's nodes", () => {
   const restore = stubSvgMatrix();
   try {
     const { model } = netModel();
     const opened: string[] = [];
-    const { svg, scene } = draw(model, ALL, undefined, (key) => opened.push(key));
+    const { svg, scene } = draw(model, ALL, (key) => opened.push(key));
     const port = scene.ports.get(`port:${model.nodes[0]!.id}/eno3`)!;
     const at = (p: { x: number; y: number }) => ({
       pointerType: "mouse",

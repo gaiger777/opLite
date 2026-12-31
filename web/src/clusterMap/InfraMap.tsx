@@ -1,5 +1,5 @@
 import { Info, Server, SlidersHorizontal } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router";
 
@@ -7,13 +7,13 @@ import { usePrincipal } from "@/auth/AuthProvider";
 import { usePermissions } from "@/auth/usePermissions";
 import { HEAT_COLOR, NEUTRAL, TILE_COLOR } from "@/clusterMap/colors";
 import { COALESCE_MS, type ClusterMapData, useClusterMapData } from "@/clusterMap/data";
-import { type Focus, readingOrder } from "@/clusterMap/keys";
 import { mapLabels, railName, speedText } from "@/clusterMap/labels";
 import {
   type GroupBy,
   layoutCluster,
   type MapLink,
   type MapScene as Scene,
+  readingOrder,
   type SlabItem,
 } from "@/clusterMap/layout";
 import { MapScene, type MapOpen } from "@/clusterMap/MapScene";
@@ -23,6 +23,7 @@ import { type ClusterModel, labelKeys, toModel } from "@/clusterMap/model";
 import type { LiveOps } from "@/clusterMap/ops";
 import { MAP_LAYERS, type MapLayer } from "@/clusterMap/paths";
 import {
+  type Focus,
   focusOf,
   foldedOwner,
   keyOfSelection,
@@ -47,6 +48,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { DndProvider } from "@/dnd/DndProvider";
 import i18n from "@/i18n";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
+import { isMac } from "@/lib/shortcuts";
 import { useNodeActions } from "@/nodes/NodeActions";
 import { isUnavailable, usePhysicalTopology } from "@/physical/api";
 
@@ -191,8 +193,7 @@ function InfraMapBody({
   const phone = useIsPhone();
   const data = useClusterMapData();
   const actions = useNodeActions();
-  const keysId = useId();
-  // 켜진 VM 타일을 노드로 끌거나 `m`으로 옮기기 대화상자를 연다(계획 71 §10, 홈에서도 같다). 판정 함수는 서랍 조각과 함께
+  // 켜진 VM 타일을 노드로 끌어 옮기기 대화상자를 연다(계획 71 §10, 홈에서도 같다). 판정 함수는 서랍 조각과 함께
   // 그림을 그린 뒤 미리 받는다(첫 누르기의 서랍도 빨라진다). 휴대폰의 홈은 쪽을 내리는 손짓과 겹쳐 끌지 않는다.
   const noDrag = home && phone;
   const [logic, setLogic] = useState<DragLogic | null>(null);
@@ -355,17 +356,12 @@ function InfraMapBody({
   const returnLink = useRef<MapLink | null>(null);
   const [settings, setSettings] = useState(false);
   const [legend, setLegend] = useState(false);
-  const focus = useRef<Focus | null>(null);
-  const [focusRequest, setFocusRequest] = useState<{
-    focus: Focus;
-    seq: number;
-    dom: boolean;
-  } | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ focus: Focus; seq: number } | null>(null);
 
-  // 주소(홈은 `focus`)로 가리키기: 그 원소로 맞추고 초점을 준다(서랍은 열지 않음). 포트는 물리 관계가 와야 줄에 있으므로
-  // 그것을 기다린다(못 읽으면 그 노드로). 홈은 화면 초점을 옮기지 않는다(쪽의 다른 칸에서 온 요청 — 강조와 보기 옮기기만).
+  // 주소(홈은 `focus`)로 가리키기: 그 원소로 보기를 옮기고 밝힌다(서랍은 열지 않고 화면 초점도 그대로). 포트는 물리 관계가
+  // 와야 줄에 있으므로 그것을 기다린다(못 읽으면 그 노드로).
   const [applied, setApplied] = useState<string | null>(null);
-  /** 홈: 요청으로 맞춘 원소(화면 초점이 없어도 밝힘) */
+  /** 요청으로 맞춰 밝힌 원소 */
   const [focusLit, setFocusLit] = useState<string | null>(null);
   const waitNet = wantsNet && physical.isPending && perms.has("cluster.read");
   // 요청이 사라지면(고른 것이 노드·VM·없음) 밝힘과 맞춘 기억을 지운다 — 같은 포트를 다시 고르면 다시 옮긴다(리뷰 1).
@@ -385,7 +381,7 @@ function InfraMapBody({
     setApplied(focusKey);
     const f = focusOf(focusTarget, model, scene);
     if (f) {
-      setFocusRequest((r) => ({ focus: f, seq: (r?.seq ?? 0) + 1, dom: !home }));
+      setFocusRequest((r) => ({ focus: f, seq: (r?.seq ?? 0) + 1 }));
     }
     setFocusLit(f?.key ?? null);
     // 목록에는 포트가 없다 — 저장한 보기가 목록이어도 그림에서 보여 준다(저장은 바꾸지 않음)
@@ -571,14 +567,6 @@ function InfraMapBody({
         })
       : null;
 
-  const switchMode = (m: Mode) => {
-    if (m === "picture" && focus.current) {
-      // 목록에서 돌아오면 그림의 초점(탭 차례 원소)을 지킨다 — 화면 초점은 전환 단추에 둔다
-      setFocusRequest((r) => ({ focus: focus.current!, seq: (r?.seq ?? 0) + 1, dom: false }));
-    }
-    setMode(m);
-  };
-
   const groupKeys = full ? labelKeys(full.nodes).filter((k) => k !== "zone" && k !== "rack") : [];
   // 보기 설정: 도구 띠에서는 한 줄(이름은 칸 안 — 계획 85 규칙, 85-8), 휴대폰·홈의 "보기 설정" 서랍에서는 이름표 위 칸
   const controls = (inline: boolean) => {
@@ -697,8 +685,7 @@ function InfraMapBody({
 
   const folded = phone || home;
   const legacy = shown.includes("network") && full?.nodes.some((n) => n.net?.legacy);
-  const selectedKey =
-    (selected && scene ? keyOfSelection(selected, scene) : null) ?? (home ? focusLit : null);
+  const selectedKey = (selected && scene ? keyOfSelection(selected, scene) : null) ?? focusLit;
   return (
     <div className={home ? "flex flex-col gap-3" : "flex flex-col gap-4"}>
       {!home && !inSheet && (
@@ -717,7 +704,7 @@ function InfraMapBody({
           aria-label={t("topology.mode")}
           onValueChange={(value) => {
             if (value === "picture" || value === "list") {
-              switchMode(value);
+              setMode(value);
             }
           }}
         >
@@ -765,7 +752,7 @@ function InfraMapBody({
           onRun={(run, owner) => {
             if (run.node) {
               const focus = { kind: "node", key: `node:${run.node}` } as const;
-              setFocusRequest((r) => ({ focus, seq: (r?.seq ?? 0) + 1, dom: false }));
+              setFocusRequest((r) => ({ focus, seq: (r?.seq ?? 0) + 1 }));
               onOpen({ key: focus.key, owner });
             }
           }}
@@ -784,7 +771,7 @@ function InfraMapBody({
             <DndProvider accepts={drag.accepts} onDrop={drag.onDrop}>
               <MapScene
                 selected={selectedKey}
-                onBlank={onSelect ? () => onSelect(null) : undefined}
+                onBlank={() => (onSelect ? onSelect(null) : setFocusLit(null))}
                 railName={railTag}
                 heightClass={
                   home
@@ -803,16 +790,9 @@ function InfraMapBody({
                 layers={shown}
                 slabName={slabName}
                 problemsOnly={filter.problems}
-                describedBy={keysId}
                 focusRequest={focusRequest}
                 onOpen={onOpen}
                 onDetail={onDetail}
-                onSummaryEnter={(nodeKey, owner) =>
-                  onOpen({ key: nodeKey === "unplaced" ? "unplaced" : `more:${nodeKey}`, owner })
-                }
-                onFocusChange={(f) => {
-                  focus.current = f;
-                }}
                 renderCard={renderCard}
                 drag={noDrag ? undefined : (drag.drag ?? undefined)}
               />
@@ -829,7 +809,12 @@ function InfraMapBody({
                     "pan",
                     home ? "wheelHome" : "wheel",
                   ] as const
-                ).map((k) => k && <li key={k}>{t(`clusterMap.mouse.${k}`)}</li>)}
+                ).map(
+                  (k) =>
+                    k && (
+                      <li key={k}>{t(`clusterMap.mouse.${k}`, { mod: isMac() ? "⌘" : "Ctrl" })}</li>
+                    ),
+                )}
               </ul>
               <div className="flex flex-col items-start gap-1.5">
                 <Button
@@ -849,16 +834,6 @@ function InfraMapBody({
                       rails={full?.rails?.map((r) => railTag({ ...r, nets: r.networks }))}
                     />
                   </Suspense>
-                )}
-                {/* 키보드 안내는 그림의 설명(aria-describedby)으로 늘 있고, 범례 아래에서 펼친다 */}
-                <p id={keysId} hidden>
-                  {t("clusterMap.keys")}
-                </p>
-                {legend && (
-                  <details className="text-xs text-muted-foreground">
-                    <summary className="cursor-pointer">{t("clusterMap.keysTitle")}</summary>
-                    <p className="mt-1">{t("clusterMap.keys")}</p>
-                  </details>
                 )}
               </div>
             </DndProvider>

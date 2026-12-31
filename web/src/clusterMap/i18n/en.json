@@ -79,7 +79,7 @@
     "pictureLabel": "Infrastructure map",
     "listLabel": "Infrastructure map as a list",
     "moves": "Migrations and recommendations",
-    "hint": "Nodes are blocks on their zone, VMs are tiles on their node. A block's top shows load, its left side memory and its right side CPU.",
+    "hint": "Nodes stand on their zone, and VMs stand on their node. A node's top shows load, its left side memory and its right side CPU.",
     "group": "Group by",
     "groupZone": "Zone (then rack)",
     "groupRack": "Rack",
@@ -102,8 +102,6 @@
     "settings": "View settings",
     "big": "Many nodes: show one group to read the map more easily.",
     "loadUnknownNote": "Load unknown: the leader's placement summary can't be read.",
-    "keysTitle": "Use the keyboard",
-    "keys": "Press Tab to select a node on the map first. Arrows: move to another node. ]: go to the node's VMs, [ or Esc: back to the node. p: go to the node's ports (with the Network layer), ↓ on a port: go to its rail. Enter: details, Shift + Enter: open the node or VM page. + − 0: zoom in, zoom out, fit. m on a VM: migrate it.",
     "mouse": {
       "label": "Mouse actions",
       "click": "Click: details of a node, VM or port",
@@ -111,7 +109,7 @@
       "drag": "Drag a running VM onto another node: migrate it (asks first)",
       "pan": "Drag an empty area: move the view",
       "wheel": "Wheel: zoom",
-      "wheelHome": "Ctrl + wheel: zoom"
+      "wheelHome": "{{mod}} + wheel: zoom"
     },
     "cluster": "Cluster",
     "noGroup": "No zone",
@@ -126,7 +124,7 @@
     "quick": {
       "label": "How to read the map",
       "node": "Block = node (top: load, left: memory, right: CPU)",
-      "vm": "Small tile = VM"
+      "vm": "Small block on a node = VM"
     },
     "legendLabel": "Legend",
     "legend": {
@@ -156,11 +154,11 @@
       "wireDown": "Cut off from the rail (×)",
       "fault": "Link fault",
       "wireUnknown": "Unknown (offline node)",
-      "fold": "Stopped VMs folded (busy nodes — press to unfold)",
+      "fold": "Stopped VMs folded (busy nodes — select to unfold)",
       "tagHardware": "tag: hardware fault (warning, critical)",
       "tagFence": "tag: fencing check failed",
       "tagPool": "tag: pool not ready",
-      "aggregate": "Bundle: a busy node zoomed out shows a state bar with counts (▶ running ↻ busy ✕ failed ■ stopped) — zoom in to unfold",
+      "aggregate": "Bundle: a busy node zoomed out shows the share and count of each state (▶ running ↻ busy ✕ failed ■ stopped) — zoom in to unfold",
       "alloc": "Load layer off: top = memory allocated (70–90%)"
     },
     "card": {
@@ -174,7 +172,7 @@
       "pools": "Local pools",
       "notReady": "not ready",
       "vmSize": "{{vcpus}} vCPU · {{memory}}",
-      "alertsHint": "Click to open the drawer and go to Alerts"
+      "alertsHint": "Select to open the details and go to Alerts"
     },
     "sheet": {
       "migrate": "Migrate…",
@@ -215,12 +213,7 @@
       "rulesForce": "breaks placement rule {{rules}} (you may override it in the dialog)",
       "memory": "only {{free}} memory free, the VM has {{need}}",
       "copy": "copies {{size}} of local disks",
-      "stopped": "Stopped VMs change node in Edit.",
-      "denied": "You may not migrate {{vm}}.",
-      "free": "{{free}} memory free.",
-      "start_one": "Moving {{vm}}. Arrows choose a node, Enter drops, Escape cancels. {{count}} node can take it.",
-      "start_other": "Moving {{vm}}. Arrows choose a node, Enter drops, Escape cancels. {{count}} nodes can take it.",
-      "none": "Moving {{vm}}: no node can take it. Escape cancels."
+      "free": "{{free}} memory free."
     },
     "net": {
       "underlay": "Underlay (VXLAN)",

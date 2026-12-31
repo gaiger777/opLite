@@ -1,6 +1,6 @@
 // 지도 끌어 옮기기의 놓을 자리 판정(계획 71 설계 §10.2 표 — 줄마다 하나, 위에서부터 첫 것).
 import type { Node, Task } from "@/api/types";
-import { type DropCtx, dragBlock, dropCheck, toVerdict } from "@/clusterMap/drop";
+import { canDrag, type DropCtx, dropCheck, toVerdict } from "@/clusterMap/drop";
 import { levelOf } from "@/clusterMap/sceneMove";
 import { mapNode, mapVm } from "@/test/clusterMap";
 import { haGroup, placementRule } from "@/test/fixtures";
@@ -105,19 +105,14 @@ it("maps checks to the drag kit's verdicts and highlight levels", () => {
 });
 
 it("lets only running VMs the user may migrate be dragged", () => {
-  expect(dragBlock(WEB, [], true)).toBeNull();
-  expect(dragBlock(mapVm(2, "off", N1.id, "stopped"), [], true)?.key).toBe(
-    "clusterMap.drag.stopped",
-  );
-  expect(dragBlock(WEB, [], false)).toEqual({
-    key: "clusterMap.drag.denied",
-    values: { vm: "web" },
-  });
+  expect(canDrag(WEB, [], true)).toBe(true);
+  expect(canDrag(mapVm(2, "off", N1.id, "stopped"), [], true)).toBe(false);
+  expect(canDrag(WEB, [], false)).toBe(false);
   const moving = mapVm(3, "mig", N1.id, "migrating", {
     spec: { power: "running" },
     status: { node: N1.id, migration: { node: N2.id, task: "t" } },
   });
-  expect(dragBlock(moving, [], true)?.key).toBe("vms.reason.migrating");
+  expect(canDrag(moving, [], true)).toBe(false);
   const pending = [
     {
       id: "t",
@@ -125,5 +120,5 @@ it("lets only running VMs the user may migrate be dragged", () => {
       status: { state: "running", error: null },
     } as Task,
   ];
-  expect(dragBlock(WEB, pending, true)?.key).toBe("vms.reason.powerPending");
+  expect(canDrag(WEB, pending, true)).toBe(false);
 });

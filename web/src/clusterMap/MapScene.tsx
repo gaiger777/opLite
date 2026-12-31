@@ -57,12 +57,10 @@ import {
   UPLINK_COLOR,
 } from "@/clusterMap/colors";
 import { hitTest } from "@/clusterMap/hit";
-import { type Focus, isNavKey, neighbor, readingOrder } from "@/clusterMap/keys";
 import {
   type MapLink,
   type MapScene as Scene,
   nodeTop,
-  portRowShown,
   type NodeItem,
   type RailItem,
   type SlabItem,
@@ -91,6 +89,7 @@ import {
   SHADE_OPACITY,
 } from "@/clusterMap/paths";
 import type { SceneMove } from "@/clusterMap/sceneMove";
+import type { Focus } from "@/clusterMap/selection";
 import { useDndMaybe } from "@/dnd/DndProvider";
 import type { Item, Point as DndPoint } from "@/dnd/types";
 
@@ -923,26 +922,18 @@ export interface MapSceneProps {
   slabName(slab: SlabItem): string;
   /** "문제만": 문제 없는 노드를 흐리게(원소는 그대로) */
   problemsOnly?: boolean;
-  /** 키 안내 글의 id(`aria-describedby`) */
-  describedBy?: string;
-  /**
-   * 주소의 `?focus=`나 목록에서 돌아올 때 맞출 원소 — `seq`가 바뀔 때마다 맞춘다. `dom`이면 화면 초점도 그리로(주소),
-   * 아니면 탭 차례 원소만(목록에서 돌아옴 — 화면 초점은 전환 단추에).
-   */
-  focusRequest?: { focus: Focus; seq: number; dom: boolean } | null;
+  /** 주소의 `?focus=` 등으로 맞출 원소 — `seq`가 바뀔 때마다 그리로 보기를 옮긴다. */
+  focusRequest?: { focus: Focus; seq: number } | null;
   onOpen(open: MapOpen): void;
-  /** Shift+Enter·더블클릭·Ctrl/⌘+클릭 — 상세 화면(없는 것은 서랍, 그래서 주인 원소도) */
+  /** 더블클릭·Ctrl/⌘+클릭 — 상세 화면(없는 것은 서랍, 그래서 주인 원소도) */
   onDetail(open: MapOpen): void;
-  /** 요약 단계에서 `]`: 그 노드의 VM 목록 */
-  onSummaryEnter(nodeKey: string, owner: Element | null): void;
-  onFocusChange?(focus: Focus | null): void;
   /** 단계와 노드별 단계(묶음·이름 — 화면 고도화 1 3일차)가 바뀜 */
   onLod?(lod: Lod, dense: DenseView): void;
-  /** 가리킨·초점 원소의 카드 몸통 */
+  /** 가리킨·고른 원소의 카드 몸통 */
   renderCard(key: string): ReactNode;
   /** 끌어 옮기기(계획 71 §10) — 쪽이 그림을 `DndProvider` 안에 두고 준다. 없으면 끌기가 없다. */
   drag?: MapDrag;
-  /** 고른 것(열쇠) — 가리키거나 초점이 없을 때 밝히고 테두리(홈의 자세히 판과 짝) */
+  /** 고른 것(열쇠) — 가리킨 것이 없을 때 밝히고 테두리(홈의 자세히 판과 짝) */
   selected?: string | null;
   /** 빈 곳을 누름(홈: 고른 것 풀기) */
   onBlank?(): void;
@@ -956,11 +947,9 @@ export interface MapSceneProps {
 
 /** 지도 끌어 옮기기에서 쪽이 주는 것 */
 export interface MapDrag {
-  /**
-   * VM 타일 열쇠 → 끌 수 있으면 끌 것(VM id·이름), 끌 수 없으면 `m`이 읽을 까닭(번역한 글), VM 타일이 아니면(`+N`) null
-   */
-  item(tileKey: string): Item | string | null;
-  /** 노드 열쇠 → 메모리 여유 글(키보드 옮기기가 노드마다 읽음, 모르면 null) */
+  /** VM 타일 열쇠 → 끌 것(VM id·이름), 끌 수 없으면 null */
+  item(tileKey: string): Item | null;
+  /** 노드 열쇠 → 메모리 여유 글(끄는 동안의 카드, 모르면 null) */
   free(nodeKey: string): string | null;
   /** 든 VM이 바뀜(쪽이 그 VM의 CPU·NUMA 맞음을 묻는다) */
   onHold(vm: string | null): void;
@@ -970,9 +959,9 @@ export interface MapDrag {
 
 /**
  * 2.5D 클러스터 지도(SVG 하나 — 계획 70 §5): 판 → 띠마다 노드 블록과 그 띠의 합친 타일 경로 → 화살표. 노드는
- * `<g role="button">`이고 탭 차례는 하나(나머지 `tabindex=-1`), 화살표가 이웃 노드로, `]`·`[`가 VM 타일 단계로 들고 난다.
- * 타일은 원소가 아니라 경로 조각이라 가리키기·누르기는 적중 셈(`hitTest`)이 정하고, 초점·가리킨 것만 따로 테두리를 그린다.
- * 가리키기·초점·끌기·확대는 블록·경로를 다시 그리지 않는다(블록은 `memo`, 밝히기는 `<style>` 한 줄).
+ * `<g role="button">`이고 마우스로만 다룬다(키보드 조작 없음 — 2026-12-31 사용자. 탭 차례에 없고, 키보드로는 "목록" 보기를 쓴다).
+ * 타일은 원소가 아니라 경로 조각이라 가리키기·누르기는 적중 셈(`hitTest`)이 정하고, 가리킨 것만 따로 테두리를 그린다.
+ * 가리키기·끌기·확대는 블록·경로를 다시 그리지 않는다(블록은 `memo`, 밝히기는 `<style>` 한 줄).
  */
 export function MapScene(props: MapSceneProps) {
   const { scene, nodes, labels, layers } = props;
@@ -989,8 +978,8 @@ export function MapScene(props: MapSceneProps) {
 
   const [focus, setFocus] = useState<Focus | null>(null);
   // 자세히 보기 단계(문턱 둘레 이력 — 지난 단계를 기억). VM이 많은 노드는 촘촘한 격자 칸의 화면 크기로 노드마다 묶음·격자·
-  // 이름(화면 고도화 1 3일차) — 묶음 노드의 타일은 그리지 않으므로 단계 고르기의 타일 수에서 뺀다. 초점이 칸에 든 노드는
-  // 묶지 않는다(`]`·`?focus=vm:`로 들어가면 그 노드만 격자로 펼침 — 키보드로 모든 VM에 닿음).
+  // 이름(화면 고도화 1 3일차) — 묶음 노드의 타일은 그리지 않으므로 단계 고르기의 타일 수에서 뺀다. `?focus=vm:`가 가리킨
+  // VM의 노드는 묶지 않는다(그 노드만 격자로 펼침).
   const screenTile = tilePx(view, size);
   const [prevDense, setPrevDense] = useState<{ key: string; levels: Map<string, DenseLod> }>();
   const denseNow = denseLevels(scene, screenTile, prevDense?.levels);
@@ -1018,23 +1007,6 @@ export function MapScene(props: MapSceneProps) {
   const showRecs = layers.includes("recommendations");
 
   const [hover, setHover] = useState<string | null>(null);
-  const [focused, setFocused] = useState(false);
-  const [announce, setAnnounce] = useState("");
-  const order = useMemo(() => readingOrder(scene), [scene]);
-  // 초점이 장면에서 사라졌으면(노드를 지움) 첫 노드
-  const focusNode =
-    focus && scene.byKey.has(focus.kind === "node" ? focus.key : focus.node)
-      ? focus.kind === "node"
-        ? focus.key
-        : focus.node
-      : (order[0]?.key ?? null);
-  const focusKey =
-    focus &&
-    ((focus.kind === "tile" && scene.tiles.has(focus.key)) ||
-      (focus.kind === "port" && scene.ports.has(focus.key)) ||
-      (focus.kind === "rail" && scene.rails.has(focus.key)))
-      ? focus.key
-      : focusNode;
   const netOn = layers.includes("network");
   const hitNet = { ports: netOn, rails: netOn, agg: dense.agg };
 
@@ -1047,31 +1019,13 @@ export function MapScene(props: MapSceneProps) {
     latest.current = props;
     now.current = { lod, dense, view, pan, reduced };
   });
-  const { onLod, onFocusChange } = props;
+  const { onLod } = props;
   useEffect(() => onLod?.(lod, dense), [onLod, lod, dense]);
-  useEffect(() => onFocusChange?.(focus), [onFocusChange, focus]);
 
   const nodeEl = (key: string): SVGGElement | null =>
     svgRef.current?.querySelector<SVGGElement>(`g[data-key="${key}"]`) ?? null;
 
-  const moveTo = (next: Focus, dom = true, quiet = false) => {
-    setFocus(next);
-    const key = next.kind === "node" ? next.key : next.key;
-    if (!quiet) {
-      setAnnounce(labels.get(key) ?? "");
-    }
-    const at = anchorOf(scene, key);
-    if (at) {
-      reveal(at.x, at.y);
-    }
-    const el = nodeEl(next.kind === "node" ? next.key : next.node);
-    if (dom && el && document.activeElement !== el) {
-      el.focus();
-    }
-  };
-
-  // 주소(`?focus=`)·목록에서 돌아옴: 그 원소로 맞추고 초점을 준다(서랍은 열지 않음). 요청(`seq`)이 바뀔 때만 —
-  // 장면이 바뀌어도 다시 맞추지 않는다. 초점 상태는 그리는 동안 고치고, 보기 옮기기·화면 초점은 그린 뒤에.
+  // 주소(`?focus=`): 그 원소로 보기를 옮긴다(서랍은 열지 않음). 요청(`seq`)이 바뀔 때만 — 장면이 바뀌어도 다시 맞추지 않는다.
   const request = props.focusRequest;
   const [handled, setHandled] = useState<typeof request>(null);
   if (request && request.seq !== handled?.seq) {
@@ -1082,15 +1036,9 @@ export function MapScene(props: MapSceneProps) {
     if (!handled) {
       return;
     }
-    const f = handled.focus;
-    const at = anchorOf(latest.current.scene, f.key);
+    const at = anchorOf(latest.current.scene, handled.focus.key);
     if (at) {
       reveal(at.x, at.y);
-    }
-    if (handled.dom) {
-      svgRef.current
-        ?.querySelector<SVGGElement>(`g[data-key="${f.kind === "node" ? f.key : f.node}"]`)
-        ?.focus();
     }
     // 요청마다 한 번
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1122,8 +1070,8 @@ export function MapScene(props: MapSceneProps) {
     return target.closest?.("g[data-key]")?.getAttribute("data-key") ?? null;
   };
 
-  const open = (key: string, detail: boolean, by?: string) => {
-    const owner = ownerOf(scene, key) ?? by ?? null;
+  const open = (key: string, detail: boolean) => {
+    const owner = ownerOf(scene, key);
     const at = { key, owner: owner ? nodeEl(owner) : null };
     if (detail) {
       latest.current.onDetail(at);
@@ -1137,12 +1085,11 @@ export function MapScene(props: MapSceneProps) {
   const dnd = useDndMaybe();
   const drag = dnd && props.drag ? props.drag : null;
   const ds = dnd?.state;
-  const heldState = ds?.phase === "dragging" || ds?.phase === "picked" ? ds : null;
+  const heldState = ds?.phase === "dragging" ? ds : null;
   const held = heldState?.item ?? null;
   const over = heldState?.over ?? null;
-  /** 키보드 옮기기 모드(`m`) — 누르기 들기는 지도에 없으므로 든 채(`picked`)는 늘 이것이다 */
-  const moving = ds?.phase === "picked";
-  const [origin, setOrigin] = useState<{ node: string; tile: Focus } | null>(null);
+  /** 든 VM이 있던 노드 */
+  const [origin, setOrigin] = useState<string | null>(null);
   /** 끌기를 시작할 수 있는 누르기의 포인터 */
   const dragPointer = useRef<number | null>(null);
   /** 이 누르기가 끌기였음(뒤따르는 click은 서랍을 열지 않음) */
@@ -1206,100 +1153,14 @@ export function MapScene(props: MapSceneProps) {
     const hit = p ? hitTest(scene, lod, p, { ports: false, rails: false, agg: dense.agg }) : null;
     return hit?.kind === "tile" ? hit : null;
   };
-  /** 들기 시작: 원래 노드를 기억하고(꼬리표·Esc로 돌아올 곳), 취소하면 틀이 초점을 그 노드로 돌린다. */
-  const hold = (item: Item, tile: { key: string; node: string }) => {
-    setOrigin({ node: tile.node, tile: { kind: "tile", node: tile.node, key: tile.key } });
+  /** 들기 시작: 원래 노드를 기억하고(꼬리표), 취소하면 틀이 초점을 그 노드로 돌린다. */
+  const hold = (item: Item, tile: { node: string }) => {
+    setOrigin(tile.node);
     dnd!.item(item.id, nodeEl(tile.node));
   };
-  /** 키보드 옮기기(`sceneMove`)가 쓰는 것 */
-  const moveCtx = () => ({
-    scene,
-    dnd: dnd!,
-    t,
-    free: (key: string) => drag?.free(key) ?? null,
-    over,
-    origin,
-    setFocus,
-    moveTo,
-    hold,
-    isNavKey,
-    neighbor,
-  });
-
-  const onKey = (e: React.KeyboardEvent<SVGGElement>, nodeKey: string) => {
-    if (moving && held && drag) {
-      drag.move.onMoveKey(moveCtx(), e, held);
-      return;
-    }
-    const current: Focus = focus && focusNode === nodeKey ? focus : { kind: "node", key: nodeKey };
-    const key = current.kind === "tile" ? current.key : current.key;
-    if (
-      e.key === "m" &&
-      !e.altKey &&
-      !e.ctrlKey &&
-      !e.metaKey &&
-      drag &&
-      current.kind === "tile" &&
-      drag.move.startMove(moveCtx(), current, drag.item(current.key))
-    ) {
-      e.preventDefault();
-      e.stopPropagation();
-      return;
-    }
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      open(key, e.key === "Enter" && e.shiftKey, nodeKey);
-      return;
-    }
-    // Ctrl/⌘/Alt와 함께면 브라우저의 것(Ctrl+`-`·`+`·`0` 쪽 확대는 저시력 사용자가 쓴다 — WCAG 1.4.4)
-    if (e.altKey || e.ctrlKey || e.metaKey) {
-      return;
-    }
-    if (e.key === "+" || e.key === "=") {
-      e.preventDefault();
-      zoomIn();
-      return;
-    }
-    if (e.key === "-") {
-      e.preventDefault();
-      zoomOut();
-      return;
-    }
-    if (e.key === "0") {
-      e.preventDefault();
-      reset();
-      return;
-    }
-    if (!isNavKey(e.key)) {
-      return;
-    }
-    // `p`(포트 줄로)는 포트 줄을 그린 노드에서만 — 아니면 그림 밖 단축키 그대로
-    const node = scene.byKey.get(nodeKey);
-    if (e.key === "p" && (current.kind !== "node" || !node || !portRowShown(node, netOn, lod))) {
-      return;
-    }
-    // Esc는 타일 단계에서만 그림이 받는다(노드 단계면 쪽의 Esc 그대로)
-    if (e.key === "Escape" && current.kind === "node") {
-      return;
-    }
-    // `[`·`]`는 전역 단축키(사이드바 접기)와 겹친다 — 그림에 초점이 있으면 그림이 받는다.
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.key === "]" && current.kind === "node" && lod === "summary") {
-      latest.current.onSummaryEnter(nodeKey, e.currentTarget);
-      return;
-    }
-    const next = neighbor(scene, current, e.key);
-    if (next) {
-      moveTo(next);
-    }
-  };
-
-  // 들고 있는 동안은 포인터 아래(키보드면 고른) 노드를 둘레로, 가리키기 밝히기 대신 놓을 수 있음 밝히기
-  const lit = held
-    ? (over ?? origin?.node ?? null)
-    : (hover ?? (focused ? focusKey : null) ?? props.selected ?? null);
-  const here = held && origin ? scene.byKey.get(origin.node) : undefined;
+  // 들고 있는 동안은 포인터 아래 노드를 둘레로, 가리키기 밝히기 대신 놓을 수 있음 밝히기
+  const lit = held ? (over ?? origin) : (hover ?? props.selected ?? null);
+  const here = held && origin ? scene.byKey.get(origin) : undefined;
   const outlineBox = (() => {
     if (!lit) {
       return null;
@@ -1317,7 +1178,6 @@ export function MapScene(props: MapSceneProps) {
     if (rail) {
       return rail.box;
     }
-    // 배치 안 됨 판(납작한 상자)도 — 초점이 보이게(WCAG 2.4.7)
     return scene.byKey.get(lit)?.box ?? null;
   })();
 
@@ -1470,9 +1330,6 @@ export function MapScene(props: MapSceneProps) {
         id={svgId}
         role="group"
         aria-label={t("clusterMap.pictureLabel")}
-        aria-describedby={props.describedBy}
-        // 타일·포트·레일 단계면 Esc를 그림이 받는다(노드로 나옴) — 지도를 담은 서랍이 함께 닫히지 않게 표시한다
-        data-map-inner={focus && focus.kind !== "node" ? "" : undefined}
         viewBox={viewBoxAttr(view)}
         className={`block ${props.heightClass ?? "h-[min(70vh,560px)] min-h-72"} w-full ${props.panY ? "touch-pan-y" : "touch-none"} rounded-lg border bg-gradient-to-b from-surface-1 to-background select-none`}
         {...handlers}
@@ -1494,7 +1351,7 @@ export function MapScene(props: MapSceneProps) {
               ? tileAt(e)
               : null;
           const item = tile ? drag!.item(tile.key) : null;
-          if (tile && item && typeof item === "object") {
+          if (tile && item) {
             dragPointer.current = e.pointerId;
             hold(item, tile);
             dnd!.send({
@@ -1562,12 +1419,7 @@ export function MapScene(props: MapSceneProps) {
         <style>{glowStyle(svgId, scene, held ? null : lit, props.problemsOnly === true)}</style>
         {held && dnd && drag && (
           <style>
-            {drag.move.dragStyle(
-              svgId,
-              defs,
-              drag.move.dropLevels(scene, dnd, held, origin?.node),
-              over,
-            )}
+            {drag.move.dragStyle(svgId, defs, drag.move.dropLevels(scene, dnd, held, origin), over)}
           </style>
         )}
         <style>{motionStyle(svgId, reduced)}</style>
@@ -1620,17 +1472,10 @@ export function MapScene(props: MapSceneProps) {
                   data-key={n.key}
                   data-problem={problem(n) ? "" : undefined}
                   role="button"
-                  tabIndex={n.key === focusNode ? 0 : -1}
+                  // 서랍을 닫으면 초점이 여기로 돌아온다(탭 차례에는 없다)
+                  tabIndex={-1}
                   aria-label={labels.get(n.key) ?? n.name}
                   className="cursor-pointer motion-safe:transition-opacity"
-                  onKeyDown={(e) => onKey(e, n.key)}
-                  onFocus={() => {
-                    setFocused(true);
-                    if (focusNode !== n.key) {
-                      setFocus({ kind: "node", key: n.key });
-                    }
-                  }}
-                  onBlur={() => setFocused(false)}
                 >
                   <NodeShape
                     item={n}
@@ -1711,9 +1556,6 @@ export function MapScene(props: MapSceneProps) {
           {card}
         </div>
       )}
-      <p aria-live="polite" className="sr-only">
-        {announce}
-      </p>
     </div>
   );
 }

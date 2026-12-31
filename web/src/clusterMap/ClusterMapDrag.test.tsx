@@ -213,51 +213,7 @@ it("drags on touch only after a long press; moving before it pans", async () => 
   await waitFor(() => expect(within(dialog).getByLabelText("Target node")).toHaveValue(N2.id));
 });
 
-it("moves with m, arrows and Enter, reads each node and cancels with Escape", async () => {
-  world();
-  const map = await picture();
-  const n1 = within(map).getByRole("button", { name: /^Node n1,/ });
-  n1.focus();
-  fireEvent.keyDown(n1, { key: "]" });
-  // 첫 타일은 이름 순 off(꺼짐): 까닭만 읽는다
-  await screen.findByText(/^VM off, /);
-  expect(fireEvent.keyDown(n1, { key: "m" })).toBe(false);
-  expect(live()).toHaveTextContent("Stopped VMs change node in Edit.");
-  fireEvent.keyDown(n1, { key: "ArrowRight" });
-  await screen.findByText(/^VM web, /);
-  fireEvent.keyDown(n1, { key: "m" });
-  expect(live()).toHaveTextContent(
-    "Moving web. Arrows choose a node, Enter drops, Escape cancels. 1 node can take it.",
-  );
-  // 옮기는 동안 전역 단축키는 쉰다
-  expect(document.documentElement).toHaveAttribute("data-dnd-held");
-  fireEvent.keyDown(n1, { key: "ArrowRight" });
-  const n2 = within(map).getByRole("button", { name: /^Node n2,/ });
-  await waitFor(() => expect(document.activeElement).toBe(n2));
-  expect(live()).toHaveTextContent("n2. Can drop here. 12 GiB memory free.");
-  expect(css(map)).toContain(`g[data-key="node:${N2.id}"] .cm-top{stroke-width:5}`);
-  fireEvent.keyDown(n2, { key: "End" });
-  const n3 = within(map).getByRole("button", { name: /^Node n3,/ });
-  await waitFor(() => expect(document.activeElement).toBe(n3));
-  expect(live()).toHaveTextContent("n3. Cannot drop here: n3 is in maintenance");
-  // 막힌 노드에서 Enter: 까닭을 다시 읽고 열지 않는다
-  fireEvent.keyDown(n3, { key: "Enter" });
-  expect(screen.queryByRole("dialog")).toBeNull();
-  fireEvent.keyDown(n3, { key: "Escape" });
-  expect(live()).toHaveTextContent("Cancelled.");
-  await waitFor(() => expect(document.activeElement).toBe(n1));
-  expect(document.documentElement).not.toHaveAttribute("data-dnd-held");
-  // Esc는 VM 타일로 돌아간다 — 다시 m
-  fireEvent.keyDown(n1, { key: "m" });
-  expect(live()).toHaveTextContent("Moving web.");
-  fireEvent.keyDown(n1, { key: "ArrowRight" });
-  await waitFor(() => expect(document.activeElement).toBe(n2));
-  fireEvent.keyDown(n2, { key: "Enter" });
-  const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
-  await waitFor(() => expect(within(dialog).getByLabelText("Target node")).toHaveValue(N2.id));
-});
-
-it("does not let a user without vm.migrate drag the VM, and m says why", async () => {
+it("does not let a user without vm.migrate drag the VM", async () => {
   world({ reader: true });
   const map = await picture();
   const before = map.getAttribute("viewBox");
@@ -266,13 +222,6 @@ it("does not let a user without vm.migrate drag the VM, and m says why", async (
   fireEvent.pointerUp(map, at(nodeAt(N2.id)));
   expect(map.getAttribute("viewBox")).not.toBe(before);
   expect(live()).toHaveTextContent("");
-  const n1 = within(map).getByRole("button", { name: /^Node n1,/ });
-  n1.focus();
-  fireEvent.keyDown(n1, { key: "]" });
-  fireEvent.keyDown(n1, { key: "ArrowRight" });
-  await screen.findByText(/^VM web, /);
-  fireEvent.keyDown(n1, { key: "m" });
-  expect(live()).toHaveTextContent("You may not migrate web.");
 });
 
 describe("edge of the picture", () => {

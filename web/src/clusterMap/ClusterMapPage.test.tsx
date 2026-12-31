@@ -9,7 +9,6 @@ import type { Task } from "@/api/types";
 import { ClusterMapPage } from "@/clusterMap/ClusterMapPage";
 import InfraMap, { type MapSelection } from "@/clusterMap/InfraMap";
 import { MapDrawer } from "@/clusterMap/MapDrawer";
-import { AppLayout } from "@/layout/AppLayout";
 import { PLACEMENT_KEY } from "@/placement/balance";
 import { expectNoAxeViolations } from "@/test/axe";
 import {
@@ -198,7 +197,8 @@ it("draws node blocks with their state and the VMs on them", async () => {
   const n1 = await within(map).findByRole("button", {
     name: /^Node n1, group a, online, leader, CPU 72%, memory 38%, 3 VMs .*, 1 alert$/,
   });
-  expect(n1).toHaveAttribute("tabindex", "0");
+  // 맵은 마우스로만 조작한다 — Tab이 멈추지 않는다(사용자 2026-12-31)
+  expect(n1).toHaveAttribute("tabindex", "-1");
   expect(
     within(map).getByRole("button", { name: /^Node n2, group a, online, maintenance/ }),
   ).toHaveAttribute("tabindex", "-1");
@@ -222,11 +222,9 @@ it("draws node blocks with their state and the VMs on them", async () => {
   expect(screen.queryByRole("list", { name: "Legend" })).toBeNull();
   const legend = await openLegend();
   expect(legend).toBeVisible();
-  // 마우스 조작은 늘 보이고, 키보드 안내는 범례 아래에서 펼친다
+  // 마우스 조작은 늘 보인다
   const mouse = screen.getByRole("list", { name: "Mouse actions" });
   expect(mouse).toHaveTextContent(/Double-click: open.*Drag a running VM.*Wheel: zoom/);
-  fireEvent.click(screen.getByText("Use the keyboard"));
-  expect(screen.getAllByText(/Press Tab to select a node/).at(-1)).toBeVisible();
   // 묶음(VM이 많은 노드)은 늘, 할당률 윗면은 부하 레이어를 끌 때만(화면 고도화 1 3일차)
   expect(legend).toHaveTextContent("Bundle: a busy node zoomed out");
   expect(legend).not.toHaveTextContent("top = memory allocated");
@@ -290,56 +288,21 @@ it("opens the node drawer with its VMs and node actions, then a VM drawer with M
   expect(await screen.findByRole("dialog", { name: "Migrate web" })).toBeVisible();
 });
 
-it("moves with the keyboard: arrows between nodes, ] into tiles, Enter opens, [ back, Shift+Enter detail", async () => {
-  mockCluster();
-  const { router } = renderPage(<ClusterMapPage />, { path: "/cluster/map" });
-  const map = await picture();
-  const n1 = await within(map).findByRole("button", { name: /^Node n1,/ });
-  n1.focus();
-  fireEvent.keyDown(n1, { key: "ArrowRight" });
-  await waitFor(() =>
-    expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Node n2,/),
-  );
-  expect(n1).toHaveAttribute("tabindex", "-1");
-  const n2 = document.activeElement as HTMLElement;
-  fireEvent.keyDown(n2, { key: "ArrowLeft" });
-  await waitFor(() => expect(document.activeElement).toBe(n1));
-  // `]`: 첫 VM 타일(이름 순 db) — 화면 초점은 노드에 남고 이름을 읽는다
-  const into = fireEvent.keyDown(n1, { key: "]" });
-  expect(into).toBe(false); // 막음(전역 `[`·`]`로 가지 않음)
-  expect(await screen.findByText(/^VM db, Failed, node n1/)).toBeInTheDocument();
-  fireEvent.keyDown(n1, { key: "ArrowRight" });
-  expect(
-    await screen.findByText(/^VM mig, Migrating, node n1, moving to n2 62%/),
-  ).toBeInTheDocument();
-  fireEvent.keyDown(n1, { key: "Enter" });
-  const sheet = await screen.findByRole("dialog");
-  expect(within(sheet).getByRole("heading", { name: "mig" })).toBeVisible();
-  fireEvent.keyDown(sheet, { key: "Escape" });
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  // 서랍을 닫으면 그 노드로 초점이 돌아온다
-  await waitFor(() => expect(document.activeElement).toBe(n1));
-  fireEvent.keyDown(n1, { key: "[" });
-  expect(await screen.findByText(/^Node n1, group a/, { selector: "p" })).toBeInTheDocument();
-  fireEvent.keyDown(n1, { key: "Enter", shiftKey: true });
-  await waitFor(() => expect(router.state.location.pathname).toBe("/nodes/n1"));
-});
-
-it("focuses the element named in ?focus=", async () => {
+it("moves to the element named in ?focus= and lights it until an empty area is clicked", async () => {
   mockCluster();
   renderPage(<ClusterMapPage />, { path: "/cluster/map", url: "/cluster/map?focus=vm:web" });
   const map = await picture();
   const n1 = await within(map).findByRole("button", { name: /^Node n1,/ });
-  await waitFor(() => expect(document.activeElement).toBe(n1));
-  expect(n1).toHaveAttribute("tabindex", "0");
-  // 서랍은 열지 않는다
+  const card = () => map.parentElement!.querySelector("[data-map-card]");
+  await waitFor(() => expect(card()).toHaveTextContent("web"));
+  // 화면 초점은 옮기지 않고 서랍도 열지 않는다
+  expect(document.activeElement).not.toBe(n1);
   expect(screen.queryByRole("dialog")).toBeNull();
-  fireEvent.keyDown(n1, { key: "Enter" });
-  const sheet = await screen.findByRole("dialog");
-  expect(within(sheet).getByRole("heading", { name: "web" })).toBeVisible();
+  fireEvent.click(map);
+  await waitFor(() => expect(card()).toBeNull());
 });
 
-it("unfolds a busy node's stopped VMs to focus one named in ?focus=", async () => {
+it("unfolds a busy node's stopped VMs to show one named in ?focus=", async () => {
   // n1에 VM 130대 더(반은 꺼짐) — 꺼진 VM은 띠 하나로 접혀 있다(리뷰 I11)
   const bulk = Array.from({ length: 130 }, (_, i) =>
     mapVm(100 + i, `bulk${String(i).padStart(3, "0")}`, A.id, i % 2 === 0 ? "stopped" : "running"),
@@ -347,13 +310,11 @@ it("unfolds a busy node's stopped VMs to focus one named in ?focus=", async () =
   mockCluster({ vms: [...VMS, ...bulk] });
   renderPage(<ClusterMapPage />, { path: "/cluster/map", url: "/cluster/map?focus=vm:bulk004" });
   const map = await picture();
-  const n1 = await within(map).findByRole("button", { name: /^Node n1,/ });
-  await waitFor(() => expect(document.activeElement).toBe(n1));
-  expect(within(map).getByText("65 stopped ▾")).toBeInTheDocument();
-  // 초점은 그 VM 칸 — Enter가 그 VM의 서랍을 연다
-  fireEvent.keyDown(n1, { key: "Enter" });
-  const sheet = await screen.findByRole("dialog");
-  expect(within(sheet).getByRole("heading", { name: "bulk004" })).toBeVisible();
+  expect(await within(map).findByText("65 stopped ▾")).toBeInTheDocument();
+  // 밝힌 것은 그 VM 칸이다(카드)
+  await waitFor(() =>
+    expect(map.parentElement!.querySelector("[data-map-card]")).toHaveTextContent("bulk004"),
+  );
 });
 
 it("switches to the list view and remembers the view, layers and grouping per user", async () => {
@@ -551,22 +512,23 @@ it("shows Apply to a folder operator who may migrate the VM in its folder", asyn
   expect(await within(sheet).findByRole("button", { name: "Apply" })).toBeVisible();
 });
 
-it("leaves Ctrl/⌘ with + - 0 to the browser's page zoom", async () => {
+it("has no keyboard control: nodes are out of the tab order and ignore keys", async () => {
   mockCluster();
   renderPage(<ClusterMapPage />, { path: "/cluster/map" });
   const map = await picture();
   const n1 = await within(map).findByRole("button", { name: /^Node n1,/ });
-  n1.focus();
-  for (const key of ["-", "+", "=", "0"]) {
-    expect(fireEvent.keyDown(n1, { key, ctrlKey: true })).toBe(true);
-    expect(fireEvent.keyDown(n1, { key, metaKey: true })).toBe(true);
+  expect(map.querySelector('[tabindex="0"]')).toBeNull();
+  const view = map.getAttribute("viewBox");
+  for (const key of ["ArrowRight", "]", "p", "m", "+", "-", "0", "Enter"]) {
+    expect(fireEvent.keyDown(n1, { key })).toBe(true);
   }
-  // 그냥 누르면 지도의 확대·축소·맞추기
-  expect(fireEvent.keyDown(n1, { key: "-" })).toBe(false);
-  expect(fireEvent.keyDown(n1, { key: "0" })).toBe(false);
+  expect(map.getAttribute("viewBox")).toBe(view);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await openLegend();
+  expect(screen.queryByText(/keyboard/i)).toBeNull();
 });
 
-it("reaches arrows without a mouse: the node drawer and the list view list them with Apply", async () => {
+it("lists the moves in the node drawer and the list view, with Apply", async () => {
   mockCluster();
   localStorage.setItem(`opl.${ADMIN.user}.clusterMap.layers`, "load,recommendations");
   const applied: string[] = [];
@@ -579,15 +541,9 @@ it("reaches arrows without a mouse: the node drawer and the list view list them 
   const user = userEvent.setup();
   const { container, queryClient } = renderPage(<ClusterMapPage />, { path: "/cluster/map" });
   const map = await picture();
-  // 그림: n2에 초점 → Enter → 노드 서랍의 "마이그레이션과 추천" → 추천 서랍 → 적용
-  const n1 = await within(map).findByRole("button", { name: /^Node n1,/ });
-  n1.focus();
-  fireEvent.keyDown(n1, { key: "ArrowRight" });
-  await waitFor(() =>
-    expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Node n2,/),
-  );
-  const n2 = document.activeElement as HTMLElement;
-  fireEvent.keyDown(n2, { key: "Enter" });
+  // 그림: n2 누르기 → 노드 서랍의 "마이그레이션과 추천" → 추천 서랍 → 적용
+  const n2 = await within(map).findByRole("button", { name: /^Node n2,/ });
+  fireEvent.click(n2);
   const sheet = await screen.findByRole("dialog");
   expect(
     within(sheet).getByRole("heading", { name: "Migrations and recommendations" }),
@@ -680,45 +636,6 @@ it("does not list recommendations in the list view while their layer is off", as
   expect(within(list).queryByRole("button", { name: /^Recommended:/ })).toBeNull();
 });
 
-it("returns focus to the right node after Shift+Enter on a +N hidden tile", async () => {
-  mockCluster({ limited: true });
-  renderPage(<ClusterMapPage />, { path: "/cluster/map" });
-  const map = await picture();
-  const n1 = await within(map).findByRole("button", { name: /^Node n1,/ });
-  // 먼저 n1의 서랍을 열고 닫는다(돌려줄 초점이 n1로 남음)
-  n1.focus();
-  fireEvent.keyDown(n1, { key: "Enter" });
-  fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Escape" });
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  await waitFor(() => expect(document.activeElement).toBe(n1));
-  fireEvent.keyDown(n1, { key: "ArrowRight" });
-  await waitFor(() =>
-    expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Node n2,/),
-  );
-  const n2 = document.activeElement as HTMLElement;
-  fireEvent.keyDown(n2, { key: "]" });
-  fireEvent.keyDown(n2, { key: "End" });
-  expect((await screen.findAllByText("1 VM on n2 you can't see")).length).toBeGreaterThan(0);
-  fireEvent.keyDown(n2, { key: "Enter", shiftKey: true });
-  const sheet = await screen.findByRole("dialog", { name: "VMs on n2" });
-  fireEvent.keyDown(sheet, { key: "Escape" });
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  await waitFor(() => expect(document.activeElement).toBe(n2));
-});
-
-it("outlines the Not placed tray when it has focus", async () => {
-  mockCluster();
-  renderPage(<ClusterMapPage />, { path: "/cluster/map" });
-  const map = await picture();
-  const n1 = await within(map).findByRole("button", { name: /^Node n1,/ });
-  n1.focus();
-  fireEvent.keyDown(n1, { key: "End" });
-  const tray = within(map).getByRole("button", { name: "Not placed, 1 VM" });
-  await waitFor(() => expect(document.activeElement).toBe(tray));
-  const outline = map.querySelector('path[pointer-events="none"]');
-  expect(outline?.getAttribute("d")).not.toBe("");
-});
-
 it("drops a remembered label grouping or group that no longer exists", async () => {
   mockCluster();
   localStorage.setItem(`opl.${ADMIN.user}.clusterMap.group`, "label:gone");
@@ -775,31 +692,6 @@ it("drops stale load when a later /placement read fails", async () => {
   ).toBeVisible();
 });
 
-it("keeps [ for the map while it has focus and for the sidebar elsewhere", async () => {
-  mockCluster();
-  renderPage(
-    <>
-      <AppLayout />
-      <ClusterMapPage />
-    </>,
-    { path: "*", url: "/cluster/map" },
-  );
-  const map = await picture();
-  // jsdom은 좁은 화면이라 레일(접힘)로 시작한다
-  expect(await screen.findByRole("button", { name: "Expand sidebar" })).toBeInTheDocument();
-  // 그림 밖: 전역 `[`가 사이드바를 펴고 접는다
-  fireEvent.keyDown(document.body, { key: "[" });
-  expect(await screen.findByRole("button", { name: "Collapse sidebar" })).toBeInTheDocument();
-  // 그림의 노드에 초점: `[`는 그림이 받는다(사이드바 그대로)
-  const n1 = await within(map).findByRole("button", { name: /^Node n1,/ });
-  n1.focus();
-  fireEvent.keyDown(n1, { key: "]" });
-  fireEvent.keyDown(n1, { key: "[" });
-  expect(await screen.findByText(/^Node n1, group a/, { selector: "p" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Expand sidebar" })).toBeNull();
-});
-
 it("reads the physical topology only with the network layer on", async () => {
   mockCluster();
   const { unmount } = renderPage(<ClusterMapPage />, { path: "/cluster/map" });
@@ -824,35 +716,21 @@ it("reads the physical topology only with the network layer on", async () => {
   expect(await openLegend()).toHaveTextContent("Rail vmbr0 · lan, v100 (VLAN 100)");
 });
 
-it("focuses the port named in ?focus=port: and opens its sheet with the impact", async () => {
+it("lights the port named in ?focus=port: with the impact", async () => {
   mockCluster();
   renderPage(<ClusterMapPage />, {
     path: "/cluster/map",
     url: "/cluster/map?focus=port:n1/eno1",
   });
   const map = await picture();
-  const n1 = await within(map).findByRole("button", { name: /^Node n1,/ });
+  await within(map).findByRole("button", { name: /^Node n1,/ });
   // 네트워크 레이어를 (기억하지 않고) 켜고 물리 관계가 온 뒤 그 포트로
-  await waitFor(() => expect(document.activeElement).toBe(n1));
   const card = await screen.findByText("Port eno1 on n1");
   expect(card.closest("[data-map-card]")).toHaveTextContent(
     "Affected: no redundancy for networks 2, VMs 3",
   );
   expect(pref("layers")).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
-  fireEvent.keyDown(n1, { key: "Enter" });
-  const sheet = await screen.findByRole("dialog", { name: "Port eno1 on n1" });
-  expect(within(sheet).getByText("Switch: sw1 · Gi1/0/1")).toBeVisible();
-  expect(within(sheet).getByText("Bridges: vmbr0")).toBeVisible();
-  expect(within(sheet).getByText("lan, v100")).toBeVisible();
-  // 다음 포트 eno2는 LLDP가 없다 — lldpd 안내
-  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  await waitFor(() => expect(document.activeElement).toBe(n1));
-  fireEvent.keyDown(n1, { key: "ArrowRight" });
-  fireEvent.keyDown(n1, { key: "Enter" });
-  const next = await screen.findByRole("dialog", { name: "Port eno2 on n1" });
-  expect(within(next).getByText("Install lldpd to see the switch port.")).toBeVisible();
 });
 
 it("shows the picture for a port even when the list was the saved view", async () => {
@@ -913,16 +791,16 @@ describe("home variant", () => {
         .map((li) => li.textContent),
     ).toEqual([
       "Block = node (top: load, left: memory, right: CPU)",
-      "Small tile = VM",
+      "Small block on a node = VM",
       "Load under 70%",
       "Load 70–90%",
       "Load 90% or more",
       "Maintenance",
       "Offline",
     ]);
-    // 이 화면에서 되는 마우스 조작만 적는다: 휠은 Ctrl과 함께, 두 번 누르기는 큰 맵에서만
+    // 이 화면에서 되는 마우스 조작만 적는다: 휠은 Ctrl(맥은 ⌘)과 함께, 두 번 누르기는 큰 맵에서만
     const mouse = screen.getByRole("list", { name: "Mouse actions" });
-    expect(mouse).toHaveTextContent(/Click: details.*Ctrl \+ wheel: zoom/);
+    expect(mouse).toHaveTextContent(/Click: details.*(Ctrl|⌘) \+ wheel: zoom/);
     expect(mouse).not.toHaveTextContent("Double-click");
     // 도구 띠는 보기 설정 단추 하나로 접힘
     expect(screen.queryByLabelText("Group by")).toBeNull();
@@ -931,17 +809,6 @@ describe("home variant", () => {
     const n1 = within(map).getByRole("button", { name: /^Node n1,/ });
     fireEvent.click(n1);
     expect(onSelect).toHaveBeenLastCalledWith({ kind: "node", id: A.id });
-    act(() => n1.focus());
-    fireEvent.keyDown(n1, { key: "p" });
-    fireEvent.keyDown(n1, { key: "Enter" });
-    expect(onSelect).toHaveBeenLastCalledWith({ kind: "port", node: A.id, port: "eno1" });
-    fireEvent.keyDown(n1, { key: "ArrowDown" });
-    fireEvent.keyDown(n1, { key: "Enter" });
-    expect(onSelect).toHaveBeenLastCalledWith({ kind: "rail", id: "vmbr0" });
-    fireEvent.keyDown(n1, { key: "Escape" });
-    fireEvent.keyDown(n1, { key: "]" });
-    fireEvent.keyDown(n1, { key: "Enter" });
-    expect(onSelect).toHaveBeenLastCalledWith({ kind: "vm", id: vmId(2) });
     // 빈 곳을 누르면 고른 것을 푼다
     fireEvent.click(map);
     expect(onSelect).toHaveBeenLastCalledWith(null);
@@ -1000,7 +867,7 @@ describe("home variant", () => {
   });
 });
 
-it("works inside the home's wide drawer: Esc steps out of tiles and inner drawers before it closes the map", async () => {
+it("works inside the home's wide drawer: Esc closes an inner drawer before it closes the map", async () => {
   mockCluster();
   const closed = vi.fn();
   renderPage(<MapDrawer onClose={closed} />, { path: "/" });
@@ -1010,21 +877,14 @@ it("works inside the home's wide drawer: Esc steps out of tiles and inner drawer
   const map = await picture();
   expect(drawer).toContainElement(map);
   const n1 = await within(map).findByRole("button", { name: /^Node n1,/ });
-  n1.focus();
-  // 타일 단계의 Esc는 그림이 받아 노드로 나온다 — 큰 맵 서랍은 그대로
-  fireEvent.keyDown(n1, { key: "]" });
-  expect(await screen.findByText(/^VM db, Failed, node n1/)).toBeInTheDocument();
-  fireEvent.keyDown(n1, { key: "Escape" });
-  expect(await screen.findByText(/^Node n1, group a/, { selector: "p" })).toBeInTheDocument();
-  expect(closed).not.toHaveBeenCalled();
   // 안쪽 미리 보기 서랍: Esc는 그것만 닫고 초점을 노드에 돌려준다
-  fireEvent.keyDown(n1, { key: "Enter" });
+  fireEvent.click(n1);
   const inner = await screen.findByRole("dialog", { name: "n1" });
   fireEvent.keyDown(inner, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "n1" })).toBeNull());
   await waitFor(() => expect(document.activeElement).toBe(n1));
   expect(closed).not.toHaveBeenCalled();
-  // 노드 단계의 Esc는 큰 맵 서랍을 닫는다
+  // 그다음 Esc는 큰 맵 서랍을 닫는다
   fireEvent.keyDown(n1, { key: "Escape" });
   expect(closed).toHaveBeenCalledTimes(1);
 });

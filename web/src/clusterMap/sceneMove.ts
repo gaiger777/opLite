@@ -1,8 +1,7 @@
-// 지도 끌어 옮기기의 그림 몫(계획 71 §10): 놓을 수 있음 밝히기, 가장자리 보기 옮기기, 키보드 옮기기 모드(`m`). 끌기가
+// 지도 끌어 옮기기의 그림 몫(계획 71 §10): 놓을 수 있음 밝히기, 가장자리 보기 옮기기. 끌기가
 // 있을 때만 쓰므로 서랍 조각과 함께 받는다(`dragLogic.scene` — 지도 조각 예산). 오기 전에는 끌기가 없다.
 import type { TFunction } from "i18next";
 
-import type { Focus, NavKey } from "@/clusterMap/keys";
 import type { MapScene as Scene } from "@/clusterMap/layout";
 import { scrollStep } from "@/dnd/autoscroll";
 import type { DndApi } from "@/dnd/DndProvider";
@@ -23,7 +22,7 @@ function dropLevels(
   scene: Scene,
   dnd: DndApi,
   held: Item,
-  origin: string | undefined,
+  origin: string | null,
 ): [string, Level][] {
   return scene.nodes
     .filter((n) => n.kind !== "unplaced" && n.key !== origin)
@@ -102,27 +101,14 @@ function edgeScroll(
   };
 }
 
-/** 키보드 옮기기가 그림에서 쓰는 것 */
-interface MoveCtx {
-  scene: Scene;
-  dnd: DndApi;
-  t: TFunction;
-  /** 노드 열쇠 → 메모리 여유 글 */
-  free(nodeKey: string): string | null;
-  over: string | null;
-  origin: { node: string; tile: Focus } | null;
-  setFocus(f: Focus): void;
-  moveTo(next: Focus, dom: boolean, quiet: boolean): void;
-  /** 화살표·Home·End의 이웃 노드(`keys` — 지도 조각에 있으니 여기서 다시 가져오지 않는다) */
-  isNavKey(key: string): key is NavKey;
-  neighbor(scene: Scene, from: Focus | null, key: NavKey): Focus | null;
-  /** 들기 시작(원래 노드 기억) */
-  hold(item: Item, tile: { key: string; node: string }): void;
-}
-
-/** 노드 위에서 읽을 말: 놓을 수 있음·경고·까닭, 놓을 수 있으면 메모리 여유 */
+/** 포인터 아래 노드의 글: 놓을 수 있음·경고·까닭, 놓을 수 있으면 메모리 여유 */
 function overText(
-  { scene, dnd, t, free }: Pick<MoveCtx, "scene" | "dnd" | "t" | "free">,
+  {
+    scene,
+    dnd,
+    t,
+    free,
+  }: { scene: Scene; dnd: DndApi; t: TFunction; free(nodeKey: string): string | null },
   item: Item,
   key: string,
 ): string {
@@ -141,66 +127,5 @@ function overText(
   return room ? `${text} ${room}` : text;
 }
 
-/** 옮기기 모드의 키(§10.3): 화살표·Home·End로 노드, Enter·Space로 놓기, Esc로 취소, Tab은 취소하고 나감 */
-function onMoveKey(ctx: MoveCtx, e: React.KeyboardEvent<SVGGElement>, item: Item) {
-  const { dnd, over, origin } = ctx;
-  const at = over ?? origin?.node ?? null;
-  const back = () => {
-    if (origin) {
-      ctx.setFocus(origin.tile);
-    }
-  };
-  if (e.key === "Escape") {
-    e.preventDefault();
-    e.stopPropagation();
-    dnd.send({ type: "cancel" });
-    back();
-  } else if (e.key === "Tab") {
-    dnd.send({ type: "cancel" });
-    back();
-  } else if ((e.key === "Enter" || e.key === " ") && at) {
-    e.preventDefault();
-    e.stopPropagation();
-    dnd.send({ type: "drop", slot: at });
-  } else if (at && ctx.isNavKey(e.key) && e.key !== "[" && e.key !== "]") {
-    e.preventDefault();
-    e.stopPropagation();
-    const next = ctx.neighbor(ctx.scene, { kind: "node", key: at }, e.key);
-    if (next?.kind === "node" && next.key !== "unplaced") {
-      ctx.moveTo(next, true, true);
-      dnd.send({ type: "over", slot: next.key });
-      dnd.announce(overText(ctx, item, next.key));
-    }
-  }
-}
-
-/** `m`(VM 타일 단계): 옮기기 모드. 끌 수 없는 VM이면 까닭만 읽는다. */
-function startMove(
-  ctx: MoveCtx,
-  tile: Focus & { kind: "tile" },
-  it: Item | string | null,
-): boolean {
-  const { dnd, t, scene } = ctx;
-  if (it === null) {
-    return false;
-  }
-  if (typeof it === "string") {
-    dnd.announce(it);
-    return true;
-  }
-  ctx.hold(it, tile);
-  dnd.send({ type: "pick", item: it, key: true });
-  ctx.setFocus({ kind: "node", key: tile.node });
-  const count = scene.nodes.filter(
-    (n) => n.kind !== "unplaced" && dnd.verdict(it, n.key).ok,
-  ).length;
-  dnd.announce(
-    count > 0
-      ? t("clusterMap.drag.start", { vm: it.label, count })
-      : t("clusterMap.drag.none", { vm: it.label }),
-  );
-  return true;
-}
-
-export const sceneMove = { dropLevels, dragStyle, edgeScroll, onMoveKey, overText, startMove };
+export const sceneMove = { dropLevels, dragStyle, edgeScroll, overText };
 export type SceneMove = typeof sceneMove;

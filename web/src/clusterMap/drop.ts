@@ -97,24 +97,7 @@ export function toVerdict(c: DropCheck): Verdict {
   return c.level === "blocked" ? { ok: false, reason: c.reason } : { ok: true, warn: c.reason };
 }
 
-/**
- * 이 VM을 끌 수 있는지(설계 §10.1): 켜져 있고 지금 옮길 수 있으며(`availability`) 사용자가 `vm.migrate`를 가짐. 아니면
- * `m`이 읽을 까닭 키.
- */
-export function dragBlock(
-  vm: Vm,
-  tasks: readonly Task[],
-  mayMigrate: boolean,
-): { key: string; values?: Record<string, string> } | null {
-  if (vm.status.phase === "stopped") {
-    return { key: "clusterMap.drag.stopped" };
-  }
-  if (!mayMigrate) {
-    return { key: "clusterMap.drag.denied", values: { vm: vm.name } };
-  }
-  const able = availability(vm, "migrate", tasks);
-  if (!able.ok) {
-    return { key: able.reason };
-  }
-  return vm.status.phase === "running" ? null : { key: "vms.reason.busy" };
+/** 이 VM을 끌 수 있는지(설계 §10.1): 켜져 있고 지금 옮길 수 있으며(`availability`) 사용자가 `vm.migrate`를 가짐 */
+export function canDrag(vm: Vm, tasks: readonly Task[], mayMigrate: boolean): boolean {
+  return mayMigrate && vm.status.phase === "running" && availability(vm, "migrate", tasks).ok;
 }

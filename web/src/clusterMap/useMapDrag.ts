@@ -84,15 +84,10 @@ export function useMapDrag(
   const drag: MapDrag | null = logic && {
     item(tileKey) {
       const vm = tileKey.startsWith("vm:") ? vmOf(tileKey.slice(3)) : undefined;
-      if (!vm) {
-        return null;
-      }
-      const block = logic.dragBlock(
-        vm,
-        tasks.get(vm.id) ?? [],
-        perms.has("vm.migrate", objectTarget("vm", vm)),
-      );
-      return block ? t(block.key, block.values) : { id: vm.id, label: vm.name };
+      return vm &&
+        logic.canDrag(vm, tasks.get(vm.id) ?? [], perms.has("vm.migrate", objectTarget("vm", vm)))
+        ? { id: vm.id, label: vm.name }
+        : null;
     },
     free(nodeKey) {
       const node = nodeOf(nodeKey);
