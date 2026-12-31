@@ -25,12 +25,14 @@ use orbivisor_types::ai::{
     AiProposalKind, AiProposalRequest, AiProposalState, AiProposalView, AiWarning,
 };
 use orbivisor_types::manifest::ManifestKind;
+use orbivisor_types::remediation::RemediationAction;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tower::ServiceExt;
 use uuid::Uuid;
 
+use super::Locked;
 use super::evidence::encode;
 use super::redact::truncate_chars;
 use super::tools::dispatch::{AiCallTag, Api, Failure, Reply};
@@ -187,6 +189,67 @@ pub trait ProposalSink: Send + Sync {
 
     /// 제안을 두고(화면에 `proposal` 이벤트) 그 보기를 돌려준다. 그사이 자리가 찼으면 오류 글.
     fn add(&self, turn: u32, draft: Draft) -> Result<AiProposalView, String>;
+}
+
+/// 경보 조사(계획 204)가 낸 제안을 받는 자리. 대화의 카드로 두지 않는다 — 조치 제안에서 따로 승인받는다. 여러 번 내면 마지막
+/// 것이 남는다.
+#[derive(Clone)]
+pub(crate) struct DraftSlot {
+    draft: Arc<std::sync::Mutex<Option<Draft>>>,
+    allowed: std::collections::BTreeSet<RemediationAction>,
+}
+
+impl DraftSlot {
+    pub(crate) fn new(allowed: std::collections::BTreeSet<RemediationAction>) -> Self {
+        Self {
+            draft: Arc::default(),
+            allowed,
+        }
+    }
+
+    pub(crate) fn take(&self) -> Option<Draft> {
+        self.draft.locked().take()
+    }
+}
+
+impl ProposalSink for DraftSlot {
+    fn room(&self) -> bool {
+        true
+    }
+
+    fn add(&self, _turn: u32, draft: Draft) -> Result<AiProposalView, String> {
+        let action = RemediationAction::of(draft.kind, draft.action.as_deref());
+        if !action.is_some_and(|a| self.allowed.contains(&a)) {
+            return Err(
+                "this policy does not allow that action; propose an allowed one or none".into(),
+            );
+        }
+        if draft.blocked {
+            let code = draft.preview["error"]["code"].as_str().unwrap_or("blocked");
+            return Err(format!(
+                "the server preview is blocked ({code}), so nobody could approve it; propose something else or nothing"
+            ));
+        }
+        let view = AiProposalView {
+            id: "investigation".into(),
+            conversation: Uuid::nil(),
+            kind: draft.kind,
+            state: AiProposalState::Pending,
+            request: draft.request.clone(),
+            target: draft.target.clone(),
+            action: draft.action.clone(),
+            resource: None,
+            preview: draft.preview.clone(),
+            blocked: false,
+            preview_hash: draft.preview_hash.clone(),
+            warnings: Vec::new(),
+            created: 0,
+            expires: 0,
+            result: None,
+        };
+        *self.draft.locked() = Some(draft);
+        Ok(view)
+    }
 }
 
 /// 제안 id: `p-<대화 id 32자>-<번호>`. 대화 id가 들어 있어 어느 노드에 온 요청이든 집 노드를 찾는다.
@@ -1329,6 +1392,134 @@ fn stale(fresh: &AiProposalView, message: &str) -> ApiError {
     e
 }
 
+/// 저장된 요청을 `principal`로 다시 본다: 제안이 만들 수 있는 꼴인가 → 지금 권한 → 미리 보기 → 비밀·부팅 코드 칸. 아무것도
+/// 바꾸지 않는다. 조치 제안(계획 204)도 이 길로 미리 보기를 계산한다.
+pub(crate) async fn recheck(
+    state: &AppState,
+    principal: &Principal,
+    ip: IpAddr,
+    kind: AiProposalKind,
+    request: &AiProposalRequest,
+    tag: AiCallTag,
+) -> Result<Previewed, ApiError> {
+    use orbivisor_types::ai::AiToolStatus;
+    // 제안이 만들 수 없는 꼴이면(저장된 것이 손대어졌다) 미리 보기도 실행도 하지 않는다.
+    validate_request(kind, request)
+        .map_err(|failure| ApiError::conflict("proposal_invalid", failure.message))?;
+    // 제안한 뒤 권한을 잃었으면 여기서 REST와 같은 거절이다.
+    may(state, principal, request)?;
+    let router = ready_router(state)?;
+    let api = Api::new(&router, principal.clone(), ip, tag);
+    tokio::time::timeout(APPROVE_PREVIEW_TIMEOUT, preview(&api, kind, request))
+        .await
+        .unwrap_or_else(|_| Err(Failure::input("the preview took too long; try again")))
+        .and_then(|again| check_plan_secrets(&again.preview).map(|()| again))
+        .map_err(|failure| match failure.status {
+            AiToolStatus::Forbidden => ApiError::forbidden(),
+            AiToolStatus::NotFound => ApiError::not_found(
+                "the object this proposal changes was not found, or you may not see it",
+            ),
+            _ => ApiError::conflict("proposal_preview_failed", failure.message),
+        })
+}
+
+/// `principal`이 저장된 요청의 경로를 부를 권한이 있는가
+pub(crate) fn may(
+    state: &AppState,
+    principal: &Principal,
+    request: &AiProposalRequest,
+) -> Result<(), ApiError> {
+    let template = [APPLY, RESTORE, VM_ACTION, VM_MIGRATE, NODE_DRAIN]
+        .into_iter()
+        .find(|t| params(t, &request.path).is_some())
+        .ok_or_else(|| ApiError::internal("proposal with an unknown route"))?;
+    let key = params(template, &request.path)
+        .and_then(|p| p.into_iter().next())
+        .unwrap_or_default();
+    check_route(state, principal, &Route { template, key })
+}
+
+fn ready_router(state: &AppState) -> Result<axum::Router, ApiError> {
+    state.ai.router().ok_or_else(|| {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "node_unreachable",
+            "the assistant is not ready on this node",
+        )
+    })
+}
+
+/// 저장된 요청을 승인한 사람의 주체로 보통 API에 보낼 요청. 허용 표(미리 보기)의 길이 아니다 — 사람의 승인만 여기에 온다.
+pub(crate) fn apply_request(
+    principal: &Principal,
+    ip: IpAddr,
+    id: &str,
+    reason: String,
+    request: &AiProposalRequest,
+) -> Result<Request<Body>, ApiError> {
+    let mut uri = format!("/api/v1{}", request.path);
+    if let Some(query) = &request.query {
+        uri.push('?');
+        uri.push_str(query);
+    }
+    Request::builder()
+        .method(Method::POST)
+        .uri(&uri)
+        .header(crate::audit::CLIENT_HEADER, "assistant")
+        .header(crate::audit::REASON_HEADER, reason)
+        .header(header::CONTENT_TYPE, "application/json")
+        .extension(principal.clone())
+        .extension(ApprovalTag {
+            proposal: id.to_string(),
+        })
+        .extension(ClientIp(ip))
+        .body(match &request.body {
+            Some(body) => Body::from(body.to_string()),
+            None => Body::empty(),
+        })
+        .map_err(ApiError::internal)
+}
+
+/// 요청을 보내고 (적용됐나, 결과)를 돌려준다. 결과는 상태 코드와 Task id 또는 오류 코드·설명이다.
+pub(crate) async fn send(state: &AppState, request: Request<Body>) -> (bool, Value) {
+    let router = match ready_router(state) {
+        Ok(router) => router,
+        Err(e) => {
+            let result =
+                json!({ "status": e.status.as_u16(), "code": e.code, "message": e.message });
+            return (false, result);
+        }
+    };
+    // 라우터의 오류는 `Infallible`이다.
+    let Ok(response) = router.oneshot(request).await;
+    let status = response.status();
+    let body: Value = match axum::body::to_bytes(response.into_body(), MAX_RESULT_BYTES).await {
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        Err(_) => Value::Null,
+    };
+    let applied = status.is_success();
+    let mut result = json!({ "status": status.as_u16() });
+    if applied {
+        // Task를 돌려주는 끝점(전원·이동·비우기)은 몸이 Task이고, 적용·되돌리기는 `task` 칸이다.
+        let task = body["task"]["id"].as_str().or_else(|| {
+            body["spec"]["op"]
+                .is_object()
+                .then(|| body["id"].as_str())
+                .flatten()
+        });
+        if let Some(task) = task {
+            result["task"] = json!(task);
+        }
+    } else {
+        result["code"] = json!(body["code"].as_str().unwrap_or("error"));
+        result["message"] = json!(truncate_chars(
+            body["message"].as_str().unwrap_or_default(),
+            MAX_MESSAGE_CHARS
+        ));
+    }
+    (applied, result)
+}
+
 /// 승인(§6.4): 집 노드에서 제안을 잡고(사람이 본 카드의 지문 `shown`이 지금 제안의 것과 같아야 한다 — 다르면 409
 /// `proposal_stale`과 지금 카드) → 저장된 요청이 제안이 만들 수 있는 꼴인지 다시 보고 → 지금 권한을 다시 보고 → 승인한
 /// 사람의 주체로 미리 보기를 다시 돌려 지문을 견주고(다르면 409 `proposal_stale` + 새 미리 보기) → 막힌 제안이면 400 →
@@ -1378,53 +1569,14 @@ pub(crate) async fn approve(
     if view.kind == AiProposalKind::CreateDraft {
         return Err(release(not_approvable()).await);
     }
-    // 저장된 요청을 다시 본다: 제안이 만들 수 없는 꼴이면(파일이 손대어졌다) 미리 보기도 실행도 하지 않는다.
-    if let Err(failure) = validate_request(view.kind, &view.request) {
-        tracing::error!(proposal = id, why = %failure.message, "a stored proposal is not a valid proposal request");
-        return Err(release(ApiError::conflict("proposal_invalid", failure.message)).await);
-    }
-    let Some(template) = [APPLY, RESTORE, VM_ACTION, VM_MIGRATE, NODE_DRAIN]
-        .into_iter()
-        .find(|t| params(t, &view.request.path).is_some())
-    else {
-        return Err(release(ApiError::internal("proposal with an unknown route")).await);
-    };
-    let key = params(template, &view.request.path)
-        .and_then(|p| p.into_iter().next())
-        .unwrap_or_default();
-    let route = Route { template, key };
-    // 제안한 뒤 권한을 잃었으면 여기서 REST와 같은 거절이다.
-    if let Err(e) = check_route(state, principal, &route) {
-        return Err(release(e).await);
-    }
-    let Some(router) = state.ai.router() else {
-        return Err(release(ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "node_unreachable",
-            "the assistant is not ready on this node",
-        ))
-        .await);
-    };
+    // 저장된 요청을 지금 이 사람의 권한으로 다시 본다.
     let tag = AiCallTag::new(view.conversation, 0, "approve");
-    let api = Api::new(&router, principal.clone(), ip, tag);
-    let previewed = tokio::time::timeout(
-        APPROVE_PREVIEW_TIMEOUT,
-        preview(&api, view.kind, &view.request),
-    )
-    .await
-    .unwrap_or_else(|_| Err(Failure::input("the preview took too long; try again")))
-    .and_then(|again| check_plan_secrets(&again.preview).map(|()| again));
-    let again = match previewed {
+    let again = match recheck(state, principal, ip, view.kind, &view.request, tag).await {
         Ok(again) => again,
-        Err(failure) => {
-            use orbivisor_types::ai::AiToolStatus;
-            let e = match failure.status {
-                AiToolStatus::Forbidden => ApiError::forbidden(),
-                AiToolStatus::NotFound => ApiError::not_found(
-                    "the object this proposal changes was not found, or you may not see it",
-                ),
-                _ => ApiError::conflict("proposal_preview_failed", failure.message),
-            };
+        Err(e) => {
+            if e.code == "proposal_invalid" {
+                tracing::error!(proposal = id, why = %e.message, "a stored proposal is not a valid proposal request");
+            }
             return Err(release(e).await);
         }
     };
@@ -1462,30 +1614,9 @@ pub(crate) async fn approve(
         .await);
     }
 
-    // 저장된 요청을 승인한 사람의 주체로 보통 API에 보낸다. 허용 표(미리 보기)의 길이 아니다 — 사람의 승인만 여기에 온다.
-    let mut uri = format!("/api/v1{}", view.request.path);
-    if let Some(query) = &view.request.query {
-        uri.push('?');
-        uri.push_str(query);
-    }
-    let request = Request::builder()
-        .method(Method::POST)
-        .uri(&uri)
-        .header(crate::audit::CLIENT_HEADER, "assistant")
-        .header(crate::audit::REASON_HEADER, reason(id))
-        .header(header::CONTENT_TYPE, "application/json")
-        .extension(principal.clone())
-        .extension(ApprovalTag {
-            proposal: id.to_string(),
-        })
-        .extension(ClientIp(ip))
-        .body(match &view.request.body {
-            Some(body) => Body::from(body.to_string()),
-            None => Body::empty(),
-        });
-    let request = match request {
+    let request = match apply_request(principal, ip, id, reason(id), &view.request) {
         Ok(request) => request,
-        Err(e) => return Err(release(ApiError::internal(e)).await),
+        Err(e) => return Err(release(e).await),
     };
     // 적용 직전에 집 노드에 적는다(파일에 남는다). 잡은 시간이 지나 다른 승인이 잡았으면 여기서 거절된다 — 그리고 이
     // 뒤로는 무슨 일이 있어도(집 노드가 다시 떠도) 이 제안이 다시 적용되지 않는다.
@@ -1506,33 +1637,7 @@ pub(crate) async fn approve(
             tracing::warn!(proposal = id, error = %e.message, "cannot refresh the claim of a proposal being applied");
         }
     };
-    // 라우터의 오류는 `Infallible`이다.
-    let Ok(response) = refreshing(router.oneshot(request), CLAIM_TTL / 3, refresh).await;
-    let status = response.status();
-    let body: Value = match axum::body::to_bytes(response.into_body(), MAX_RESULT_BYTES).await {
-        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-        Err(_) => Value::Null,
-    };
-    let applied = status.is_success();
-    let mut result = json!({ "status": status.as_u16() });
-    if applied {
-        // Task를 돌려주는 끝점(전원·이동·비우기)은 몸이 Task이고, 적용·되돌리기는 `task` 칸이다.
-        let task = body["task"]["id"].as_str().or_else(|| {
-            body["spec"]["op"]
-                .is_object()
-                .then(|| body["id"].as_str())
-                .flatten()
-        });
-        if let Some(task) = task {
-            result["task"] = json!(task);
-        }
-    } else {
-        result["code"] = json!(body["code"].as_str().unwrap_or("error"));
-        result["message"] = json!(truncate_chars(
-            body["message"].as_str().unwrap_or_default(),
-            MAX_MESSAGE_CHARS
-        ));
-    }
+    let (applied, result) = refreshing(send(state, request), CLAIM_TTL / 3, refresh).await;
     let act = AiProposalAct::Finish {
         claim,
         applied,

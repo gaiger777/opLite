@@ -167,6 +167,8 @@ enum Credential {
     /// 다른 노드가 넘긴 세션: 쿠키 값의 SHA-256(Raft 세션의 이름) — 쿠키 값은 받은 노드를 떠나지 않는다.
     SessionHash(String),
     Token(Uuid),
+    /// 경보 조사(계획 204): 사람의 요청이 아니라 켜진 조치 정책이 차례를 시작했다.
+    Policy(Uuid),
 }
 
 /// 질문한 사람: 도구 호출마다 이 자격 증명이 아직 살아 있는지 보고 주체를 다시 푼다.
@@ -183,6 +185,7 @@ impl std::fmt::Debug for Caller {
         let credential = match &self.credential {
             Credential::Session(_) | Credential::SessionHash(_) => "session".to_string(),
             Credential::Token(id) => format!("token {id}"),
+            Credential::Policy(id) => format!("remediation policy {id}"),
         };
         f.debug_struct("Caller")
             .field("user", &self.user)
@@ -225,6 +228,15 @@ impl Caller {
         }
     }
 
+    /// 조치 정책(계획 204)이 조사 계정 `user`로 시작한 차례
+    pub(crate) fn policy(user: Uuid, policy: Uuid) -> Self {
+        Self {
+            user,
+            credential: Credential::Policy(policy),
+            ip: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+        }
+    }
+
     /// 세션 쿠키로 시작한 차례
     pub fn session(user: Uuid, cookie: impl Into<String>, ip: IpAddr) -> Self {
         Self {
@@ -261,6 +273,8 @@ impl Caller {
             Credential::Session(cookie) => (Some(crate::auth::sha256_hex(cookie)), None),
             Credential::SessionHash(hash) => (Some(hash.clone()), None),
             Credential::Token(id) => (None, Some(*id)),
+            // 조사는 맡은 노드에서만 돈다. 넘겨도 받는 쪽이 자격 증명 없는 질문으로 거절한다.
+            Credential::Policy(_) => (None, None),
         };
         orbivisor_peer::AiAsker {
             user: self.user,
@@ -315,6 +329,13 @@ impl AppState {
                     })
                     .ok_or_else(ApiError::unauthorized)?;
                 principal.token = Some(token.id);
+            }
+            // 정책을 끄거나 지우거나 계정을 바꾸면 돌던 조사도 다음 도구 호출에서 멈춘다.
+            Credential::Policy(id) => {
+                self.cluster
+                    .get::<orbivisor_types::remediation::RemediationPolicySpec>(*id)?
+                    .filter(|p| p.spec.enabled && p.spec.account == caller.user)
+                    .ok_or_else(ApiError::unauthorized)?;
             }
         }
         Ok(principal)

@@ -30,6 +30,7 @@ use super::mcp_client;
 use super::prompt::{
     EXTERNAL_PROMPT, GROUNDING_NUDGE, LIMIT_NOTE, SYSTEM_PROMPT, is_greeting, user_text,
 };
+use super::proposal::{DraftSlot, ProposalSink};
 use super::redact::{StreamRestorer, mask_secrets, truncate_chars};
 use super::service::{AiService, Conversation, ConversationProposals, is_admin};
 use super::store;
@@ -56,6 +57,8 @@ pub struct TurnInput {
     pub settings: AiAssistantSpec,
     /// 대화의 첫 차례
     pub first: bool,
+    /// 경보 조사(계획 204)면 제안은 대화가 아니라 여기로 간다.
+    pub(crate) draft: Option<DraftSlot>,
     /// 이 차례가 사용량에 더한 토큰(차례가 도중에 끊겨도 끝 감사 줄에 적는다)
     pub charged: Arc<AtomicU64>,
 }
@@ -543,9 +546,13 @@ async fn run_one(
     if external.names.contains(&call.name) {
         return run_external(conversation, input, external, call, args, turn_bytes).await;
     }
-    let proposals = ConversationProposals {
+    let cards = ConversationProposals {
         conversation,
         ttl: state.ai.proposal_ttl(),
+    };
+    let proposals: &dyn ProposalSink = match &input.draft {
+        Some(slot) => slot,
+        None => &cards,
     };
     let run = ToolRun {
         conversation: conversation.id,
@@ -555,7 +562,7 @@ async fn run_one(
         pseudonyms: &conversation.pseudonyms,
         evidence: &conversation.evidence,
         turn_bytes,
-        proposals: Some(&proposals),
+        proposals: Some(proposals),
         tables: true,
     };
     run_tool(state, &input.caller, &run, &call.name, args).await

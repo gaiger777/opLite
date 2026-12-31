@@ -235,6 +235,9 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_ransomware() {
         require_feature(&state.cluster, orbivisor_types::node::RANSOMWARE_GUARD)?;
     }
+    if spec.condition.is_remediation() {
+        require_feature(&state.cluster, orbivisor_types::node::AI_REMEDIATION)?;
+    }
     if spec.condition.is_recovery_check() {
         require_feature(&state.cluster, orbivisor_types::node::RECOVERY_CHECK)?;
     }
@@ -1020,6 +1023,17 @@ pub async fn list_alerts(
     State(state): State<Arc<AppState>>,
     principal: Principal,
 ) -> Result<Json<AlertsResponse>, ApiError> {
+    let mut all = all_alerts(&state).await?;
+    // 경보는 대상을 볼 수 있는 것만(대상의 `alert.read`, 노드·백업 작업은 루트, 계획 62)
+    let owners = crate::authz::Owners::load(&state.cluster)?;
+    all.alerts = state.authz.filter_by(&principal, all.alerts, |a| {
+        subject_owner(&state, &owners, a.subject.kind, Some(a.subject.id), None)
+    })?;
+    Ok(Json(all))
+}
+
+/// 권한으로 거르지 않은 모든 활성 경보
+pub(crate) async fn all_alerts(state: &AppState) -> Result<AlertsResponse, ApiError> {
     let rules: std::collections::BTreeMap<uuid::Uuid, AlertRule> = state
         .cluster
         .list::<AlertRuleSpec>()?
@@ -1034,7 +1048,7 @@ pub async fn list_alerts(
     let mut unreachable = Vec::new();
     let mut unsupported = Vec::new();
     let mut overflowing = Vec::new();
-    for (name, read) in gather(&state, AlertsQuery::default()).await? {
+    for (name, read) in gather(state, AlertsQuery::default()).await? {
         match read {
             Ok(Some(reply)) => {
                 if reply.overflow {
@@ -1054,11 +1068,6 @@ pub async fn list_alerts(
             }
         }
     }
-    // 경보는 대상을 볼 수 있는 것만(대상의 `alert.read`, 노드·백업 작업은 루트, 계획 62)
-    let owners = crate::authz::Owners::load(&state.cluster)?;
-    let mut alerts = state.authz.filter_by(&principal, alerts, |a| {
-        subject_owner(&state, &owners, a.subject.kind, Some(a.subject.id), None)
-    })?;
     // 지금 알림을 막는 무음(계획 111-2)
     let silences = state
         .cluster
@@ -1078,12 +1087,12 @@ pub async fn list_alerts(
             .then(a.rule_name.cmp(&b.rule_name))
             .then(a.subject.name.cmp(&b.subject.name))
     });
-    Ok(Json(AlertsResponse {
+    Ok(AlertsResponse {
         alerts,
         unreachable,
         unsupported,
         overflowing,
-    }))
+    })
 }
 
 /// 경보 대상(종류와 id 또는 이름)의 주인. 볼 권한은 그 대상의 `alert.read`다. 노드·백업 작업·SDN·백업 저장소·GPU 풀·
@@ -1200,6 +1209,7 @@ pub(crate) fn subject_owner(
         | SubjectKind::GpuPool
         | SubjectKind::RecoveryCheck
         | SubjectKind::RecoveryProof
+        | SubjectKind::Remediation
         | SubjectKind::Remote
         | SubjectKind::Realm => None,
     };

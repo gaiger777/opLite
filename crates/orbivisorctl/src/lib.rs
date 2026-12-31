@@ -52,6 +52,7 @@ mod ransomware;
 mod recovery_check;
 mod recovery_proof;
 mod rehearse;
+mod remediation;
 mod routing;
 mod san;
 mod sdn;

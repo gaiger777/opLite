@@ -382,7 +382,7 @@ fn leader_leaf(
         recovery_check_findings, remote_token_findings, renew_findings, replica_findings,
         reuse_findings, rpo_findings, s3_findings, secrets_locked_findings, share_failed_findings,
         share_full_findings, source_returned, store_findings, suspicion_findings, token_findings,
-        usb_findings, verify_findings, wake_failed_findings, wire_findings,
+        usb_findings, verify_findings, waiting_findings, wake_failed_findings, wire_findings,
     };
     let applies = |n: &&Node| spec.applies_to_node(&n.name);
     Some(match c {
@@ -405,6 +405,7 @@ fn leader_leaf(
             f.retain(|(vm, _, _)| spec.applies_to_vm(&vm.name));
             from_bools(f)
         }
+        AlertCondition::RemediationWaiting => from_bools(waiting_findings(w.cluster)?),
         AlertCondition::BackupStoreUnavailable => from_bools(store_findings(w.cluster, w.nodes)?),
         AlertCondition::CertificateRenewFailed { failures } => {
             from_bools(renew_findings(w.cluster, *failures)?)

@@ -310,6 +310,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: crate::ransomware::RansomwareCmd,
     },
+    /// 승인형 AI 운영(계획 204): 경보가 발생하면 AI가 조사해 조치 하나를 제안하고, 사람이 웹 콘솔에서 승인하면 실행한다.
+    Remediation {
+        #[command(subcommand)]
+        cmd: crate::remediation::RemediationCmd,
+    },
     /// 라이브 마이그레이션 동시 실행 제한(계획 118): 실행·대기 중인 마이그레이션과 노드별 마이그레이션 네트워크,
     /// 설정(동시 수·비율·마이그레이션 네트워크)
     Migrations {
@@ -9992,6 +9997,9 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         }
         Cmd::Ransomware { cmd } => {
             Box::pin(crate::ransomware::ransomware(&client, cmd, json_out, out)).await?
+        }
+        Cmd::Remediation { cmd } => {
+            Box::pin(crate::remediation::remediation(&client, cmd, json_out, out)).await?
         }
         Cmd::RecoveryCheck { cmd } => {
             Box::pin(crate::recovery_check::recovery_check(

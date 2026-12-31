@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
-use crate::ai::{AiProposalKind, AiProposalRequest};
+use crate::ai::{AiEvidence, AiProposalKind, AiProposalRequest};
 use crate::alert::{AlertState, AlertSubject, AlertView, Severity, SubjectKind};
 use crate::guest_tools::clip;
 use crate::resource::{Kind, Resource, ResourceSpec};
@@ -77,6 +77,24 @@ impl RemediationAction {
         })
     }
 
+    /// VM 조치의 동작 이름(`AiProposalView.action`)
+    pub fn vm_action(self) -> Option<&'static str> {
+        self.as_str().strip_prefix("vm-")
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::VmStart => "vm-start",
+            Self::VmReboot => "vm-reboot",
+            Self::VmMigrate => "vm-migrate",
+            Self::VmShutdown => "vm-shutdown",
+            Self::VmStop => "vm-stop",
+            Self::HistoryRestore => "history-restore",
+            Self::Apply => "apply",
+            Self::NodeDrain => "node-drain",
+        }
+    }
+
     /// 설정을 바꾸는 조치인가. 경보가 그대로면 되돌리기를 권한다.
     pub fn changes_settings(self) -> bool {
         matches!(self, Self::HistoryRestore | Self::Apply)
@@ -115,6 +133,19 @@ pub struct RemediationPolicySpec {
     #[serde(default = "four")]
     #[cfg_attr(feature = "openapi", schema(default = 4, minimum = 1, maximum = 20))]
     pub max_per_hour: u32,
+    #[serde(default)]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub language: RemediationLanguage,
+}
+
+/// AI가 요약을 쓰는 언어
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum RemediationLanguage {
+    #[default]
+    Ko,
+    En,
 }
 
 fn warning() -> Severity {
@@ -234,6 +265,8 @@ pub struct RemediationSpec {
     pub policy: Uuid,
     pub policy_name: String,
     pub account: Uuid,
+    /// 조사를 맡은 노드(도우미의 공급자에 연결할 수 있는 노드)
+    pub node: Uuid,
     /// 조사하는 경보
     pub alert: RemediationAlert,
     /// 함께 울린 경보(20개까지)
@@ -252,6 +285,7 @@ pub struct RemediationSpec {
     /// 만들 때의 정책 값
     pub approvals: u32,
     pub verify_minutes: u32,
+    pub language: RemediationLanguage,
 }
 
 impl ResourceSpec for RemediationSpec {
@@ -316,17 +350,6 @@ pub struct Approval {
     pub preview_hash: String,
 }
 
-/// 조사가 본 근거 하나
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct RemediationEvidence {
-    /// 요약의 `[e1]`이 가리키는 id
-    pub id: String,
-    pub label: String,
-    /// 근거 화면의 경로
-    pub href: String,
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(default)]
@@ -334,8 +357,9 @@ pub struct RemediationStatus {
     pub state: RemediationState,
     /// AI가 쓴 요약
     pub summary: String,
+    /// 요약의 `[e1]`이 가리키는 근거(표는 뺀다)
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub evidence: Vec<RemediationEvidence>,
+    pub evidence: Vec<AiEvidence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub proposal: Option<ProposedAction>,
@@ -379,13 +403,17 @@ impl RemediationStatus {
     pub fn investigated(
         &mut self,
         summary: &str,
-        evidence: Vec<RemediationEvidence>,
+        evidence: Vec<AiEvidence>,
         proposal: Option<ProposedAction>,
         allowed: &BTreeSet<RemediationAction>,
         now: u64,
     ) {
         self.summary = clip(summary.trim(), MAX_SUMMARY);
         self.evidence = evidence.into_iter().take(MAX_RELATED).collect();
+        for e in &mut self.evidence {
+            e.table = None;
+            e.objects.clear();
+        }
         let Some(p) = proposal else {
             return self.enter(RemediationState::NoAction, now, "");
         };
@@ -409,13 +437,16 @@ impl RemediationStatus {
     }
 }
 
-/// 새로 조사할 것. `alerts`는 조사 계정과 상관없이 지금 울리는 모든 경보다(볼 수 있는지는 부르는 쪽이 본다).
+/// 새로 조사할 것. `alerts`는 지금 울리는 모든 경보고, `sees`는 그 정책의 조사 계정이 그 경보를 볼 수 있는가다. `node`가 조사를
+/// 맡는다.
 ///
 /// 대상마다 하나로 묶고, 꺼진 노드의 VM은 그 노드로 묶고, [`STORM`]보다 많은 대상이 울리면 모두 하나로 묶는다.
 pub fn to_open(
     policies: &[RemediationPolicy],
     alerts: &[AlertView],
     existing: &[Remediation],
+    sees: impl Fn(&RemediationPolicy, &AlertView) -> bool,
+    node: Uuid,
     now: u64,
 ) -> Vec<RemediationSpec> {
     // 조사하고 있거나 쉬고 있는 대상(함께 묶인 것도)
@@ -433,8 +464,11 @@ pub fn to_open(
             && a.condition != WAITING_CONDITION
             && secs(a.since) + SETTLE_SECS <= now
             && !resting.contains(&(a.subject.kind, a.subject.id));
-        let first = (policies.iter().filter(|p| p.spec.matches(a))).min_by_key(|p| &p.name);
-        if let Some(p) = first.filter(|_| ready) {
+        if !ready {
+            continue;
+        }
+        let wants = |p: &&RemediationPolicy| p.spec.matches(a) && sees(p, a);
+        if let Some(p) = policies.iter().filter(wants).min_by_key(|p| &p.name) {
             by_policy
                 .entry(&p.name)
                 .or_insert((p, Vec::new()))
@@ -456,7 +490,7 @@ pub fn to_open(
             groups(&found)
                 .into_iter()
                 .take(room)
-                .map(|(storm, group)| open(policy, &group, storm, now)),
+                .map(|(storm, group)| open(policy, &group, storm, node, now)),
         );
     }
     out
@@ -499,6 +533,7 @@ fn open(
     policy: &RemediationPolicy,
     group: &[&AlertView],
     storm: bool,
+    node: Uuid,
     now: u64,
 ) -> RemediationSpec {
     let related = &group[1..];
@@ -506,6 +541,7 @@ fn open(
         policy: policy.id,
         policy_name: policy.name.clone(),
         account: policy.spec.account,
+        node,
         alert: RemediationAlert::of(group[0]),
         related: (related.iter().take(MAX_RELATED))
             .map(|a| RemediationAlert::of(a))
@@ -515,6 +551,7 @@ fn open(
         opened: now,
         approvals: policy.spec.approvals,
         verify_minutes: policy.spec.verify_minutes,
+        language: policy.spec.language,
     }
 }
 

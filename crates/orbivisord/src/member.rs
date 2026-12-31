@@ -322,6 +322,7 @@ struct Services {
     /// 이 노드의 VM들에서 랜섬웨어의 신호를 보고 막은 VM을 맞춘다(계획 203).
     ransomware: orbivisor_api::RansomwareWatch,
     ransomware_responder: orbivisor_api::RansomwareResponder,
+    remediations: orbivisor_api::RemediationRunner,
     recovery_proofs: orbivisor_api::RecoveryProofScheduler,
     upgrades: orbivisor_api::UpgradeManager,
     /// 리더가 ACME 인증서를 주문한다(계획 73).
@@ -456,6 +457,7 @@ impl Services {
         self.dr_replica_agent.shutdown().await;
         self.dr_scheduler.shutdown().await;
         self.recovery_proofs.shutdown().await;
+        self.remediations.shutdown().await;
         self.ransomware_responder.shutdown().await;
         self.ransomware.shutdown().await;
         self.recovery_checks.shutdown().await;
@@ -2192,6 +2194,10 @@ impl Member {
         let ransomware_responder = on(&rt.work, || {
             orbivisor_api::RansomwareResponder::spawn(state.clone(), Default::default())
         });
+        // 승인형 AI 운영(계획 204 — 리더가 30초마다, 맡은 조사는 5초마다)
+        let remediations = on(&rt.work, || {
+            orbivisor_api::RemediationRunner::spawn(state.clone(), Default::default())
+        });
         // 클러스터 업그레이드(계획 118 — 리더가 2초마다)
         let upgrades = on(&rt.work, || {
             orbivisor_api::UpgradeManager::spawn(state.clone(), Default::default())
@@ -2273,6 +2279,7 @@ impl Member {
                 recovery_proofs,
                 ransomware,
                 ransomware_responder,
+                remediations,
                 upgrades,
                 acme,
                 drift,

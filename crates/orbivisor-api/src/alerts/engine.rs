@@ -1324,6 +1324,15 @@ impl Engine {
                     }
                     None => continue,
                 },
+                AlertCondition::RemediationWaiting => match waiting_findings(self.cluster()) {
+                    Some(f) => self.subject_rule(
+                        now,
+                        &rule,
+                        f,
+                        "The proposal is no longer waiting for approval.",
+                    ),
+                    None => continue,
+                },
                 AlertCondition::BackupStoreUnavailable => {
                     match store_findings(self.cluster(), nodes) {
                         Some(f) => {
@@ -1708,6 +1717,7 @@ impl Engine {
         let replication = all_have(nodes, orbivisor_types::node::DR_REPLICATION);
         let proofs = all_have(nodes, orbivisor_types::node::RECOVERY_PROOF);
         let ransomware = all_have(nodes, orbivisor_types::node::RANSOMWARE_GUARD);
+        let remediation = all_have(nodes, orbivisor_types::node::AI_REMEDIATION);
         let reclaim = all_have(nodes, orbivisor_types::node::MEMORY_RECLAIM);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
@@ -1744,6 +1754,7 @@ impl Engine {
                 && (replication || !spec.condition.is_dr_replication())
                 && (proofs || !spec.condition.is_recovery_proof())
                 && (ransomware || !spec.condition.is_ransomware())
+                && (remediation || !spec.condition.is_remediation())
                 && (reclaim || !spec.condition.is_memory_reclaim())
                 && (vm_ft || !spec.condition.is_ft())
         };
@@ -3000,6 +3011,32 @@ pub(super) fn ransomware_findings(
         }
     }
     Some(vms.into_values().collect())
+}
+
+/// 승인을 기다리는 조치 제안마다(계획 204) 참이다.
+pub(super) fn waiting_findings(c: &Cluster) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::remediation::{RemediationSpec, RemediationState};
+    let (_, all) = c.list::<RemediationSpec>().ok()?;
+    let waiting = |r: &orbivisor_types::remediation::Remediation| {
+        let proposal = (r.status.proposal.as_ref())
+            .filter(|_| r.status.state == RemediationState::Proposed)?;
+        let subject = AlertSubject {
+            kind: SubjectKind::Remediation,
+            id: r.id,
+            name: r.name.clone(),
+            node: None,
+            port: None,
+            component: None,
+        };
+        let detail = format!(
+            "{} on {} for the alert {}; approve or reject it within 24 hours.",
+            proposal.action.as_str(),
+            proposal.target,
+            r.spec.alert.rule_name
+        );
+        Some((subject, true, Some(detail)))
+    };
+    Some(all.iter().filter_map(waiting).collect())
 }
 
 /// 의심 판정이 있는 백업마다: 오탐으로 표시하지 않았으면 참(까닭을 자세히). 표시하면 풀린다.

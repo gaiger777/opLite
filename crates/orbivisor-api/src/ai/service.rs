@@ -36,8 +36,8 @@ use uuid::Uuid;
 use super::client::{ClientConfig, ModelClient};
 use super::evidence::EvidenceIds;
 use super::proposal::{
-    CLAIM_TTL, Draft, MAX_PENDING, PROPOSAL_TTL, ProposalSink, StoredProposal, conversation_of,
-    proposal_id,
+    CLAIM_TTL, Draft, DraftSlot, MAX_PENDING, PROPOSAL_TTL, ProposalSink, StoredProposal,
+    conversation_of, proposal_id,
 };
 use super::redact::Pseudonyms;
 use super::store::{self, Line, Loaded, Record, UsageBook};
@@ -736,6 +736,13 @@ impl Conversation {
         });
         futures_util::stream::iter(replay).chain(live).boxed()
     }
+}
+
+/// 시작한 차례
+struct Started {
+    conversation: Arc<Conversation>,
+    turn: u32,
+    task: tokio::task::JoinHandle<()>,
 }
 
 /// 대화를 제안을 둘 곳으로(도구 `propose_change`가 쓴다)
@@ -1606,6 +1613,48 @@ impl AiService {
         question: String,
         context: Option<AiContextRef>,
     ) -> Result<(Uuid, u32), ApiError> {
+        let started = self
+            .start(state, caller, conversation, question, context, None)
+            .await?;
+        Ok((started.conversation.id, started.turn))
+    }
+
+    /// 경보 하나를 조사한다(계획 204): 새 대화에서 차례 하나를 끝까지 돌고 화면 기록을 돌려준다. 대화는 지운다 — 요약과 근거는
+    /// 조치 제안에 남고, 부른 도구와 토큰은 감사 기록에 남는다. 제안은 `draft`로 간다.
+    pub(crate) async fn investigate(
+        &self,
+        state: &Arc<AppState>,
+        caller: Caller,
+        question: String,
+        draft: DraftSlot,
+    ) -> Result<Vec<AiSeqEvent>, ApiError> {
+        let user = caller.user();
+        let started = self
+            .start(state, caller, None, question, None, Some(draft))
+            .await?;
+        let ended = started.task.await;
+        let (events, _) = started.conversation.events();
+        let op = AiOp::Delete {
+            conversation: started.conversation.id,
+            user,
+            token: None,
+        };
+        if let Err(e) = Box::pin(self.local_call(state, op)).await {
+            tracing::warn!(error = %e.message, "cannot delete the conversation of an investigation");
+        }
+        ended.map_err(ApiError::internal)?;
+        Ok(events)
+    }
+
+    async fn start(
+        &self,
+        state: &Arc<AppState>,
+        caller: Caller,
+        conversation: Option<Uuid>,
+        question: String,
+        context: Option<AiContextRef>,
+        draft: Option<DraftSlot>,
+    ) -> Result<Started, ApiError> {
         let spec = enabled_spec(state)?;
         let question = question.trim().to_string();
         if question.is_empty() || question.chars().count() > MAX_QUESTION_CHARS {
@@ -1721,6 +1770,7 @@ impl AiService {
             context,
             settings,
             first,
+            draft,
             charged: Arc::default(),
         };
         let state = state.clone();
@@ -1735,7 +1785,8 @@ impl AiService {
             found.id,
             format!("turn={turn} chars={chars} start"),
         );
-        tokio::spawn(async move {
+        let conversation = found.clone();
+        let task = tokio::spawn(async move {
             let _slot = slot;
             let service = state.ai.clone();
             let started = Instant::now();
@@ -1802,7 +1853,11 @@ impl AiService {
                 ),
             );
         });
-        Ok((id, turn))
+        Ok(Started {
+            conversation,
+            turn,
+            task,
+        })
     }
 
     /// MCP 서버의 제안(계획 125-2): 토큰 없는 새 대화(그 사용자의 것 — MCP 클라이언트의 토큰은 이 대화를 다루지 못해

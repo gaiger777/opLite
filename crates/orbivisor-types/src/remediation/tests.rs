@@ -21,6 +21,16 @@ fn alert(rule: &str, kind: SubjectKind, name: &str, node: Option<&str>) -> Alert
     .unwrap()
 }
 
+/// 모두 볼 수 있는 계정으로
+fn to_open(
+    policies: &[RemediationPolicy],
+    alerts: &[AlertView],
+    existing: &[Remediation],
+    now: u64,
+) -> Vec<RemediationSpec> {
+    super::to_open(policies, alerts, existing, |_, _| true, Uuid::nil(), now)
+}
+
 fn vm(name: &str) -> AlertView {
     alert("crash", SubjectKind::Vm, name, None)
 }
@@ -122,6 +132,17 @@ fn only_settled_alerts_that_a_policy_wants_are_investigated() {
     assert_eq!(but(|a| a.clear_since = Some(1)), 0);
     assert_eq!(but(|a| a.silenced_by = Some("night".into())), 0);
     assert_eq!(but(|a| a.condition = WAITING_CONDITION.into()), 0);
+}
+
+#[test]
+fn a_policy_investigates_only_what_its_account_can_see() {
+    let p = [policy("a-web", json!({})), policy("b-all", json!({}))];
+    let sees = |p: &RemediationPolicy, a: &AlertView| p.name == "b-all" || a.subject.name == "web";
+    let open = super::to_open(&p, &[vm("web"), vm("db")], &[], sees, Uuid::nil(), NOW);
+    let of: Vec<_> = (open.iter())
+        .map(|r| (r.policy_name.as_str(), r.alert.subject.name.as_str()))
+        .collect();
+    assert_eq!(of, [("a-web", "web"), ("b-all", "db")]);
 }
 
 #[test]

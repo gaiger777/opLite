@@ -160,6 +160,7 @@ pub mod realms;
 mod recovery_checks;
 mod recovery_proofs;
 mod rehearsals;
+mod remediations;
 pub mod remote_client;
 mod remote_login;
 mod remote_proxy;
@@ -306,6 +307,7 @@ pub use ransomware::{
 };
 pub use recovery_checks::{RecoveryCheckScheduler, RecoveryCheckSchedulerConfig};
 pub use recovery_proofs::{RecoveryProofScheduler, RecoveryProofSchedulerConfig};
+pub use remediations::{RemediationRunner, RemediationRunnerConfig};
 pub use remotes::RemotePoller;
 pub use replica_receive::{IncomingReplicas, REPLICA_SWEEP_INTERVAL, ReplicaConfig};
 pub use replication::{ReplicationScheduler, ReplicationSchedulerConfig};
@@ -1132,6 +1134,20 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(ransomware::contain_ransomware_incident))
         .routes(routes!(ransomware::release_ransomware_incident))
         .routes(routes!(ransomware::close_ransomware_incident))
+        .routes(routes!(
+            remediations::list_remediation_policies,
+            remediations::create_remediation_policy
+        ))
+        .routes(routes!(
+            remediations::get_remediation_policy,
+            remediations::update_remediation_policy,
+            remediations::delete_remediation_policy
+        ))
+        .routes(routes!(remediations::list_remediations))
+        .routes(routes!(remediations::get_remediation))
+        .routes(routes!(remediations::preview_remediation))
+        .routes(routes!(remediations::approve_remediation))
+        .routes(routes!(remediations::reject_remediation))
         // 복구 증명(계획 202)
         .routes(routes!(
             recovery_proofs::list_proofs,
