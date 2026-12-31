@@ -12,14 +12,15 @@ use std::time::{Duration, Instant};
 
 use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
-use orbivisor_types::dr::RecoveryPlanSpec;
 use orbivisor_types::dr::replica::{VmReplica, VmReplicaSpec};
+use orbivisor_types::dr::{DrVm, RecoveryPlan, RecoveryPlanSpec};
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::storage::{
     StoragePool, StoragePoolSpec, Volume, VolumeSpec, is_shared, pool_usable_on,
 };
 use orbivisor_types::task::{Task, TaskOp, TaskSpec};
+use orbivisor_types::vm::{Vm, VmSpec};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -131,6 +132,14 @@ async fn step(
             .is_some_and(|at| at.elapsed() >= config.offline_grace)
     };
 
+    // 끊긴 장애 조치를 마저 한다. 하나라도 넘겼으면 위에서 읽은 것이 옛것이므로 나머지는 다음에 본다.
+    let mut handed_over = false;
+    for r in replicas.iter().filter(|r| r.status.failover.is_some()) {
+        handed_over |= super::failover::finish(cluster, r.id).await.map_err(text)?;
+    }
+    if handed_over {
+        return Ok(());
+    }
     let mut left = Vec::new();
     for r in replicas.drain(..) {
         let plan = plans.iter().find(|p| p.id == r.spec.plan);
@@ -139,7 +148,7 @@ async fn step(
         // 로컬 풀의 복제는 그 노드가 클러스터에서 빠지면 자료도 없다. 다시 만든다.
         let pool = pools.iter().find(|p| p.name == r.spec.pool);
         let lost = !nodes.iter().any(|n| n.id == r.spec.node) && !pool.is_some_and(is_shared);
-        if lost || (!kept && (plan.is_none() || r.status.points.is_empty())) {
+        if lost || (!kept && (plan.is_none() || !r.status.holds_points())) {
             tracing::info!(vm = %r.spec.vm, points = r.status.points.len(), "removing a replica no recovery plan uses");
             // 그 사이에 첫 시점이 생겼으면 지우지 않는다.
             let seen = (plan.is_some() && !lost).then_some(r.revision);
@@ -183,28 +192,10 @@ async fn step(
             {
                 continue;
             }
-            let pool = v.pool.as_deref().unwrap_or(&plan.spec.pool);
-            let Some(pool) = pools.iter().find(|p| p.name == pool) else {
+            let Some(replica) = replica_for(cluster, plan, v, None).map_err(text)? else {
                 continue;
             };
-            // 로컬 풀이면 되살릴 노드에 두어야 켤 수 있다.
-            let at = v.node.as_deref().filter(|_| !is_shared(pool));
-            let Some(node) = pick(pool, &nodes, &load, at) else {
-                continue;
-            };
-            let replica: VmReplica = Resource::new(
-                replica_name(&v.vm, plan.id),
-                VmReplicaSpec {
-                    plan: plan.id,
-                    vm: v.vm.clone(),
-                    node,
-                    pool: pool.name.clone(),
-                    volumes: Vec::new(),
-                    paused: false,
-                },
-            );
             settled(cluster.create(&replica).await)?;
-            *load.entry(node).or_insert(0) += 1;
         }
     }
 
@@ -219,7 +210,12 @@ async fn step(
         return Ok(());
     }
     let (_, tasks) = cluster.list::<TaskSpec>().map_err(text)?;
+    let (_, vms) = cluster.list::<VmSpec>().map_err(text)?;
     for v in volumes {
+        // 장애 조치한 VM의 디스크는 표시를 떼기 전이라도 치우지 않는다.
+        if (vms.iter()).any(|vm| vm.spec.disks.iter().any(|d| d.volume == v.name)) {
+            continue;
+        }
         let tried = |t: &Task| {
             t.spec.target == v.id
                 && t.spec.op == TaskOp::VolumeDelete
@@ -256,6 +252,49 @@ fn settled(done: Result<u64, ClusterError>) -> Result<(), String> {
         )) => Ok(()),
         Err(e) => Err(e.to_string()),
     }
+}
+
+/// 계획의 VM `v`를 복제할 새 `VmReplica`. 풀을 쓸 수 있는 노드가 없으면 없다. `old`는 그 디스크를 머리로 넘겨받을 VM이다.
+pub(super) fn replica_for(
+    cluster: &Cluster,
+    plan: &RecoveryPlan,
+    v: &DrVm,
+    old: Option<&Vm>,
+) -> Result<Option<VmReplica>, ClusterError> {
+    let name = v.pool.as_deref().unwrap_or(&plan.spec.pool);
+    let Some(pool) = cluster.get_by_name::<StoragePoolSpec>(name)? else {
+        return Ok(None);
+    };
+    let (_, nodes) = cluster.list::<NodeSpec>()?;
+    let mut load = BTreeMap::new();
+    for r in cluster.list::<VmReplicaSpec>()?.1 {
+        *load.entry(r.spec.node).or_insert(0usize) += 1;
+    }
+    // 로컬 풀이면 되살릴 노드에 두어야 켤 수 있고, 넘겨받을 디스크는 있는 노드에서만 쓸 수 있다.
+    let mut at = v.node.clone();
+    if let Some(vm) = old {
+        let disks = super::reuse::disks(cluster, vm)?;
+        let here = disks.iter().flatten().find(|d| d.spec.pool == pool.name);
+        let home = here.and_then(|d| d.status.node);
+        let home = nodes.iter().find(|n| Some(n.id) == home);
+        at = home.map(|n| n.name.clone()).or(at);
+    }
+    let at = at.as_deref().filter(|_| !is_shared(&pool));
+    let Some(node) = pick(&pool, &nodes, &load, at) else {
+        return Ok(None);
+    };
+    Ok(Some(Resource::new(
+        replica_name(&v.vm, plan.id),
+        VmReplicaSpec {
+            plan: plan.id,
+            vm: v.vm.clone(),
+            node,
+            pool: pool.name,
+            volumes: Vec::new(),
+            reuse: old.map(|vm| vm.id),
+            paused: false,
+        },
+    )))
 }
 
 /// 풀을 쓸 수 있는 온라인 노드 가운데 맡은 복제가 가장 적은 노드

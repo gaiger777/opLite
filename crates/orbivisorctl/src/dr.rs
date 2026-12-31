@@ -107,8 +107,13 @@ pub(crate) enum ReplicaCmd {
     Show { replica: String },
     /// 복제를 일시 중지한다. 기존 복구 지점은 그대로 남는다.
     Pause { replica: String },
-    /// 일시 중지한 복제를 재개한다.
-    Resume { replica: String },
+    /// 일시 중지한 복제를 재개한다. 장애 조치한 복제는 복구한 VM이 있으면 거부한다.
+    Resume {
+        replica: String,
+        /// 장애 조치로 복구한 VM을 삭제하고 그 디스크에 이어서 복제한다(VM이 정지되어 있고 스냅샷이 없어야 함).
+        #[arg(long)]
+        overwrite: bool,
+    },
     /// 간격을 기다리지 않고 바로 동기화한다.
     SyncNow { replica: String },
 }
@@ -205,6 +210,10 @@ pub(crate) struct CreateArgs {
     /// VM 하나를 복제할 때 운영 클러스터에서 읽는 속도 상한(MiB/s)
     #[arg(long, value_name = "MIB", requires = "replicate_every")]
     bandwidth: Option<u32>,
+    /// 페일백: 이 클러스터에 남아 있는 같은 이름의 기존 VM을 삭제하고 그 디스크에 복제해, 달라진 데이터만 전송한다(VM이 정지되어 있고
+    /// 스냅샷이 없어야 함). 쉼표로 구분한다.
+    #[arg(long, value_name = "VM,VM", value_delimiter = ',')]
+    overwrite_vms: Vec<String>,
 }
 
 /// 연속 복제가 보존할 복구 지점 수(지정하지 않은 것은 서버 기본값)
@@ -1290,6 +1299,7 @@ async fn replica(
     out: &mut (dyn Write + Send),
 ) -> anyhow::Result<()> {
     let path = |r: &str| format!("/dr-replicas/{}", seg(r));
+    let mut query = "";
     let (replica, action, done) = match cmd {
         ReplicaCmd::List => {
             let list = client.get("/dr-replicas").await?;
@@ -1313,10 +1323,15 @@ async fn replica(
             return Ok(replica_view(out, &r, &node_name(&nodes, &r))?);
         }
         ReplicaCmd::Pause { replica } => (replica, "pause", "paused"),
-        ReplicaCmd::Resume { replica } => (replica, "resume", "resumed"),
+        ReplicaCmd::Resume { replica, overwrite } => {
+            if overwrite {
+                query = "?overwrite=true";
+            }
+            (replica, "resume", "resumed")
+        }
         ReplicaCmd::SyncNow { replica } => (replica, "sync", "will sync now"),
     };
-    let path = format!("{}/actions/{action}", path(&replica));
+    let path = format!("{}/actions/{action}{query}", path(&replica));
     let r = client.post(&path, &json!({})).await?;
     if json_out {
         return Ok(print_json(out, &r)?);
@@ -1355,7 +1370,12 @@ async fn plan(
             if let Some(l) = labels {
                 body["labels"] = l;
             }
-            let p = client.post("/dr-plans", &body).await?;
+            let mut path = "/dr-plans".to_string();
+            if !a.overwrite_vms.is_empty() {
+                let names: Vec<String> = a.overwrite_vms.iter().map(|n| seg(n)).collect();
+                path = format!("{path}?overwrite_vms={}", names.join(","));
+            }
+            let p = client.post(&path, &body).await?;
             if json_out {
                 return Ok(print_json(out, &p)?);
             }
@@ -1673,7 +1693,7 @@ mod tests {
     #[tokio::test]
     async fn create_sends_the_plan() {
         let (client, seen) = fake_api(|method, path| match (method, path) {
-            ("POST", "/api/v1/dr-plans") => (
+            ("POST", p) if p.starts_with("/api/v1/dr-plans") => (
                 201,
                 json!({ "name": "web", "spec": { "groups": [{ "name": "db", "vms": [{ "vm": "db1" }, { "vm": "db2" }] }] },
                     "warnings": ["no enabled alert rule watches dr_run_failed for this plan"] }),
@@ -1707,12 +1727,24 @@ mod tests {
         std::fs::write(&file, "labels:\n  team: web\nspec:\n  source: prod\n  pool: local\n  rpo_target_secs: 3600\n  groups:\n    - name: db\n      vms: [{vm: db1}]\n").unwrap();
         let (r, _, _) = exec(
             &client,
-            &["plan", "create", "web", "-f", file.to_str().unwrap()],
+            &[
+                "plan",
+                "create",
+                "web",
+                "-f",
+                file.to_str().unwrap(),
+                "--overwrite-vms",
+                "db1,db2",
+            ],
             false,
         )
         .await;
         r.unwrap();
         let seen = seen.lock().unwrap();
+        assert_eq!(
+            seen[1].line,
+            "POST /api/v1/dr-plans?overwrite_vms=db1,db2 HTTP/1.1"
+        );
         assert_eq!(
             seen[0].body,
             json!({ "name": "web", "spec": { "source": "prod", "pool": "local", "folder": "/dr", "groups": [
@@ -1834,16 +1866,19 @@ mod tests {
         }
         let args = ["plan", "delete", "web", "--delete-replicas"];
         exec(&client, &args, false).await.0.unwrap();
+        let args = ["replica", "resume", "web1-aabbccdd", "--overwrite"];
+        exec(&client, &args, false).await.0.unwrap();
         let seen = seen.lock().unwrap();
         let sent: Vec<&str> = seen.iter().map(|r| r.line.as_str()).collect();
         let replica = "/api/v1/dr-replicas/web1-aabbccdd";
         assert_eq!(
-            sent[sent.len() - 4..],
+            sent[sent.len() - 5..],
             [
                 format!("POST {replica}/actions/pause HTTP/1.1"),
                 format!("POST {replica}/actions/resume HTTP/1.1"),
                 format!("POST {replica}/actions/sync HTTP/1.1"),
                 "DELETE /api/v1/dr-plans/web?delete_replicas=true HTTP/1.1".to_string(),
+                format!("POST {replica}/actions/resume?overwrite=true HTTP/1.1"),
             ]
         );
     }

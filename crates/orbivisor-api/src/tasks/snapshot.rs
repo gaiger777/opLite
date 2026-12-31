@@ -1150,7 +1150,7 @@ async fn write_reverted_spec(ctx: &Ctx, vm_id: Uuid, snapshot: &Snapshot) -> Res
 }
 
 /// 볼륨의 실제 크기를 읽어 스펙에 반영한다. 실패해도 넘어간다(크기 표시만 틀린다).
-async fn record_size(ctx: &Ctx, volume: &Volume, pool: &StoragePool) {
+pub(super) async fn record_size(ctx: &Ctx, volume: &Volume, pool: &StoragePool) {
     let info = match ctx
         .storage
         .volume_info(pool, volume.id, volume.spec.format)

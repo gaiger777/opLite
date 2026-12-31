@@ -421,6 +421,7 @@ async fn restore(
         no_shares: true,
         // VM이 생기는 때부터 시험 라벨(라벨 없는 틈이 없다)
         labels: [(RECOVERY_CHECK_LABEL.to_string(), id)].into(),
+        test: true,
     };
     match start_restore(state, None, &b, req).await {
         Ok(task) => Ok(CheckResult::Restored {

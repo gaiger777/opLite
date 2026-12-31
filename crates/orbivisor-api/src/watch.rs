@@ -20,7 +20,7 @@ use orbivisor_cluster::types::RawResource;
 use orbivisor_types::authz::Privilege;
 
 /// 구독할 수 있는 종류. 사용자와 토큰은 해시를 담고 있어 내보내지 않는다.
-const WATCHABLE: [Kind; 46] = [
+const WATCHABLE: [Kind; 47] = [
     Kind::Vm,
     Kind::Volume,
     Kind::StoragePool,
@@ -72,6 +72,8 @@ const WATCHABLE: [Kind; 46] = [
     // 계획 76: 복구 계획과 DR 실행(루트 — cluster.read, 비밀 없음)
     Kind::RecoveryPlan,
     Kind::DrRun,
+    // 계획 196: 연속 복제(루트 — cluster.read). 시점의 VM 설정은 이벤트에서 뺀다.
+    Kind::VmReplica,
     // 계획 84: AI 도우미 설정(루트 — cluster.admin). API 키는 이벤트에서 뺀다.
     Kind::AiAssistant,
     // 계획 88: 볼륨 스냅샷(그 볼륨의 풀을 따른다, 비밀 없음)
@@ -329,6 +331,9 @@ impl Filter {
                 }
                 Kind::SharedFolder => {
                     orbivisor_types::share::redact_status_json(&mut resource.status)
+                }
+                Kind::VmReplica => {
+                    orbivisor_types::dr::replica::redact_status_json(&mut resource.status)
                 }
                 Kind::AiAssistant => orbivisor_types::ai::redact_json(&mut resource.spec),
                 // 감싼 DEK·KMIP 클라이언트 키(계획 103)

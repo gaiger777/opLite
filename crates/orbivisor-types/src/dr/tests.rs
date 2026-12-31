@@ -464,6 +464,7 @@ fn incremental_copies_need_a_ready_chain() {
 #[test]
 fn rpo_summary_names_the_bad_vms() {
     let mk = |vm: &str, age: Option<u64>, issue: Option<ProtectionIssue>| VmProtection {
+        kind: PointKind::Backup,
         vm: vm.into(),
         backup: None,
         backup_id: None,
@@ -1840,6 +1841,7 @@ fn failover_readiness_checks_maps_pools_and_nodes() {
     }))
     .unwrap();
     let here = DrInventory {
+        unreadable: BTreeSet::new(),
         networks: ["dr-lan".to_string()].into(),
         security_groups: BTreeSet::new(),
         pools: ["local".to_string()].into(),
@@ -2330,4 +2332,231 @@ fn planned_readiness_uses_the_source_nics() {
         }]
     );
     assert!(r[1].ok, "운영 쪽에 없는 VM은 사전 검사가 따로 본다");
+}
+
+// ---- 복제 시점(계획 196) ----
+
+/// `vm`의 복제. 시점은 `at`마다 하나(오래된 것부터)이고 id는 그 시각이다.
+fn replica(vm: &str, ca: &str, at: &[u64]) -> replica::VmReplica {
+    let spec = json!({ "plan": Uuid::nil(), "vm": vm, "node": Uuid::nil(), "pool": "local" });
+    let mut r: replica::VmReplica =
+        Resource::new(vm, serde_json::from_value(spec).expect("a replica"));
+    r.status.source_ca = Some(ca.into());
+    r.status.source_vm = Some(Uuid::from_u128(42));
+    let settings = serde_json::to_value(vm_spec(&["lan"])).unwrap();
+    r.status.settings.insert("a".into(), settings);
+    r.status.points = at
+        .iter()
+        .map(|&at| replica::ReplicaPoint {
+            id: Uuid::from_u128(at.into()),
+            at,
+            consistency: None,
+            source_stopped: false,
+            changed_bytes: 0,
+            settings: "a".into(),
+            suspicious: false,
+            keep_until: None,
+        })
+        .collect();
+    r
+}
+
+fn with_points(mut backups: Vec<Backup>, r: &replica::VmReplica) -> Vec<Backup> {
+    backups.extend(replica::recovery_copies(r, CA, usize::MAX));
+    backups
+}
+
+#[test]
+fn the_newest_of_copies_and_points_wins() {
+    let now = 1_798_710_060;
+    let p = plan(vec![group("web", &["web1"])]);
+    let r = replica("web1", CA, &[now - 120, now - 60]);
+    let got = |all: &[Backup]| protection(&p, all, Some(CA), now).remove(0);
+
+    let point = got(&with_points(vec![copy("old", "web1", CA, now - 90)], &r));
+    assert_eq!(point.kind, PointKind::Replica);
+    assert_eq!(point.backup_id, Some(Uuid::from_u128((now - 60).into())));
+    assert_eq!(point.backup.as_deref(), Some("web1@2026-12-31T09:40:00Z"));
+    assert_eq!((point.age_secs, point.ok), (Some(60), true));
+    assert_eq!(serde_json::to_value(&point).unwrap()["kind"], "replica");
+
+    let backup = got(&with_points(vec![copy("new", "web1", CA, now - 30)], &r));
+    assert_eq!(
+        (backup.kind, backup.backup.as_deref()),
+        (PointKind::Backup, Some("new"))
+    );
+    assert!(serde_json::to_value(&backup).unwrap().get("kind").is_none());
+
+    // 실행의 단계도 종류를 적는다. 시각을 주면 그 앞의 시점이다.
+    let mut spec = run_spec(DrRunKind::Test, p);
+    spec.point_in_time = Some(now - 61);
+    let s = DrRunStatus::start(&spec, &with_points(vec![], &r), Some(CA), now);
+    assert_eq!(
+        (s.steps[0].kind, s.steps[0].backup_id),
+        (
+            PointKind::Replica,
+            Some(Uuid::from_u128((now - 120).into()))
+        )
+    );
+    assert_eq!(s.bubbles[0].source, "lan");
+}
+
+#[test]
+fn a_point_of_another_cluster_is_ignored() {
+    let r = replica("web1", OTHER_CA, &[100]);
+    assert!(replica::recovery_copies(&r, CA, usize::MAX).is_empty());
+    assert_eq!(replica::recovery_copies(&r, OTHER_CA, 1).len(), 1);
+}
+
+#[test]
+fn unreadable_settings_are_a_readiness_issue() {
+    let mut r = replica("web1", CA, &[100, 200]);
+    let mut newer = r.status.settings["a"].clone();
+    newer["from_a_newer_version"] = json!(1);
+    r.status.settings.insert("b".into(), newer);
+    r.status.points[1].settings = "b".into();
+    // 읽을 수 있는 앞의 시점은 쓴다.
+    let ids: Vec<Uuid> = replica::recovery_copies(&r, CA, 1)
+        .iter()
+        .map(|b| b.id)
+        .collect();
+    assert_eq!(ids, [Uuid::from_u128(100)]);
+    assert!(replica::unreadable(&r));
+
+    let here = DrInventory {
+        pools: ["local".to_string()].into(),
+        networks: ["lan".to_string()].into(),
+        unreadable: ["web1".to_string()].into(),
+        ..Default::default()
+    };
+    let p = plan(vec![group("web", &["web1", "web2"])]);
+    let backups = with_points(vec![copy("w2", "web2", CA, 100)], &r);
+    let got = failover_readiness(&p, &backups, Some(CA), &here);
+    assert_eq!(got[0].issues[0].kind, ReadinessKind::ReplicaSettings);
+    assert!(got[1].ok, "{got:?}");
+}
+
+#[test]
+fn a_failed_point_falls_back_to_the_one_before() {
+    let now = 1_798_710_060;
+    let r = replica("web1", CA, &[now - 180, now - 120, now - 60]);
+    let spec = run_spec(
+        DrRunKind::FailoverDisaster,
+        plan(vec![group("web", &["web1"])]),
+    );
+    let obs = DrObservation {
+        now,
+        backups: with_points(vec![], &r),
+        source_ca: Some(CA.into()),
+        ..Default::default()
+    };
+    let mut step = DrRunStatus::start(&spec, &obs.backups, Some(CA), now)
+        .steps
+        .remove(0);
+    restore_failed(&spec, &mut step, &obs, None, "bad data".into(), false, now);
+    assert_eq!(step.backup_id, Some(Uuid::from_u128((now - 120).into())));
+    assert_eq!((step.kind, step.lost_secs), (PointKind::Replica, Some(60)));
+}
+
+/// 복제하는 VM은 백업 대신 꺼진 뒤의 시점을 기다린다. 켜져 있을 때 시작한 회차와 끄기 전의 시점은 쓰지 않는다.
+#[test]
+fn a_planned_failover_syncs_replicated_vms() {
+    let now = 1_798_710_060;
+    let mut p = plan(vec![group("db", &["db1"])]);
+    p.replication = Some(serde_json::from_str("{}").unwrap());
+    let spec = run_spec(DrRunKind::FailoverPlanned, p);
+    let mut w = World::new(now);
+    let mut r = replica("db1", CA, &[now - 60]);
+    r.status.points[0].source_stopped = true;
+    let see = |w: &mut World, r: &replica::VmReplica, stopped: bool| {
+        w.obs.backups = replica::recovery_copies(r, CA, usize::MAX);
+        w.obs.replicas = [("db1".to_string(), r.into())].into();
+        let mut src = SourceObservation::default();
+        src.vms.insert("db1".into(), stopped);
+        w.obs.source = Some(src);
+    };
+    let sync = DrAction::SyncReplica {
+        step: 0,
+        vm: "db1".into(),
+    };
+    see(&mut w, &r, false);
+    let s = DrRunStatus::start(&spec, &w.obs.backups, Some(CA), now);
+    let (s, a) = advance(&spec, &s, &w.obs);
+    assert!(matches!(a[..], [DrAction::ShutdownSource { .. }]), "{a:?}");
+    see(&mut w, &r, true);
+    w.obs.now += 5;
+    let (mut s, a) = advance(&spec, &s, &w.obs);
+    assert_eq!(a, std::slice::from_ref(&sync));
+    s.record(&sync, DrResult::Done, w.obs.now);
+
+    // 끄기 전에 시작한 회차가 끝났다.
+    let push = |r: &mut replica::VmReplica, at: u64, source_stopped: bool| {
+        let id = Uuid::from_u128(at.into());
+        let last = r.status.points[0].clone();
+        r.status.points.push(replica::ReplicaPoint {
+            id,
+            at,
+            source_stopped,
+            ..last
+        });
+        id
+    };
+    push(&mut r, now + 6, false);
+    see(&mut w, &r, true);
+    w.obs.now += 5;
+    let (s, a) = advance(&spec, &s, &w.obs);
+    assert_eq!((s.steps[0].phase, a.len()), (DrPhase::Preparing, 0));
+    // 일시 오류는 적고 기다리고, 1분마다 다시 부른다. 사람이 손대야 하는 오류는 실패다.
+    r.status.error = Some("cannot reach the source".into());
+    r.status.last_try = Some(now + 20);
+    see(&mut w, &r, true);
+    w.obs.now = now + 5 + RETRY_SECS;
+    let (s, a) = advance(&spec, &s, &w.obs);
+    assert_eq!(a, [sync]);
+    let e = s.steps[0].last_error.as_deref().unwrap();
+    assert!(e.contains("replicating db1: cannot reach"), "{e}");
+    r.status.phase = replica::ReplicaPhase::Failed;
+    see(&mut w, &r, true);
+    let (failed, _) = advance(&spec, &s, &w.obs);
+    assert_eq!(failed.steps[0].phase, DrPhase::Failed);
+
+    r.status.phase = replica::ReplicaPhase::Ready;
+    r.status.error = None;
+    let last = push(&mut r, now + 70, true);
+    see(&mut w, &r, true);
+    w.obs.now = now + 75;
+    let (s, _) = advance(&spec, &s, &w.obs);
+    let step = &s.steps[0];
+    assert_eq!(
+        (step.backup_id, step.kind),
+        (Some(last), PointKind::Replica)
+    );
+    assert_eq!(step.prepare.as_ref().unwrap().stage, PrepareStage::Done);
+}
+
+/// 이미 장애 조치한 복제는 그 시점을 그대로 고른다(되살린 VM을 다시 만들지 않는다).
+#[test]
+fn a_planned_failover_does_not_sync_a_recovered_replica() {
+    let now = 1_798_710_060;
+    let mut p = plan(vec![group("db", &["db1"])]);
+    p.replication = Some(serde_json::from_str("{}").unwrap());
+    let spec = run_spec(DrRunKind::FailoverPlanned, p);
+    let mut r = replica("db1", CA, &[now - 600]);
+    r.status.phase = replica::ReplicaPhase::Recovered;
+    let mut w = World::new(now);
+    w.obs.backups = replica::recovery_copies(&r, CA, usize::MAX);
+    w.obs.replicas = [("db1".to_string(), (&r).into())].into();
+    let mut src = SourceObservation::default();
+    src.vms.insert("db1".into(), true);
+    w.obs.source = Some(src);
+    let s = DrRunStatus::start(&spec, &w.obs.backups, Some(CA), now);
+    let (s, a) = advance(&spec, &s, &w.obs);
+    assert_eq!(s.steps[0].backup_id, Some(r.status.points[0].id));
+    let source = |a: &DrAction| {
+        matches!(
+            a,
+            DrAction::SyncReplica { .. } | DrAction::ShutdownSource { .. }
+        )
+    };
+    assert!(!a.iter().any(source), "{a:?}");
 }

@@ -42,8 +42,9 @@ use orbivisor_types::backup::BackupSpec;
 use orbivisor_types::cloud_init::{CloudInitDns, CloudInitNet};
 use orbivisor_types::dr::{
     self, DR_LABEL, DR_RUN_LABEL, DR_TEST_LABEL, DrAction, DrObservation, DrPhase, DrResult, DrRun,
-    DrRunKind, DrRunSpec, DrRunStatus, DrWait, ERR_NAME_TAKEN, LastTest, RecoveryPlanSpec,
-    RecoveryPlanStatus, SourceBackup, SourceObservation, TaskOutcome, VmObservation,
+    DrRunKind, DrRunSpec, DrRunStatus, DrWait, ERR_NAME_TAKEN, LastTest, PointKind,
+    RecoveryPlanSpec, RecoveryPlanStatus, SourceBackup, SourceObservation, TaskOutcome,
+    VmObservation,
 };
 use orbivisor_types::folder::{FolderKind, FolderSpec, parse_folder_path};
 use orbivisor_types::network::{NetworkSpec, Subnet};
@@ -389,7 +390,14 @@ async fn observe(
         .map(|n| n.name.clone())
         .collect();
     obs.networks = networks.into_iter().map(|n| n.name).collect();
-    obs.backups = cluster.list::<BackupSpec>().map_err(err)?.1;
+    obs.backups =
+        super::replica::recovery_sources(cluster, run.spec.plan, obs.source_ca.as_deref())
+            .map_err(err)?;
+    obs.replicas = super::replica::replicas_of(cluster, run.spec.plan)
+        .map_err(err)?
+        .iter()
+        .map(|r| (r.spec.vm.clone(), r.into()))
+        .collect();
     // 계획된 이전의 운영 쪽 준비 중에만 원격을 본다.
     let preparing = run
         .status
@@ -520,6 +528,11 @@ async fn act(
             Some(s) => s.replicate(state, status, obs, *step, backup).await,
             None => DrResult::Done,
         },
+        DrAction::SyncReplica { vm, .. } => {
+            super::replica::sync_now(&state.cluster, run.spec.plan, vm)
+                .await
+                .map_or_else(DrResult::Retry, |()| DrResult::Done)
+        }
         DrAction::StartCleanup => DrResult::Done,
     }
 }
@@ -660,6 +673,12 @@ async fn restore(
             name: n,
             remap,
             ..
+        }
+        | TaskOp::ReplicaRecover {
+            point: b,
+            name: n,
+            remap,
+            ..
         } => {
             b == backup
                 && n == name
@@ -688,6 +707,9 @@ async fn restore(
     let Some(b) = obs.backups.iter().find(|b| b.id == *backup) else {
         return Err(format!("recovery point {backup} is gone"));
     };
+    if let Some(wait) = super::replica::moving(cluster, b)? {
+        return Ok(DrResult::Retry(wait));
+    }
     let vm = &b.spec.vm_spec;
     let uses_net = |n: &String| vm.nics.iter().any(|nic| &nic.network == n);
     let uses_group = |g: &String| vm.nics.iter().any(|nic| nic.security_groups.contains(g));
@@ -759,6 +781,7 @@ async fn restore(
             (DR_RUN_LABEL.to_string(), tag.clone()),
         ]
         .into(),
+        test: run.spec.kind == DrRunKind::Test,
     };
     match start_restore(state, None, b, req).await {
         Ok(task) => Ok(DrResult::Restored {
@@ -1093,10 +1116,12 @@ pub(super) async fn settle(cluster: &Cluster, run: &DrRun) {
                 if !matches!(cluster.get::<VmSpec>(id), Ok(Some(_))) {
                     continue;
                 }
-                let source_id = st
-                    .backup_id
-                    .and_then(|b| cluster.get::<BackupSpec>(b).ok().flatten())
-                    .map(|b| b.spec.vm);
+                let source_id = st.backup_id.and_then(|b| match st.kind {
+                    PointKind::Backup => Some(cluster.get::<BackupSpec>(b).ok()??.spec.vm),
+                    PointKind::Replica => {
+                        super::replica::holder(cluster, b).ok()??.status.source_vm
+                    }
+                });
                 let entry = dr::FencePending {
                     vm: st.vm.clone(),
                     source_id,
@@ -1525,7 +1550,7 @@ impl SourceSide {
             .source_ca
             .as_deref()
             .and_then(|ca| dr::recovery_point(&vm, &obs.backups, ca))
-            .filter(|b| b.spec.store.is_none())
+            .filter(|b| !b.spec.pool.is_empty())
             .map(|b| b.spec.pool.clone())
             .or_else(|| {
                 let (_, pools) = state.cluster.list::<StoragePoolSpec>().ok()?;

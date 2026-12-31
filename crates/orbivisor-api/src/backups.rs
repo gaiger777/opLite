@@ -11,6 +11,7 @@ use axum::response::{IntoResponse, Response};
 use orbivisor_types::backup::{Backup, BackupPhase, BackupSpec, RestoreRemap, default_backup_name};
 use orbivisor_types::backup_store::{BackupStore, BackupStoreSpec, StoreBackend, StorePhase};
 use orbivisor_types::cloud_init::{CloudInitDns, CloudInitNet};
+use orbivisor_types::dr::PointKind;
 use orbivisor_types::network::{NetworkSpec, USER_NETWORK};
 use orbivisor_types::node::{GUEST_AGENT, Node, NodeSpec, RESTORE_REMAP, VTPM};
 use orbivisor_types::remote::RemoteSpec;
@@ -101,6 +102,9 @@ pub struct RestoreRequest {
     /// 새 VM에 처음부터 달 라벨(DR 엔진만 — 요청 본문에는 없다, 계획 76 리뷰 2)
     #[serde(skip)]
     pub labels: BTreeMap<String, String>,
+    /// 복제 시점(계획 196)이면 그 디스크를 복사해 시험만 하고 복제를 이어 간다(DR 엔진만).
+    #[serde(skip)]
+    pub test: bool,
 }
 
 impl RestoreRequest {
@@ -882,7 +886,7 @@ pub async fn restore_backup(
 }
 
 /// [`restore_backup`]의 검사와 Task 만들기. `principal`이 없으면(DR 엔진 — 실행을 시작한 관리자를 대신함) 새 폴더·풀·
-/// 네트워크 권한은 보지 않고 나머지 검사는 같다.
+/// 네트워크 권한은 보지 않고 나머지 검사는 같다. `backup`이 복제 시점(계획 196)이면 복제를 맡은 노드와 그 풀에서 되살린다.
 pub(crate) async fn start_restore(
     state: &Arc<AppState>,
     principal: Option<&Principal>,
@@ -890,7 +894,17 @@ pub(crate) async fn start_restore(
     mut req: RestoreRequest,
 ) -> Result<Task, ApiError> {
     let state = state.clone();
-    let backup = backup.clone();
+    let mut backup = backup.clone();
+    let replica = match PointKind::of(&backup) {
+        PointKind::Backup => None,
+        PointKind::Replica => {
+            let (replica, point) = crate::dr::replica::point(&state, backup.id)?;
+            backup = point;
+            req.live = false;
+            req.pool.clone_from(&replica.spec.pool);
+            Some(replica)
+        }
+    };
     // 백업의 `backup.restore`는 경로표가 봤다. 새 VM의 폴더·풀·네트워크는 아래에서 본다.
     if req.live {
         require_feature(&state.cluster, BACKUP_STORE)?;
@@ -982,11 +996,14 @@ pub(crate) async fn start_restore(
         crate::shares::check_vm(&state, principal, &remapped, None)?;
     }
     // 폴더 할당량: 되살릴 VM과 디스크(백업한 가상 크기)
-    let bytes = backup
-        .status
-        .disks
-        .iter()
-        .fold(0u64, |sum, d| sum.saturating_add(d.virtual_bytes));
+    let bytes = match &replica {
+        Some(r) => crate::dr::replica::disk_bytes(&state.cluster, r)?,
+        None => backup
+            .status
+            .disks
+            .iter()
+            .fold(0u64, |sum, d| sum.saturating_add(d.virtual_bytes)),
+    };
     crate::quota::precheck(
         &state.cluster,
         crate::quota::Change::Vm {
@@ -1043,7 +1060,10 @@ pub(crate) async fn start_restore(
     if remapped.container.is_some() {
         crate::containers::check_root_pool(&target)?;
     }
-    let node = if let Some(store) = &backup.spec.store {
+    let node = if let Some(r) = &replica {
+        check_online(&state, r.spec.node)?;
+        r.spec.node
+    } else if let Some(store) = &backup.spec.store {
         restore_store_node(&state, &backup, store, &target, req.node.as_deref())?
     } else {
         let source = find_pool(&state, &backup.spec.pool)?;
@@ -1116,7 +1136,16 @@ pub(crate) async fn start_restore(
         }
     }
     let remap = (!remap.is_empty()).then_some(remap);
-    let op = if req.live {
+    let op = if let Some(r) = replica {
+        TaskOp::ReplicaRecover {
+            replica: r.id,
+            point: backup.id,
+            name: req.name,
+            folder,
+            remap,
+            test: req.test,
+        }
+    } else if req.live {
         TaskOp::BackupLiveRestore {
             backup: backup.id,
             name: req.name,

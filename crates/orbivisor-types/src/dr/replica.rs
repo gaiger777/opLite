@@ -7,8 +7,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{DrPlanError, range};
+use crate::backup::{Backup, BackupOrigin, BackupPhase, BackupSpec, BackupStatus};
 use crate::resource::{Kind, Resource, ResourceSpec};
 use crate::snapshot::Consistency;
+use crate::vm::VmSpec;
 
 pub type VmReplica = Resource<VmReplicaSpec, VmReplicaStatus>;
 
@@ -19,11 +21,13 @@ pub const REPLICA_CHAIN: &str = "dr-";
 pub const MIN_INTERVAL_SECS: u64 = 60;
 pub const MAX_INTERVAL_SECS: u64 = 86_400;
 pub const DEFAULT_INTERVAL_SECS: u64 = 300;
+/// 잇달아 이만큼 실패하면 알린다(경보 `dr_replica_failed`).
+pub const FAILED_ROUNDS: u32 = 3;
 /// 실패한 회차를 다시 할 때까지의 처음과 가장 긴 쉼(초)
 const RETRY_FIRST_SECS: u64 = 30;
 const RETRY_MAX_SECS: u64 = 600;
-/// 시점 스냅샷의 태그 머리. UUID로 읽히지 않으므로 남은 스냅샷 치우기가 지우지 않는다.
-const POINT_PREFIX: &str = "opl-dr-";
+/// 장애 조치한 VM에 스냅샷으로 남기는 더 오래된 시점의 수
+const KEEP_OLDER: usize = 5;
 
 /// 복제 규칙. 계획의 VM 모두에 쓴다(VM마다 `replicate: false`로 뺀다).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,6 +121,10 @@ pub struct VmReplicaSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub volumes: Vec<ReplicaDisk>,
+    /// 첫 회차가 그 디스크를 머리로 넘겨받을, 이 클러스터에 남은 옛 VM(되돌리기). 넘겨받으면서 그 VM을 지우고 이 칸을 비운다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub reuse: Option<Uuid>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub paused: bool,
@@ -146,47 +154,57 @@ pub struct VmReplicaStatus {
     pub phase: ReplicaPhase,
     /// 처음 이은 운영 쪽 VM의 id. 이름이 같아도 id가 다르면 다른 VM이므로 복제하지 않는다.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub source_vm: Option<Uuid>,
+    /// 시점들이 온 클러스터([`RemoteSpec::identity`](crate::remote::RemoteSpec::identity)). 원격이 다른 클러스터를 가리키게
+    /// 바뀌면 이 시점들을 그 클러스터의 것으로 보지 않는다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub source_ca: Option<String>,
     /// 다음 증분의 기준(운영 쪽에서 commit한 세션)
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub checkpoint: Option<Uuid>,
     /// 머리에는 다 썼으나 commit의 답을 확인하지 못한 세션. 다음 회차가 먼저 기준으로 써 본다.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub pending: Option<Uuid>,
     /// 복구 지점(오래된 것부터)
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
     pub points: Vec<ReplicaPoint>,
     /// 시점들의 VM 설정. 설정은 거의 바뀌지 않으므로 다른 것만 한 번씩 둔다(열쇠는 [`ReplicaPoint::settings`]).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    #[cfg_attr(feature = "openapi", schema(value_type = BTreeMap<String, Object>))]
+    #[cfg_attr(feature = "openapi", schema(value_type = BTreeMap<String, Object>, default))]
     pub settings: BTreeMap<String, serde_json::Value>,
     /// 마지막 회차가 실패한 까닭
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub error: Option<String>,
     /// 성공했지만 사람이 알아야 할 것(풀이 거의 참, 얼리지 못함)
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub warning: Option<String>,
     /// 잇달아 실패한 회차 수
     pub failures: u32,
     /// 마지막 회차를 시작한 때(유닉스 초)
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub last_try: Option<u64>,
     /// 마지막으로 성공한 회차가 걸린 시간(초)과 받은 바이트
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub last_secs: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub last_bytes: Option<u64>,
+    /// 장애 조치가 머리를 되돌리기 전에 적는다. 있으면 머리가 마지막 시점과 다를 수 있으므로 다음 회차는 디스크를 모두 견준다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub failover: Option<ReplicaFailover>,
     /// 마지막 회차가 증분이 되지 않은 까닭
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub full_reason: Option<String>,
 }
 
@@ -200,6 +218,17 @@ pub enum ReplicaPhase {
     Ready,
     /// 사람이 손대야 이어 간다(운영 쪽에 그 VM이 없음, 권한 없음)
     Failed,
+    /// 장애 조치해 머리를 VM에 넘겼다. 다시 돌리면 처음부터 받는다.
+    Recovered,
+}
+
+/// 장애 조치가 머리를 되돌린 시점과 그 머리를 디스크로 받는 VM
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ReplicaFailover {
+    pub vm: Uuid,
+    pub point: Uuid,
 }
 
 /// 복구 지점 하나. 디스크마다 태그 [`point_tag`]의 스냅샷이다.
@@ -207,7 +236,7 @@ pub enum ReplicaPhase {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ReplicaPoint {
-    /// 운영 쪽 세션 id
+    /// 이 클러스터가 정한 id. 장애 조치하면 되살린 VM의 스냅샷이 이 id를 쓴다.
     pub id: Uuid,
     /// 운영 쪽에서 시점을 잡은 때(유닉스 초)
     pub at: u64,
@@ -215,6 +244,10 @@ pub struct ReplicaPoint {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub consistency: Option<Consistency>,
+    /// 회차를 시작할 때 운영 쪽 VM이 이미 꺼져 있었다: 끄기 전의 쓰기가 모두 들어 있다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub source_stopped: bool,
     /// 이 회차에 바뀐 바이트
     pub changed_bytes: u64,
     /// VM 설정의 열쇠([`VmReplicaStatus::settings`])
@@ -229,14 +262,124 @@ pub struct ReplicaPoint {
     pub keep_until: Option<u64>,
 }
 
-/// 시점 `id`의 스냅샷 태그
+/// 시점 `id`의 스냅샷 태그. VM 스냅샷의 태그와 같은 모양이라, 장애 조치한 VM은 옛 시점을 스냅샷 기록만 만들어 이어 쓴다.
 pub fn point_tag(id: Uuid) -> String {
-    format!("{POINT_PREFIX}{}", id.simple())
+    id.to_string()
 }
 
 /// 태그가 시점의 것이면 그 id
 pub fn parse_point_tag(tag: &str) -> Option<Uuid> {
-    crate::replication::parse_simple(tag.strip_prefix(POINT_PREFIX)?)
+    tag.parse().ok().filter(|id| point_tag(*id) == tag)
+}
+
+/// 복제의 시점들을 백업 사본의 모양으로 낸다(새것부터 `limit`개). DR 엔진은 사본과 시점을 한 목록에서 고른다. 풀도 저장소도 없는
+/// 것이 시점이고([`super::PointKind::of`]), 저장하지 않는다. `source_ca`가 시점들이 온 클러스터가 아니면 없다. 이 클러스터가 VM
+/// 설정을 읽지 못하는 시점은 뺀다([`unreadable`]).
+pub fn recovery_copies(replica: &VmReplica, source_ca: &str, limit: usize) -> Vec<Backup> {
+    let status = &replica.status;
+    if status.source_ca.as_deref() != Some(source_ca) {
+        return Vec::new();
+    }
+    let specs: BTreeMap<&String, VmSpec> = status
+        .settings
+        .iter()
+        .filter_map(|(key, s)| Some((key, VmSpec::deserialize(s).ok()?)))
+        .collect();
+    let copy = |p: &ReplicaPoint| {
+        let vm_spec = specs.get(&p.settings)?.clone();
+        let at = jiff::Timestamp::from_second(i64::try_from(p.at).ok()?).ok()?;
+        let mut copy: Backup = Resource::new(
+            format!("{}@{at}", replica.spec.vm),
+            BackupSpec {
+                vm: status.source_vm.unwrap_or_default(),
+                vm_name: replica.spec.vm.clone(),
+                pool: String::new(),
+                store: None,
+                source: None,
+                vm_spec,
+                job: None,
+                origin: Some(BackupOrigin {
+                    cluster: String::new(),
+                    ca_fingerprint: source_ca.into(),
+                    backup: p.id,
+                    job: None,
+                }),
+                incremental: false,
+                max_chain: None,
+            },
+        );
+        copy.id = p.id;
+        copy.status = BackupStatus {
+            phase: BackupPhase::Ready,
+            created_at: Some(p.at),
+            consistency: p.consistency,
+            ..Default::default()
+        };
+        Some(copy)
+    };
+    let newest_first = status.points.iter().rev();
+    newest_first.filter_map(copy).take(limit).collect()
+}
+
+impl VmReplicaStatus {
+    /// 되살릴 수 있는 시점이 있는지. 장애 조치한 복제에 남은 시점은 무엇으로 되살렸는지의 기록일 뿐이다.
+    pub fn holds_points(&self) -> bool {
+        self.phase != ReplicaPhase::Recovered && !self.points.is_empty()
+    }
+}
+
+impl VmReplica {
+    /// 도는 복제가 잇달아 실패하거나 사람이 손대야 하는지
+    pub fn is_failing(&self) -> bool {
+        !self.spec.paused
+            && self.status.phase != ReplicaPhase::Recovered
+            && (self.status.phase == ReplicaPhase::Failed || self.status.failures >= FAILED_ROUNDS)
+    }
+}
+
+/// watch 사건의 `status`에서 시점들의 VM 설정을 뺀다. 운영 쪽 VM의 cloud-init 등이 들어 있고, 장애 조치만 쓴다.
+pub fn redact_status_json(status: &mut serde_json::Value) {
+    if let Some(s) = status.as_object_mut() {
+        s.remove("settings");
+        for p in s
+            .get_mut("points")
+            .and_then(|p| p.as_array_mut())
+            .into_iter()
+            .flatten()
+        {
+            p["settings"] = "".into();
+        }
+    }
+}
+
+/// 시점 `point`로 장애 조치할 때 남기는 시점(오래된 것부터, 끝이 `point`): 그 앞의 새것 [`KEEP_OLDER`]개까지, 디스크가 같은 것만.
+/// 되살린 VM의 스냅샷이 된다. `point`가 없으면 비어 있다.
+pub fn kept_points(status: &VmReplicaStatus, point: Uuid) -> Vec<ReplicaPoint> {
+    let Some(at) = status.points.iter().position(|p| p.id == point) else {
+        return Vec::new();
+    };
+    let disks = |p: &ReplicaPoint| status.settings.get(&p.settings).map(|s| s.get("disks"));
+    let chosen = disks(&status.points[at]);
+    let older = status.points[..at].iter().rev();
+    let mut kept: Vec<ReplicaPoint> = older
+        .filter(|p| disks(p) == chosen)
+        .take(KEEP_OLDER)
+        .cloned()
+        .collect();
+    kept.reverse();
+    kept.push(status.points[at].clone());
+    kept
+}
+
+/// 가장 새 시점의 VM 설정을 이 클러스터가 읽지 못하는지(운영 쪽이 더 새 버전이라 모르는 칸이 있다)
+pub fn unreadable(replica: &VmReplica) -> bool {
+    let status = &replica.status;
+    status.points.last().is_some_and(|p| {
+        status
+            .settings
+            .get(&p.settings)
+            .is_none_or(|s| VmSpec::deserialize(s).is_err())
+    })
 }
 
 /// 회차를 돌 때인지. 실패가 이어지면 30초부터 두 배씩 물러서되 간격과 10분을 넘지 않는다.
@@ -290,6 +433,7 @@ mod tests {
                 id: Uuid::from_u128(u128::from(i) + 1),
                 at: 1000 * 86_400 + i * every,
                 consistency: None,
+                source_stopped: false,
                 changed_bytes: 0,
                 settings: "a".into(),
                 suspicious: false,
@@ -317,6 +461,32 @@ mod tests {
         let mut want: Vec<u64> = (23..47).map(|h| h * HOUR + 55 * 60).collect();
         want.extend((0..6).map(|i| 47 * HOUR + (30 + i * 5) * 60));
         assert_eq!(got, want);
+    }
+
+    /// 고른 시점과 그 앞의 다섯이 남는다. 더 새것과 디스크가 다른 것은 VM의 스냅샷이 될 수 없다.
+    #[test]
+    fn a_failover_keeps_the_point_and_five_older_ones() {
+        let mut status = VmReplicaStatus {
+            points: points(10, 300),
+            ..Default::default()
+        };
+        let disks = |names: &[&str]| {
+            let of = |n: &&str| serde_json::json!({ "volume": n });
+            serde_json::json!({ "disks": names.iter().map(of).collect::<Vec<_>>(), "memory_mib": names.len() })
+        };
+        status.settings = [("a", disks(&["x"])), ("b", disks(&["x", "y"]))]
+            .map(|(k, v)| (k.to_string(), v))
+            .into();
+        let id = |i: u128| Uuid::from_u128(i);
+        let kept = |s: &VmReplicaStatus, point| -> Vec<Uuid> {
+            kept_points(s, point).iter().map(|p| p.id).collect()
+        };
+        assert_eq!(kept(&status, id(8)), (3..=8).map(id).collect::<Vec<_>>());
+        assert_eq!(kept(&status, id(2)), [id(1), id(2)]);
+        status.points[5].settings = "b".into();
+        assert_eq!(kept(&status, id(8)), [2, 3, 4, 5, 7, 8].map(id));
+        assert_eq!(kept(&status, id(6)), [id(6)]);
+        assert!(kept(&status, id(99)).is_empty());
     }
 
     #[test]
@@ -409,11 +579,10 @@ mod tests {
     }
 
     #[test]
-    fn point_tags_are_not_taken_for_vm_snapshots() {
+    fn point_tags_are_the_ids_of_the_points() {
         let id = Uuid::from_u128(7);
         let tag = point_tag(id);
         assert_eq!(parse_point_tag(&tag), Some(id));
-        assert!(tag.parse::<Uuid>().is_err());
         assert_eq!(parse_point_tag(&id.simple().to_string()), None);
         assert_eq!(crate::backup_api::parse_checkpoint(&tag), None);
     }

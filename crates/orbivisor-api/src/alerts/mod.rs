@@ -212,6 +212,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_bucket() {
         require_feature(&state.cluster, orbivisor_types::node::S3_BUCKETS)?;
     }
+    // 연속 복제 조건(계획 196)도 옛 노드가 풀지 못한다.
+    if spec.condition.is_dr_replication() {
+        require_feature(&state.cluster, orbivisor_types::node::DR_REPLICATION)?;
+    }
     // 공유 폴더 조건(계획 194 2부)도 옛 노드가 풀지 못한다.
     if spec.condition.is_share() {
         require_feature(&state.cluster, orbivisor_types::node::SHARED_FOLDERS)?;

@@ -1066,10 +1066,10 @@ pub async fn data_hashes(
     Ok(Json(page))
 }
 
-/// 세션을 열 때 읽은 펌웨어 상태(`uefi-vars`·`tpm`, 계획 196) — 200. 열 때 `firmware`를 달라고 하지 않았거나 VM에 없으면 404
+/// 세션을 열 때 읽은 펌웨어 상태(`uefi-vars`·`tpm`)와 VM 설정(`vm-spec`, JSON — 계획 196) — 200. 열 때 `firmware`를 달라고 하지 않았거나 VM에 없으면 404
 /// `no_firmware`, 암호화 VM의 TPM이면 409 `tpm_encrypted`. 읽을 때마다 감사에 남는다.
 #[utoipa::path(get, path = "/backup-data/{id}/firmware/{kind}", tag = "backup-api",
-    params(("id" = Uuid, Path, description = "session id"), ("kind" = String, Path, description = "uefi-vars or tpm"),
+    params(("id" = Uuid, Path, description = "session id"), ("kind" = String, Path, description = "uefi-vars, tpm or vm-spec"),
         ("x-backup-ticket" = String, Header, description = "the ticket from opening the session")),
     responses((status = 200, content_type = "application/octet-stream", description = "the bytes"),
         (status = "4XX", body = crate::error::ErrorBody)))]

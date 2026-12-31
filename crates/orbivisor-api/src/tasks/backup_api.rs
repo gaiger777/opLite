@@ -17,8 +17,8 @@ use std::time::Duration;
 use bytes::Bytes;
 use orbivisor_driver::{FleeceRequest, MirrorProgress, NbdSource, NbdTarget};
 use orbivisor_types::backup_api::{
-    DataDisk, FIRMWARE_TPM, FIRMWARE_UEFI_VARS, LABEL_CHECKPOINT, LABEL_CLOSE, LABEL_RESULT,
-    MAX_CHAINS, SESSION_MAX_S, SessionMode, checkpoint_name, parse_checkpoint,
+    DataDisk, FIRMWARE_TPM, FIRMWARE_UEFI_VARS, FIRMWARE_VM_SPEC, LABEL_CHECKPOINT, LABEL_CLOSE,
+    LABEL_RESULT, MAX_CHAINS, SESSION_MAX_S, SessionMode, checkpoint_name, parse_checkpoint,
 };
 use orbivisor_types::storage::{StoragePool, Volume, VolumeSpec};
 use orbivisor_types::task::{Task, TaskSpec};
@@ -227,15 +227,24 @@ async fn prune_bitmaps(ctx: &Ctx, vm: Uuid, chain: Option<&str>, keep: Uuid) {
     }
 }
 
-/// VM의 펌웨어 상태를 메모리에 읽는다(저장소 백업이 담는 것과 같다). 암호화 VM의 TPM 상태는 담지 않는다.
+/// VM의 펌웨어 상태와 설정을 메모리에 읽는다(저장소 백업이 담는 것과 같다). 암호화 VM의 TPM 상태와 감싼 키는 담지 않는다.
 async fn read_firmware(ctx: &Ctx, vm: Uuid) -> Result<SessionFirmware, String> {
     let vm = get_vm(ctx, vm)?;
     let Firmware { vars, tpm } = super::backup_store::read_firmware(ctx, &vm).await?;
     let tpm_encrypted = tpm.is_some() && vm.spec.encryption.is_some();
     let tpm = tpm.map(Zeroizing::new).filter(|_| !tpm_encrypted);
+    let mut spec = vm.spec;
+    if let Some(e) = &mut spec.encryption {
+        e.redact();
+    }
+    let spec = serde_json::to_vec(&spec).map_err(|e| e.to_string())?;
     let blobs = [
         (FIRMWARE_UEFI_VARS, vars.map(Bytes::from)),
         (FIRMWARE_TPM, tpm.map(Bytes::from_owner)),
+        (
+            FIRMWARE_VM_SPEC,
+            Some(Bytes::from_owner(Zeroizing::new(spec))),
+        ),
     ];
     Ok(SessionFirmware {
         blobs: blobs

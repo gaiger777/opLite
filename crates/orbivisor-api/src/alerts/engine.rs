@@ -1491,6 +1491,15 @@ impl Engine {
                         None => continue,
                     }
                 }
+                // 연속 복제가 잇달아 실패함(계획 196)
+                AlertCondition::DrReplicaFailed { .. } => {
+                    match replica_findings(self.cluster(), &rule.spec.condition) {
+                        Some(f) => {
+                            self.subject_rule(now, &rule, f, "The recovery plan was deleted.")
+                        }
+                        None => continue,
+                    }
+                }
                 // 하드웨어 이벤트(계획 82 §7.4): 노드마다 새 이벤트를 한 번
                 AlertCondition::HwEvent { level } => {
                     let f = self.hw_event_findings(&rule, level, nodes, now);
@@ -1674,6 +1683,7 @@ impl Engine {
         let ceph_s3 = all_have(nodes, orbivisor_types::node::CEPH_S3);
         let shares = all_have(nodes, orbivisor_types::node::SHARED_FOLDERS);
         let buckets = all_have(nodes, orbivisor_types::node::S3_BUCKETS);
+        let replication = all_have(nodes, orbivisor_types::node::DR_REPLICATION);
         let reclaim = all_have(nodes, orbivisor_types::node::MEMORY_RECLAIM);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
@@ -1707,6 +1717,7 @@ impl Engine {
                 && (ceph_s3 || !spec.condition.is_ceph_s3())
                 && (shares || !spec.condition.is_share())
                 && (buckets || !spec.condition.is_bucket())
+                && (replication || !spec.condition.is_dr_replication())
                 && (reclaim || !spec.condition.is_memory_reclaim())
                 && (vm_ft || !spec.condition.is_ft())
         };
@@ -3513,6 +3524,47 @@ pub(super) fn source_returned(
             })
             .collect(),
     )
+}
+
+/// 계획마다: 도는 연속 복제 가운데 잇달아 [`FAILED_ROUNDS`](dr::replica::FAILED_ROUNDS)번 실패했거나 사람이 손대야 하는 것이 있으면 참
+pub(super) fn replica_findings(
+    c: &Cluster,
+    condition: &AlertCondition,
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    let (_, plans) = c.list::<RecoveryPlanSpec>().ok()?;
+    let (_, replicas) = c.list::<dr::replica::VmReplicaSpec>().ok()?;
+    let plans = plans.iter().filter(|p| condition.applies_to_plan(&p.name));
+    let find = |p: &dr::RecoveryPlan| {
+        let mine: Vec<_> = replicas.iter().filter(|r| r.spec.plan == p.id).collect();
+        let failing: Vec<String> = mine
+            .iter()
+            .filter(|r| r.is_failing())
+            .map(|r| {
+                let why = r.status.error.as_deref().unwrap_or("needs attention");
+                format!("{}: {why}", r.spec.vm)
+            })
+            .collect();
+        let detail = (!failing.is_empty()).then(|| {
+            format!(
+                "plan {}: replication of {} of {} VMs is failing ({})\nPlan: {}",
+                p.name,
+                failing.len(),
+                mine.len(),
+                failing.join("; "),
+                plan_path(&p.name)
+            )
+        });
+        let subject = AlertSubject {
+            kind: SubjectKind::RecoveryPlan,
+            id: p.id,
+            name: p.name.clone(),
+            node: None,
+            port: None,
+            component: None,
+        };
+        (subject, detail.is_some(), detail)
+    };
+    Some(plans.map(find).collect())
 }
 
 /// 부하 분산 프록시들이 본 것을 쓰는 조건

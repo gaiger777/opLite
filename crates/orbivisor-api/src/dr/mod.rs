@@ -28,6 +28,7 @@ use orbivisor_types::backup_job::{
     BackupJob, BackupJobSpec, BackupJobStatus, JobSchedule, Keep, ReplicateTarget, VmSelector,
     next_run,
 };
+use orbivisor_types::dr::replica::{ReplicaPhase, VmReplica};
 use orbivisor_types::dr::{
     self, DEFAULT_MAX_PARALLEL, DR_LABEL, DR_TEST_LABEL, DrCleanupTarget, DrPhase, DrRun,
     DrRunKind, DrRunSpec, DrRunState, DrRunStatus, ERR_CLEANUP_REQUIRED,
@@ -58,7 +59,7 @@ use crate::resources::{
     CreateRequest, List, MigratedFromQuery, UpdateRequest, check_name, if_match, lookup,
 };
 use crate::state::AppState;
-use replica::DeleteReplicasQuery;
+use replica::{DeleteReplicasQuery, OverwriteVmsQuery};
 
 pub use protection::{DrProtection, DrProtectionConfig};
 pub use replica::agent::{ReplicaAgent, ReplicaAgentConfig};
@@ -211,9 +212,10 @@ fn alert_warnings(state: &AppState, name: &str) -> Vec<String> {
 }
 
 /// 복구 계획을 만든다(설계 §3.1). 이름이 겹치면 409 `name_taken`, 원격이 없으면 409 `dr_source_missing`. 첫 보호 상태를
-/// 곧 센다. 이 계획을 지켜보는 켠 DR 경보 규칙이 없으면 `warnings`에 적는다.
+/// 곧 센다. 이 계획을 지켜보는 켠 DR 경보 규칙이 없으면 `warnings`에 적는다. `overwrite_vms`는 되돌리기다: 남은 옛 VM을 지우고 그
+/// 디스크에 받는다. 넘겨받을 수 없으면 409 `dr_overwrite_refused`이고 계획을 만들지 않는다.
 #[utoipa::path(post, path = "/dr-plans", tag = "dr",
-    params(MigratedFromQuery),
+    params(MigratedFromQuery, OverwriteVmsQuery),
     request_body = CreateRequest<RecoveryPlanSpec>,
     responses((status = 201, body = RecoveryPlanWritten), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn create_plan(
@@ -221,6 +223,7 @@ pub async fn create_plan(
     principal: Principal,
     audit: AuditNote,
     Query(migrated): Query<MigratedFromQuery>,
+    Query(overwrite): Query<OverwriteVmsQuery>,
     Json(req): Json<CreateRequest<RecoveryPlanSpec>>,
 ) -> Result<(StatusCode, Json<RecoveryPlanWritten>), ApiError> {
     state.authorize(&principal, Action::Write, RecoveryPlanSpec::KIND)?;
@@ -234,7 +237,10 @@ pub async fn create_plan(
     plan.labels = req.labels;
     set_migrated_from(&mut plan.labels, migrated);
     plan.status = first_status(&state, &plan)?;
+    let names = overwrite.overwrite_vms.as_deref();
+    let reused = replica::reuse::prepare(&state, &plan, names, &audit)?;
     plan.revision = state.cluster.create(&plan).await?;
+    replica::reuse::start(&state.cluster, &reused).await?;
     let warnings = alert_warnings(&state, &plan.name);
     Ok((
         StatusCode::CREATED,
@@ -517,16 +523,16 @@ pub async fn plan_report(
 ) -> Result<Json<DrReport>, ApiError> {
     state.authorize(&principal, Action::Read, RecoveryPlanSpec::KIND)?;
     let plan = lookup::<RecoveryPlanSpec>(&state.cluster, &key)?;
-    let backups = state.cluster.list::<BackupSpec>()?.1;
     let remotes = state.cluster.list::<RemoteSpec>()?.1;
     let ca = protection::source_ca(&plan.spec, &remotes);
+    let backups = replica::recovery_sources(&state.cluster, plan.id, ca)?;
     let at = now();
     let protection = dr::protection_at(&plan.spec, &backups, ca, at, q.point_in_time);
     let failover_readiness = dr::failover_readiness_at(
         &plan.spec,
         &backups,
         ca,
-        &inventory(&state.cluster)?,
+        &inventory(&state.cluster, plan.id)?,
         q.point_in_time,
     );
     let runs = runs_of(&state.cluster, plan.id)?;
@@ -665,9 +671,14 @@ struct RunOptions {
     id: Option<Uuid>,
 }
 
-/// 이 클러스터에 있는 네트워크·보안 그룹·풀·노드 이름(장애 조치 준비 검사)
-fn inventory(c: &Cluster) -> Result<dr::DrInventory, ApiError> {
+/// 이 클러스터에 있는 네트워크·보안 그룹·풀·노드 이름과 읽지 못하는 복제(계획 `plan`의 장애 조치 준비 검사)
+fn inventory(c: &Cluster, plan: Uuid) -> Result<dr::DrInventory, ApiError> {
     Ok(dr::DrInventory {
+        unreadable: replica::replicas_of(c, plan)?
+            .into_iter()
+            .filter(dr::replica::unreadable)
+            .map(|r| r.spec.vm)
+            .collect(),
         networks: c
             .list::<NetworkSpec>()?
             .1
@@ -724,15 +735,20 @@ async fn start_run(
         skip_vms: opts.skip_vms,
         point_in_time: opts.point_in_time,
     };
-    let backups = c.list::<BackupSpec>()?.1;
     let remotes = c.list::<RemoteSpec>()?.1;
     let at = now();
     let ca = protection::source_ca(&plan.spec, &remotes);
+    let backups = replica::recovery_sources(c, plan.id, ca)?;
     let mut status = DrRunStatus::start(&spec, &backups, ca, at);
     status.preempted_test = opts.preempted_test;
     if kind == DrRunKind::Test {
-        status.failover_readiness =
-            dr::failover_readiness_at(&plan.spec, &backups, ca, &inventory(c)?, spec.point_in_time);
+        status.failover_readiness = dr::failover_readiness_at(
+            &plan.spec,
+            &backups,
+            ca,
+            &inventory(c, plan.id)?,
+            spec.point_in_time,
+        );
     }
     let base = dr::run_name(&plan.name, kind_word(kind), at);
     let mut run: DrRun = Resource::new(base.clone(), spec);
@@ -850,7 +866,7 @@ fn check_points(
     if allow {
         return Ok(());
     }
-    let backups = state.cluster.list::<BackupSpec>()?.1;
+    let backups = replica::recovery_sources(&state.cluster, plan.id, Some(ca))?;
     let missing: Vec<String> = plan
         .spec
         .vms()
@@ -944,7 +960,7 @@ pub async fn test_plan(
         req.allow_missing,
         &req.skip_vms,
     )?;
-    let backups = state.cluster.list::<BackupSpec>()?.1;
+    let backups = replica::recovery_sources(&state.cluster, plan.id, Some(&ca))?;
     // 실행이 고를 사본(`point_in_time`)이 쓰는 네트워크로 센다(리뷰 2).
     let bubbles = dr::bubble_sources_at(&plan.spec, &backups, Some(&ca), req.point_in_time);
     if !bubbles.is_empty() && crate::sdn::require_ready(&state.cluster).is_err() {
@@ -998,13 +1014,13 @@ pub struct FailoverRequest {
     pub point_in_time: Option<u64>,
 }
 
-/// 운영 쪽(원격)에 닿는지 본다(저장한 CA와 토큰으로 `GET /cluster`, 10초 제한).
+/// 운영 쪽(원격)에 닿는지 본다(저장한 CA와 토큰으로 `GET /auth/whoami`, 10초 제한). 토큰의 권한은 [`planned_preflight`]가 본다.
 async fn reach(remote: &Remote) -> Result<(), String> {
     let work = async {
         let client = RemoteClient::new(&remote.spec.url, &remote.spec.ca_pem, &remote.spec.token)
             .map_err(|e| e.to_string())?;
         client
-            .get_json::<serde_json::Value>("/cluster")
+            .get_json::<serde_json::Value>("/auth/whoami")
             .await
             .map(|_| ())
             .map_err(|e| e.to_string())
@@ -1021,7 +1037,8 @@ pub struct PreflightProblem {
     /// 원격이 없음), `vm_missing`(운영 쪽에 그 VM이 없음), `no_backup_pool`(운영 쪽 지난 백업도 `source_backup_pool`도 없음),
     /// `no_receiving_pool`(이 클러스터에 사본을 받을 백업 풀이 없음), `unreadable`(운영 쪽 목록을 읽지 못함),
     /// `dr_readiness`(이 클러스터에 복원할 네트워크 맵 대상·보안 그룹·풀·노드가 없음 — 운영 쪽 VM의 지금 NIC로 셈),
-    /// `dr_name_taken`(이 클러스터에 그 이름의, 이 계획이 되살리지 않은 VM이 있음)
+    /// `dr_name_taken`(이 클러스터에 그 이름의, 이 계획이 되살리지 않은 VM이 있음). 연속 복제하는 VM은 토큰의 `vm.power`
+    /// (`token_privilege`)와 복제가 도는지(`replica_not_running`)를 보고 백업·풀·원격은 보지 않는다.
     pub code: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -1037,9 +1054,16 @@ fn problem(code: &str, vm: Option<&str>, message: String) -> PreflightProblem {
     }
 }
 
+fn unreadable(vm: &str) -> String {
+    format!(
+        "this cluster cannot read the settings of VM {vm} in its replica; the source runs a newer version, so upgrade this cluster first"
+    )
+}
+
 /// 계획된 이전의 사전 검사(리뷰 1): 운영 쪽에서 아무것도 끄기 전에 끝까지 갈 수 있는지 본다 — 원격 토큰의 역할(admin),
 /// 운영 쪽에 이 클러스터의 원격(CA 지문)이 있는지, 계획의 VM이 운영 쪽에 있고 마지막 백업을 뜰 풀(지난 백업의 풀·저장소,
-/// 없으면 `source_backup_pool`)이 있는지, 이 클러스터에 사본을 받을 백업 풀이 있는지.
+/// 없으면 `source_backup_pool`)이 있는지, 이 클러스터에 사본을 받을 백업 풀이 있는지. 연속 복제하는 VM은 끄기만 하면 되므로
+/// 토큰이 그 VM을 끌 수 있고 복제가 도는지만 본다.
 async fn planned_preflight(
     state: &AppState,
     plan: &RecoveryPlan,
@@ -1064,10 +1088,15 @@ async fn planned_preflight(
             format!("cannot read {what} on the source cluster: {e}"),
         )
     };
+    let replicated: BTreeSet<&str> = plan.spec.replicated().map(|v| v.vm.as_str()).collect();
+    let backs_up = plan
+        .spec
+        .vms()
+        .any(|(_, v)| !replicated.contains(v.vm.as_str()));
     match side.get("/auth/whoami").await {
         Ok(me) => {
             let role = me["role"].as_str().unwrap_or("none");
-            if role != "admin" {
+            if backs_up && role != "admin" {
                 out.push(problem(
                     "token_role",
                     None,
@@ -1084,6 +1113,7 @@ async fn planned_preflight(
         }
     }
     match side.get("/remotes").await {
+        _ if !backs_up => {}
         Ok(list) => {
             let here = list["items"]
                 .as_array()
@@ -1109,11 +1139,13 @@ async fn planned_preflight(
     };
     let backups = match side.get("/backups").await {
         Ok(b) => b,
+        Err(_) if !backs_up => serde_json::Value::Null,
         Err(e) => {
             out.push(read("the backups", e));
             return out;
         }
     };
+    let replicas = replica::replicas_of(&state.cluster, plan.id).unwrap_or_default();
     let names: BTreeSet<&str> = vms["items"]
         .as_array()
         .into_iter()
@@ -1140,6 +1172,11 @@ async fn planned_preflight(
                 Some(&v.vm),
                 format!("VM {} is not on the source cluster", v.vm),
             ));
+            continue;
+        }
+        if replicated.contains(v.vm.as_str()) {
+            out.extend(replica_problem(&replicas, &v.vm));
+            out.extend(power_problem(&side, &remote.name, &v.vm).await);
             continue;
         }
         let has_backup = backups["items"].as_array().into_iter().flatten().any(|b| {
@@ -1183,7 +1220,7 @@ async fn planned_preflight(
                 .ok()
             })
     };
-    match inventory(&state.cluster) {
+    match inventory(&state.cluster, plan.id) {
         Ok(here) => {
             for r in dr::planned_readiness(&plan.spec, &here, source_nics) {
                 for i in &r.issues {
@@ -1194,6 +1231,10 @@ async fn planned_preflight(
                         dr::ReadinessKind::Node => "node",
                         dr::ReadinessKind::GpuPool => "gpu pool",
                         dr::ReadinessKind::RecoveryPoint => continue,
+                        dr::ReadinessKind::ReplicaSettings => {
+                            out.push(problem("dr_readiness", Some(&r.vm), unreadable(&r.vm)));
+                            continue;
+                        }
                     };
                     out.push(problem(
                         "dr_readiness",
@@ -1230,6 +1271,57 @@ async fn planned_preflight(
         }
     }
     out
+}
+
+/// 연속 복제하는 VM `vm`의 복제가 돌고 있지 않으면 그 문제. 이미 장애 조치한 것은 되살린 VM을 이어 받으므로 문제가 아니다.
+fn replica_problem(replicas: &[VmReplica], vm: &str) -> Option<PreflightProblem> {
+    let r = replicas.iter().find(|r| r.spec.vm == vm);
+    let error = r.and_then(|r| r.status.error.as_deref());
+    let why = match r {
+        Some(r) if r.status.phase == ReplicaPhase::Recovered => return None,
+        None => "has not started yet; try again in a minute".to_string(),
+        Some(r) if r.spec.paused => "is paused; resume it first".into(),
+        Some(r) if r.status.points.is_empty() => {
+            "has no recovery point yet; wait for the first one".into()
+        }
+        Some(_) => format!("fails: {}", error?),
+    };
+    Some(problem(
+        "replica_not_running",
+        Some(vm),
+        format!("replication of VM {vm} {why}"),
+    ))
+}
+
+/// 원격의 토큰이 운영 쪽 VM `vm`을 끌 수 없으면 그 문제
+async fn power_problem(
+    side: &scheduler::SourceSide,
+    remote: &str,
+    vm: &str,
+) -> Option<PreflightProblem> {
+    let path = format!(
+        "/permissions/effective?object=vm/{}",
+        scheduler::path_segment(vm)
+    );
+    let (code, message) = match side.get(&path).await {
+        Ok(p) => {
+            let has = p["privileges"].as_array().into_iter().flatten();
+            if has.into_iter().any(|p| p == "vm.power") {
+                return None;
+            }
+            (
+                "token_privilege",
+                format!(
+                    "the token of remote {remote:?} cannot stop VM {vm} on the source cluster; it needs the vm.power privilege"
+                ),
+            )
+        }
+        Err(e) => (
+            "unreadable",
+            format!("cannot read what the token may do with VM {vm} on the source cluster: {e}"),
+        ),
+    };
+    Some(problem(code, Some(vm), message))
 }
 
 /// 도는 시험을 장애 조치가 끊는다(리뷰 1): 곧 `cancelled`(진행 중인 Task는 그대로 — 그 VM은 라벨로 뒷정리 대상), 자동
@@ -1316,7 +1408,7 @@ pub async fn failover_plan(
         FailoverMode::Planned => {
             if req.point_in_time.is_some() || req.allow_missing || !req.skip_vms.is_empty() {
                 return Err(bad(
-                    "point_in_time, allow_missing and skip_vms are for mode disaster; a planned failover takes new backups of all VMs",
+                    "point_in_time, allow_missing and skip_vms are for mode disaster; a planned failover copies the last state of all VMs",
                 ));
             }
             if let Err(e) = reach(&source).await {

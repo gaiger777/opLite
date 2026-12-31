@@ -177,6 +177,20 @@ pub enum TaskOp {
         #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
         remap: Option<crate::backup::RestoreRemap>,
     },
+    /// 복제 `replica`(계획 196)의 시점 `point`로 대상 id(미리 정한 새 VM id)의 새 VM `name`을 만든다. 복제를 맡은 노드에서 돈다.
+    /// `test`면 디스크를 복사하고 복제는 이어 간다. 아니면 복제를 멈추고 그 디스크를 그대로 쓴다. 넣기는 기능 `dr-replication` 뒤.
+    ReplicaRecover {
+        replica: Uuid,
+        point: Uuid,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+        folder: Option<Uuid>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+        remap: Option<crate::backup::RestoreRemap>,
+        test: bool,
+    },
     /// 대상 백업(`ready`)을 원격 `remote`의 백업 풀 `pool`에 사본으로 보낸다. 백업 풀을 읽을 수 있는
     /// 노드에서 돈다.
     BackupReplicate {

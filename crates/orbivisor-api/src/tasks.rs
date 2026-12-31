@@ -34,6 +34,7 @@ pub(crate) mod network_migrate;
 mod pool_file;
 // DPM 대기·깨우기(계획 93-5)
 mod power;
+mod replica_recover;
 mod replicate;
 pub mod restart;
 mod san;
@@ -828,7 +829,8 @@ async fn sweep_block_tags(ctx: Arc<Ctx>) {
         }
     };
     for volume in volumes {
-        if volume.status.phase != VolumePhase::Ready {
+        // 복제 볼륨의 태그는 시점이고, 그 노드의 복제가 맡는다.
+        if volume.status.phase != VolumePhase::Ready || volume.spec.replica_of.is_some() {
             continue;
         }
         let Ok(Some(pool)) = ctx
@@ -1104,6 +1106,7 @@ fn queue(ctx: &Ctx, task: &Task) -> Option<Uuid> {
         TaskOp::BackupRestore { backup, .. } | TaskOp::BackupLiveRestore { backup, .. } => {
             return Some(backup);
         }
+        TaskOp::ReplicaRecover { replica, .. } => return Some(replica),
         // 저장소 Task는 저장소의 줄(같은 저장소의 GC·검증은 이 노드 안에서 차례로 — 계획 68 §10.2. 다른 노드에서는 함께
         // 돌 수 있다: GC는 가리키지 않는 청크만, 검증은 가리키는 청크만 건드리고 잠금은 Raft의 저장소 상태다 — 리뷰 1 M5)
         TaskOp::BackupStoreInit
@@ -1297,6 +1300,7 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
         TaskOp::VmMigrate { .. }
             | TaskOp::VmBackup { .. }
             | TaskOp::BackupRestore { .. }
+            | TaskOp::ReplicaRecover { .. }
             | TaskOp::BackupReplicate { .. }
             | TaskOp::VmImport { .. }
             | TaskOp::NodeUpgrade
@@ -1549,6 +1553,7 @@ async fn cleanup(ctx: &Ctx, task: &Task, error: &str, unfinished: bool, code: Op
     }
     if let TaskOp::VmClone { .. }
     | TaskOp::BackupRestore { .. }
+    | TaskOp::ReplicaRecover { .. }
     | TaskOp::ContainerCreate { .. }
     | TaskOp::VmEncrypt { .. }
     | TaskOp::VmDecrypt = task.spec.op
@@ -1839,6 +1844,24 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
                     remap.as_ref(),
                     false,
                 )
+            })
+            .await;
+        }
+        TaskOp::ReplicaRecover {
+            replica,
+            point,
+            name,
+            folder,
+            remap,
+            test,
+        } => {
+            return boxed(|| {
+                let new = replica_recover::NewVm {
+                    name,
+                    folder: *folder,
+                    remap: remap.as_ref(),
+                };
+                replica_recover::recover(ctx, task, *replica, *point, new, *test)
             })
             .await;
         }

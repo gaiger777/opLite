@@ -414,6 +414,7 @@ pub fn ft_allows(op: &TaskOp) -> FtRule {
         | TaskOp::VmReboot
         | TaskOp::VmHaRecover { .. }
         | TaskOp::BackupRestore { .. }
+        | TaskOp::ReplicaRecover { .. }
         | TaskOp::ContainerCreate { .. }
         | TaskOp::VolumeCreate
         | TaskOp::VolumeImport { .. }

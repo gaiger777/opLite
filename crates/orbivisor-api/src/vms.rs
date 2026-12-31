@@ -3175,6 +3175,12 @@ pub async fn delete_vm(
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;
+    delete_checked(&state, &vm, if_match(&headers)?).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// 지울 수 있는 VM인지: 꺼져 있고, 템플릿이 아니고, 스냅샷도 도는 Task도 없다.
+pub(crate) fn check_deletable(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
     // 되돌리기 Task가 블록 백엔드의 기반 스냅샷을 풀어야 낡은 `opl-base`가 남지 않는다(계획 58 §3).
     if vm.spec.template {
         return Err(ApiError::conflict(
@@ -3186,13 +3192,13 @@ pub async fn delete_vm(
         ));
     }
     // 라이브 복원 중인 VM은 취소(`discard`)로만 지운다(계획 68 §11.4 — 오버레이·헬퍼를 함께 치움).
-    check_not_restoring(&vm)?;
-    check_no_migration(&state, &vm)?;
-    check_no_untemplate_task(&state, &vm)?;
-    if !is_stopped(&vm) {
-        return Err(vm_running(&vm, "delete"));
+    check_not_restoring(vm)?;
+    check_no_migration(state, vm)?;
+    check_no_untemplate_task(state, vm)?;
+    if !is_stopped(vm) {
+        return Err(vm_running(vm, "delete"));
     }
-    let snapshots = count_snapshots(&state, vm.id)?;
+    let snapshots = count_snapshots(state, vm.id)?;
     if snapshots > 0 {
         return Err(ApiError::conflict(
             "vm_has_snapshots",
@@ -3202,18 +3208,24 @@ pub async fn delete_vm(
             ),
         ));
     }
-    check_no_snapshot_task(&state, &vm)?;
-    state
-        .cluster
-        .delete::<VmSpec>(vm.id, if_match(&headers)?)
-        .await?;
+    check_no_snapshot_task(state, vm)
+}
+
+/// VM을 확인하고([`check_deletable`]) 지운다. 볼륨은 남는다. `revision`을 주면 그사이 바뀐 VM은 지우지 않는다.
+pub(crate) async fn delete_checked(
+    state: &AppState,
+    vm: &Vm,
+    revision: Option<u64>,
+) -> Result<(), ApiError> {
+    check_deletable(state, vm)?;
+    state.cluster.delete::<VmSpec>(vm.id, revision).await?;
     crate::permissions::drop_orphans(&state.cluster).await;
     // 이 VM에 붙은 유동 IP를 뗀다(계획 66 §9.5).
-    crate::routing::detach_vm(&state, vm.id).await;
+    crate::routing::detach_vm(state, vm.id).await;
     if let Err(e) = crate::tasks::ft_protect::drop_unused(&state.cluster, vm.id).await {
         tracing::warn!(vm = %vm.id, error = %e, "cannot remove the volumes of the secondary of a deleted VM");
     }
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 #[derive(Debug, Deserialize, IntoParams)]

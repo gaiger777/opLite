@@ -2,8 +2,10 @@
 //! 못하게 하고, 시점을 잃는 계획 수정·삭제를 확인받는다.
 
 pub(crate) mod agent;
+pub(crate) mod failover;
 mod head;
 pub(crate) mod keeper;
+pub(crate) mod reuse;
 mod source;
 
 use std::collections::BTreeSet;
@@ -12,7 +14,10 @@ use std::sync::Arc;
 use axum::extract::{Path, State};
 use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
-use orbivisor_types::dr::replica::{REPLICA_CHAIN, VmReplica, VmReplicaSpec, VmReplicaStatus};
+use orbivisor_types::backup::{Backup, BackupSpec};
+use orbivisor_types::dr::replica::{
+    REPLICA_CHAIN, ReplicaPhase, VmReplica, VmReplicaSpec, VmReplicaStatus, recovery_copies,
+};
 use orbivisor_types::dr::{RecoveryPlan, RecoveryPlanSpec};
 use orbivisor_types::node::DR_REPLICATION;
 use orbivisor_types::resource::{Resource, ResourceSpec};
@@ -26,9 +31,28 @@ use uuid::Uuid;
 use crate::audit::AuditNote;
 use crate::auth::{Action, Principal};
 use crate::cluster::require_feature;
-use crate::error::{ApiError, Json};
+use crate::error::{ApiError, Json, Query};
 use crate::resources::{List, lookup};
 use crate::state::AppState;
+
+pub(crate) use failover::{disk_bytes, holder, moving, point, sync_now};
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct OverwriteVmsQuery {
+    /// 이 클러스터에 남은 옛 VM 가운데 지우고 그 디스크에 복제를 받을 것의 이름(쉼표로 나눔). 되돌리기가 달라진 조각만 받게 한다. VM이
+    /// 꺼져 있고 스냅샷이 없어야 한다.
+    pub overwrite_vms: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub struct ResumeReplicaQuery {
+    /// 장애 조치해 되살린 VM을 지우고 그 디스크에 이어 받는다. VM이 꺼져 있고 스냅샷이 없어야 한다.
+    #[serde(default)]
+    pub overwrite: bool,
+}
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -66,6 +90,21 @@ pub(crate) fn replicas_of(cluster: &Cluster, plan: Uuid) -> Result<Vec<VmReplica
     Ok(all)
 }
 
+/// 계획 `plan`이 고를 수 있는 복구 지점: 백업 사본 모두와 그 계획의 복제 시점([`recovery_copies`])
+pub(crate) fn recovery_sources(
+    cluster: &Cluster,
+    plan: Uuid,
+    source_ca: Option<&str>,
+) -> Result<Vec<Backup>, ClusterError> {
+    let mut all = cluster.list::<BackupSpec>()?.1;
+    if let Some(ca) = source_ca {
+        for r in replicas_of(cluster, plan)? {
+            all.extend(recovery_copies(&r, ca, usize::MAX));
+        }
+    }
+    Ok(all)
+}
+
 /// 계획이 복제하는 (VM, 풀)
 fn wanted(plan: &RecoveryPlanSpec) -> BTreeSet<(&str, &str)> {
     plan.replicated()
@@ -92,7 +131,7 @@ pub(super) fn check_removal(
     let keep = next.map(wanted).unwrap_or_default();
     let mut lost = replicas_of(cluster, plan.id)?;
     lost.retain(|r| {
-        !r.status.points.is_empty() && !keep.contains(&(r.spec.vm.as_str(), r.spec.pool.as_str()))
+        r.status.holds_points() && !keep.contains(&(r.spec.vm.as_str(), r.spec.pool.as_str()))
     });
     if lost.is_empty() || delete {
         return Ok(lost);
@@ -217,20 +256,23 @@ pub async fn pause_dr_replica(
     audit: AuditNote,
     Path(key): Path<String>,
 ) -> Result<Json<VmReplica>, ApiError> {
-    set_paused(&state, &principal, &audit, &key, true).await
+    set_paused(&state, &principal, &audit, &key, None).await
 }
 
-/// 멈춘 복제를 다시 돌린다.
+/// 멈춘 복제를 다시 돌린다. 장애 조치해 되살린 VM이 있으면 409 `dr_recovered`이고, `overwrite=true`면 그 VM을 지우고 그 디스크에
+/// 이어 받는다. 되살린 VM을 지운 뒤에는 처음부터 받는다.
 #[utoipa::path(post, path = "/dr-replicas/{key}/actions/resume", tag = "dr",
-    params(("key" = String, Path, description = "id or name")),
+    params(("key" = String, Path, description = "id or name"), ResumeReplicaQuery),
     responses((status = 200, body = Resource<VmReplicaSpec, VmReplicaStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn resume_dr_replica(
     State(state): State<Arc<AppState>>,
     principal: Principal,
     audit: AuditNote,
     Path(key): Path<String>,
+    Query(query): Query<ResumeReplicaQuery>,
 ) -> Result<Json<VmReplica>, ApiError> {
-    set_paused(&state, &principal, &audit, &key, false).await
+    let resume = Some(query);
+    set_paused(&state, &principal, &audit, &key, resume).await
 }
 
 async fn set_paused(
@@ -238,15 +280,32 @@ async fn set_paused(
     principal: &Principal,
     audit: &AuditNote,
     key: &str,
-    paused: bool,
+    resume: Option<ResumeReplicaQuery>,
 ) -> Result<Json<VmReplica>, ApiError> {
     state.authorize(principal, Action::Write, RecoveryPlanSpec::KIND)?;
-    let replica = lookup::<VmReplicaSpec>(&state.cluster, key)?;
+    let mut replica = lookup::<VmReplicaSpec>(&state.cluster, key)?;
+    let paused = resume.is_none();
     let what = if paused { "pause" } else { "resume" };
     audit.detail(format!("dr-replica {what} {}", replica.name));
+    let mut reuse = replica.spec.reuse;
+    if let Some(ResumeReplicaQuery { overwrite }) = resume
+        && let Some(vm) = failover::check_resume(state, &replica, overwrite)?
+    {
+        audit.also(format!("overwrite the disks of VM {}", vm.name));
+        reuse = Some(vm.id);
+    }
+    if !paused && replica.status.phase == ReplicaPhase::Recovered {
+        let status = VmReplicaStatus::default();
+        let (id, revision) = (replica.id, replica.revision);
+        replica.revision = state
+            .cluster
+            .update_status_checked::<VmReplicaSpec>(id, revision, &status)
+            .await?;
+    }
     if replica.spec.paused != paused {
         let mut spec = replica.spec.clone();
         spec.paused = paused;
+        spec.reuse = reuse;
         let (id, revision) = (replica.id, Some(replica.revision));
         let cluster = &state.cluster;
         cluster
@@ -257,7 +316,7 @@ async fn set_paused(
     Ok(Json(public(lookup::<VmReplicaSpec>(&state.cluster, &id)?)))
 }
 
-/// 간격을 기다리지 않고 곧 회차를 돈다. 이미 도는 회차가 있으면 그 회차가 대신한다. 멈춘 복제면 409 `dr_replica_paused`.
+/// 간격을 기다리지 않고 곧 회차를 돈다. 이미 도는 회차가 있으면 그 뒤에 한 번 더 돈다. 멈춘 복제면 409 `dr_replica_paused`.
 #[utoipa::path(post, path = "/dr-replicas/{key}/actions/sync", tag = "dr",
     params(("key" = String, Path, description = "id or name")),
     responses((status = 200, body = Resource<VmReplicaSpec, VmReplicaStatus>), (status = "4XX", body = crate::error::ErrorBody)))]

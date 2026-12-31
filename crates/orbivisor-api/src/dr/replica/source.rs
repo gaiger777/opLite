@@ -13,8 +13,9 @@ use hyper::body::Bytes;
 use hyper::header::{CONTENT_TYPE, HeaderMap, HeaderValue, RANGE};
 use hyper::{Method, StatusCode};
 use orbivisor_types::backup_api::{
-    DataInfo, EXTENT_PAGE, ExtentKind, ExtentPage, FinishSession, HASH_CHUNK, HashPage,
-    OpenBackupSession, SessionOpened, SessionState, SessionView, TICKET_HEADER,
+    DataInfo, EXTENT_PAGE, ExtentKind, ExtentPage, FIRMWARE_TPM, FIRMWARE_UEFI_VARS,
+    FIRMWARE_VM_SPEC, FinishSession, HASH_CHUNK, HashPage, OpenBackupSession, SessionOpened,
+    SessionState, SessionView, TICKET_HEADER,
 };
 use orbivisor_types::remote::RemoteSpec;
 use serde::Deserialize;
@@ -78,17 +79,26 @@ fn wrong(what: impl std::fmt::Display) -> RoundError {
 struct SourceVm {
     id: Uuid,
     revision: u64,
-    spec: Value,
+    #[serde(default)]
+    status: SourceVmStatus,
+}
+
+#[derive(Default, Deserialize)]
+struct SourceVmStatus {
+    #[serde(default)]
+    phase: String,
 }
 
 /// 운영 쪽 VM 하나의 한 시점
 pub(crate) struct SourceSession {
     pub id: Uuid,
     pub vm: Uuid,
-    /// 시점을 잡기 바로 전의 VM 설정
+    /// 시점을 잡기 바로 전의 VM 설정. cloud-init의 비밀번호 해시와 user-data가 가려지지 않은 채 들어 있다.
     pub settings: Value,
     /// 시점을 잡는 동안 그대로였던 VM의 revision
     pub revision: Option<u64>,
+    /// 세션을 열기 전에 이미 꺼져 있었다.
+    pub stopped: bool,
     pub info: DataInfo,
     client: RemoteClient,
     origin: String,
@@ -142,9 +152,6 @@ impl SourceSession {
                 want.vm
             )));
         }
-        if vm.spec.to_string().len() > MAX_SETTINGS {
-            return Err(wrong("the settings of the VM are too large"));
-        }
         let body = OpenBackupSession {
             since: want.since,
             quiesce: Some(want.quiesce),
@@ -193,8 +200,9 @@ impl SourceSession {
         let mut session = Self {
             id: opened.id,
             vm: vm.id,
-            settings: vm.spec,
+            settings: Value::Null,
             revision: (now.revision == vm.revision).then_some(vm.revision),
+            stopped: vm.status.phase == "stopped",
             info: DataInfo {
                 id: opened.id,
                 mode: opened.mode,
@@ -216,6 +224,10 @@ impl SourceSession {
         };
         session.info = session.json("", 1 << 20).await?;
         check_disks(&session.info).map_err(wrong)?;
+        session.settings = session
+            .json(&format!("/firmware/{FIRMWARE_VM_SPEC}"), MAX_SETTINGS)
+            .await?;
+        session.info.firmware = known_firmware(&session.info.firmware);
         Ok(session)
     }
 
@@ -445,6 +457,12 @@ fn host_of(url: &str) -> &str {
     }
 }
 
+/// 받을 펌웨어 상태. 하나가 [`MAX_FIRMWARE`]까지 메모리에 놓이므로, 운영 쪽이 준 이름 가운데 아는 것만 한 번씩 받는다.
+fn known_firmware(offered: &[String]) -> Vec<String> {
+    let known = [FIRMWARE_UEFI_VARS, FIRMWARE_TPM].map(String::from);
+    known.into_iter().filter(|k| offered.contains(k)).collect()
+}
+
 fn check_disks(info: &DataInfo) -> Result<(), String> {
     if info.disks.len() > MAX_DISKS {
         return Err(format!("the VM has {} disks", info.disks.len()));
@@ -502,6 +520,14 @@ mod tests {
     use super::*;
 
     const GIB: u64 = 1 << 30;
+
+    #[test]
+    fn only_known_firmware_states_are_read_once_each() {
+        let mut offered = vec!["tpm".to_string(); 1000];
+        offered.extend(["../info".into(), "vm-spec".into(), "uefi-vars".into()]);
+        assert_eq!(known_firmware(&offered), ["uefi-vars", "tpm"]);
+        assert!(known_firmware(&["vm-spec".into()]).is_empty());
+    }
 
     #[test]
     fn a_data_url_must_point_at_a_node_of_the_source() {

@@ -414,6 +414,15 @@ impl Owners {
                     folder: draft.spec.folder,
                 }
             }),
+            TaskOp::ReplicaRecover { folder, .. } => Some(if self.vms.contains_key(&t) {
+                self.vm(t)
+            } else {
+                AuthzTarget::Object {
+                    kind: Kind::Vm,
+                    id: t,
+                    folder: *folder,
+                }
+            }),
             // 새 VM이 아직 없으면 되살리는 백업이 주인이다.
             TaskOp::BackupRestore { backup, .. } => Some(if self.vms.contains_key(&t) {
                 self.vm(t)

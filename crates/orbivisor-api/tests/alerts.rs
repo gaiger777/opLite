@@ -3183,6 +3183,65 @@ async fn a_returning_source_after_a_disaster_alerts() {
     engine.shutdown().await;
 }
 
+/// `dr_replica_failed`(계획 196): 도는 복제가 잇달아 세 번 실패하면 계획마다 울리고, 일시 중지하거나 다시 되면 풀린다.
+#[tokio::test]
+async fn failing_replication_alerts_per_plan() {
+    use orbivisor_types::dr::replica::{VmReplica, VmReplicaSpec};
+    let rig = Rig::start().await;
+    announce_dr(&rig.env).await;
+    rig.target("ops", "json").await;
+    let web = dr_plan(&rig.env, "web-tier", 0, good_protection()).await;
+    let replica = |vm: &str| -> VmReplica {
+        let spec = json!({ "plan": web, "vm": vm, "node": rig.env.node, "pool": "dr" });
+        Resource::new(format!("{vm}-r"), serde_json::from_value(spec).unwrap())
+    };
+    let (mut web3, db1) = (replica("web3"), replica("db1"));
+    rig.env.cluster.create(&web3).await.unwrap();
+    rig.env.cluster.create(&db1).await.unwrap();
+    rig.rule(
+        "replication",
+        json!({"condition": {"kind": "dr_replica_failed", "plans": ["web-tier"]}, "severity": "warning", "targets": ["ops"]}),
+    )
+    .await;
+    let engine = rig.engine();
+    let set = async |r: &VmReplica| {
+        let cluster = &rig.env.cluster;
+        cluster
+            .update_status::<VmReplicaSpec>(r.id, &r.status)
+            .await
+            .unwrap();
+    };
+    web3.status.failures = 2;
+    web3.status.error = Some("cannot reach prod".into());
+    set(&web3).await;
+    settle().await;
+    assert!(rig.hook.hits().is_empty(), "두 번까지는 조용하다");
+    web3.status.failures = 3;
+    set(&web3).await;
+    let v = rig.hook.wait(1).await[0].json();
+    assert_eq!(
+        (&v["state"], &v["severity"]),
+        (&json!("firing"), &json!("warning"))
+    );
+    assert!(
+        v["detail"].as_str().unwrap().starts_with(
+            "plan web-tier: replication of 1 of 2 VMs is failing (web3: cannot reach prod)"
+        ),
+        "{v}"
+    );
+    web3.spec.paused = true;
+    rig.env
+        .cluster
+        .update_spec(web3.id, None, web3.labels.clone(), &web3.spec)
+        .await
+        .unwrap();
+    settle().await;
+    rig.clock.advance(RESOLVE_AFTER_MS + 1000);
+    let v = rig.hook.wait(2).await[1].json();
+    assert_eq!(v["state"], "resolved", "{v}");
+    engine.shutdown().await;
+}
+
 // ---- 계획 79: 경보 안전망 ----
 
 /// `what`이 될 때까지 기다린다.
@@ -3244,7 +3303,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     let all = installable_defaults();
     assert_eq!(defaults_listed(&rig.env).len(), all.len());
     // 계획 79의 13개는 이미 깐 것으로 읽으므로 만들지 않고(사용자가 지운 것으로 본다), 계획 81의 용량 둘(표지 없음)과 계획
-    // 82의 하드웨어 넷, 계획 86의 오버커밋 하나, 계획 91-4의 host_id 겹침 하나, 계획 92의 SDN 자동 관리 하나, 계획 93의 깨우기 실패 하나, 계획 94-6의 GPU 다섯, 계획 103-4의 키 공급자 하나, 계획 105의 호스트 신뢰 둘, 계획 107의 내장 DHCP 하나, 계획 127-1의 감사 사슬 하나, 계획 143-5b의 권고 하나, 계획 151의 감사 저장 실패·보존 둘, 계획 177의 무중단 이중화 셋, 계획 187의 USB 끊김 하나, 계획 188의 되읽기와 노드 메모리 부족 둘, 계획 189의 FC 포트 하나, 계획 193의 영역 자격 하나, 계획 194의 CephFS 둘과 공유 폴더 둘만 한 번 더한다.
+    // 82의 하드웨어 넷, 계획 86의 오버커밋 하나, 계획 91-4의 host_id 겹침 하나, 계획 92의 SDN 자동 관리 하나, 계획 93의 깨우기 실패 하나, 계획 94-6의 GPU 다섯, 계획 103-4의 키 공급자 하나, 계획 105의 호스트 신뢰 둘, 계획 107의 내장 DHCP 하나, 계획 127-1의 감사 사슬 하나, 계획 143-5b의 권고 하나, 계획 151의 감사 저장 실패·보존 둘, 계획 177의 무중단 이중화 셋, 계획 187의 USB 끊김 하나, 계획 188의 되읽기와 노드 메모리 부족 둘, 계획 189의 FC 포트 하나, 계획 193의 영역 자격 하나, 계획 194의 CephFS 둘과 공유 폴더 둘, 계획 196의 연속 복제 하나만 한 번 더한다.
     let names =
         |env: &Env| -> Vec<String> { default_rules(env).into_iter().map(|r| r.name).collect() };
     assert_eq!(
@@ -3260,6 +3319,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
             "default-ceph-fs-down",
             "default-ceph-fs-no-standby",
             "default-dhcp-failing",
+            "default-dr-replica-failed",
             "default-evpn-down",
             "default-ft-failover",
             "default-ft-seed-failed",
@@ -3311,7 +3371,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(names(&rig.env).len(), 51);
+    assert_eq!(names(&rig.env).len(), 52);
     engine.shutdown().await;
 }
 
@@ -3358,6 +3418,7 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
             "default-ceph-fs-down",
             "default-ceph-fs-no-standby",
             "default-dhcp-failing",
+            "default-dr-replica-failed",
             "default-evpn-down",
             "default-ft-failover",
             "default-ft-seed-failed",
@@ -3445,7 +3506,7 @@ async fn hardware_defaults_wait_for_every_node() {
     };
     // 하드웨어 넷만 기다린다(이 시험의 옛 노드는 `overcommit`·`lvm-shared-identity`·`sdn-builtin`·`dpm`·`san-connect`는 안다 — 계획
     // 86·91-4·92·93·181 규칙 하나씩과 94-6 GPU 다섯·103-4 키 공급자 하나는 깔린다).
-    assert_eq!(default_rules(&rig.env).len(), 59 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 60 + host_trust_defaults());
     assert_eq!(hw(&rig.env), 0);
     assert!(
         !defaults_listed(&rig.env)
@@ -3474,10 +3535,10 @@ async fn hardware_defaults_wait_for_every_node() {
         .await
         .unwrap();
     until("the hardware defaults", || {
-        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 63 + host_trust_defaults()
+        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 64 + host_trust_defaults()
     })
     .await;
-    assert_eq!(default_rules(&rig.env).len(), 63 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 64 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3511,7 +3572,7 @@ async fn lockdown_default_waits_for_the_last_node() {
             .count()
     };
     until("the other defaults", || {
-        default_rules(&rig.env).len() == 62 + host_trust_defaults()
+        default_rules(&rig.env).len() == 63 + host_trust_defaults()
     })
     .await;
     assert_eq!(lockdown(&rig.env), 0);
@@ -3529,7 +3590,7 @@ async fn lockdown_default_waits_for_the_last_node() {
         .await
         .unwrap();
     until("the lockdown default", || lockdown(&rig.env) == 1).await;
-    assert_eq!(default_rules(&rig.env).len(), 63 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 64 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3583,7 +3644,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
             .filter(|r| r.spec.condition.is_host_trust())
             .count()
     };
-    until("the other defaults", || default_rules(&rig.env).len() == 63).await;
+    until("the other defaults", || default_rules(&rig.env).len() == 64).await;
     assert_eq!(trust(&rig.env), 0);
     let mut status = rig
         .env
@@ -3599,7 +3660,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
         .await
         .unwrap();
     until("the host trust defaults", || trust(&rig.env) == 2).await;
-    assert_eq!(default_rules(&rig.env).len(), 65);
+    assert_eq!(default_rules(&rig.env).len(), 66);
     let severity = |name: &str| {
         default_rules(&rig.env)
             .into_iter()
@@ -3984,6 +4045,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-ceph-fs-no-standby",
             "default-certificate-expiring",
             "default-dhcp-failing",
+            "default-dr-replica-failed",
             "default-dr-rpo-exceeded",
             "default-dr-run-failed",
             "default-dr-source-returned",
@@ -4057,7 +4119,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 61 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 62 + host_trust_defaults());
     assert!(
         admin
             .get("/alert-rules/default-node-joined")
@@ -4824,8 +4886,8 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     .await;
     // 용량 둘과 하드웨어 넷(계획 82), 오버커밋 하나(계획 86), host_id 겹침 하나(계획 91-4), SDN 자동 관리 하나(계획 92),
     // 깨우기 실패 하나(계획 93), 키 공급자 하나(계획 103-4), 내장 DHCP 하나(계획 107), 노드 불안정 하나(계획 117),
-    // 무중단 이중화 셋(계획 177), 노드 간 암호화 하나(계획 182), 포트 미러링 하나(계획 183), 라우터 BGP 하나(계획 184), EVPN 하나(계획 185), USB 하나(계획 187), FC 포트 하나(계획 189), CephFS 둘과 공유 폴더 둘(계획 194), S3 버킷 둘(계획 195)
-    assert_eq!(default_rules(&rig.env).len(), 63 + host_trust_defaults());
+    // 무중단 이중화 셋(계획 177), 노드 간 암호화 하나(계획 182), 포트 미러링 하나(계획 183), 라우터 BGP 하나(계획 184), EVPN 하나(계획 185), USB 하나(계획 187), FC 포트 하나(계획 189), CephFS 둘과 공유 폴더 둘(계획 194), S3 버킷 둘(계획 195), 연속 복제 하나(계획 196)
+    assert_eq!(default_rules(&rig.env).len(), 64 + host_trust_defaults());
     let (_, ha) = admin
         .get("/alert-rules/default-ha-capacity-insufficient")
         .await;
@@ -4848,7 +4910,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 62 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 63 + host_trust_defaults());
     assert!(!has(&rig.env, "default-capacity-runway"));
     engine.shutdown().await;
 }

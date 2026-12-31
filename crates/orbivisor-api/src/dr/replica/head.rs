@@ -174,7 +174,11 @@ impl Head<'_> {
                     .failed("write", "it is smaller than the source disk")
                     .into())
             } else {
-                copy(round, session, disk, mode, &mut client, &mut at, &mut done).await
+                // 운영 쪽이 답하지 않아도 장애 조치가 곧 머리를 받게 놓는다.
+                tokio::select! {
+                    copied = copy(round, session, disk, mode, &mut client, &mut at, &mut done) => copied,
+                    e = round.interrupted() => Err(e.into()),
+                }
             };
             if self.close(target, client, copied).await?.is_some() {
                 return Ok(done);

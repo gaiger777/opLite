@@ -7,7 +7,7 @@
           바뀐 구역만 받아 덮어쓴다(증분). 다 받으면 commit해 다음 체크포인트를 남긴다.
           --chain     백업 사슬의 이름(백업 제품마다 다르게 주면 서로의 체크포인트를 지우지 않는다)
           --resync    증분이 되지 않으면 앞 사본과 해시를 견주어 다른 조각만 받는다
-          --firmware  UEFI 변수와 TPM 상태도 받는다(TPM 상태는 비밀이다 — 0600으로 쓴다)
+          --firmware  UEFI 변수, TPM 상태, VM 설정도 받는다(TPM 상태와 설정에는 비밀이 있다 — 0600으로 쓴다)
   restore 디렉터리의 raw 파일 하나를 볼륨에 쓴다(볼륨을 쓰는 VM은 꺼져 있어야 한다). 0인 구역은 zero로 보낸다.
 
   export ORBIVISOR_URL=https://vip:8006 ORBIVISOR_TOKEN=... ORBIVISOR_CA=/path/ca.pem
@@ -16,7 +16,7 @@
   backup-api-client.py restore ./bk/web01/disk0.raw restored-root
   backup-api-client.py --self-test
 
-디렉터리에는 disk<i>.raw와 state.json(마지막 체크포인트·디스크 크기), --firmware면 uefi-vars와 tpm이 남는다.
+디렉터리에는 disk<i>.raw와 state.json(마지막 체크포인트·디스크 크기), --firmware면 uefi-vars, tpm, vm-spec이 남는다.
 """
 
 import argparse

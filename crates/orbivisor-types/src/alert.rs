@@ -443,6 +443,13 @@ pub enum AlertCondition {
         #[cfg_attr(feature = "openapi", schema(default))]
         plans: Vec<String>,
     },
+    /// 연속 복제가 잇달아 세 번 실패했거나 사람이 손대야 이어 감(계획 196, 기능 `dr-replication`, 리더, 대상 복구 계획 — 계획마다
+    /// 경보 하나). 일시 중지한 복제와 장애 조치한 복제는 보지 않는다. `plans`가 비면 모든 계획
+    DrReplicaFailed {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        plans: Vec<String>,
+    },
     /// 노드가 클러스터에 합류함(계획 79, 리더, 대상 노드). 합류를 받은 API가 노드에 남긴 [`JOINED_AT_LABEL`]로 보고, 합류
     /// 뒤 [`NODE_JOINED_WINDOW_MS`] 동안 참이라 한 번 울리고 그 뒤 풀린다(클러스터를 만든 첫 노드와 이 판 전에 합류한
     /// 노드는 라벨이 없어 울리지 않는다). 합류 토큰은 노드 루트와 같으므로 모르는 합류를 알아차리게 한다.
@@ -961,6 +968,7 @@ impl AlertCondition {
             Self::DrRpoExceeded { .. } => "dr_rpo_exceeded",
             Self::DrRunFailed { .. } => "dr_run_failed",
             Self::DrSourceReturned { .. } => "dr_source_returned",
+            Self::DrReplicaFailed { .. } => "dr_replica_failed",
             Self::NodeJoined => "node_joined",
             Self::HwPsuRedundancyLost => "hw_psu_redundancy_lost",
             Self::HwPsuFailed => "hw_psu_failed",
@@ -1103,8 +1111,21 @@ impl AlertCondition {
     pub fn is_dr(&self) -> bool {
         matches!(
             self,
-            Self::DrRpoExceeded { .. } | Self::DrRunFailed { .. } | Self::DrSourceReturned { .. }
+            Self::DrRpoExceeded { .. }
+                | Self::DrRunFailed { .. }
+                | Self::DrSourceReturned { .. }
+                | Self::DrReplicaFailed { .. }
         )
+    }
+
+    /// 계획 196 조건(기능 `dr-replication`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_dr_replication(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_dr_replication());
+        }
+        matches!(self, Self::DrReplicaFailed { .. })
     }
 
     /// 하드웨어 조건(계획 82 §7.4 — 기능 `hardware-health`)인지. 트리면 잎 가운데 하나라도
@@ -1543,7 +1564,8 @@ impl AlertCondition {
         match self {
             Self::DrRpoExceeded { plans }
             | Self::DrRunFailed { plans }
-            | Self::DrSourceReturned { plans } => Some(plans),
+            | Self::DrSourceReturned { plans }
+            | Self::DrReplicaFailed { plans } => Some(plans),
             _ => None,
         }
     }
@@ -1712,7 +1734,8 @@ impl AlertCondition {
             Self::ApplySetDrift => SubjectKind::ApplySet,
             Self::DrRpoExceeded { .. }
             | Self::DrRunFailed { .. }
-            | Self::DrSourceReturned { .. } => SubjectKind::RecoveryPlan,
+            | Self::DrSourceReturned { .. }
+            | Self::DrReplicaFailed { .. } => SubjectKind::RecoveryPlan,
         }
     }
 
@@ -1867,7 +1890,8 @@ impl AlertCondition {
             }
             AlertCondition::DrRpoExceeded { plans }
             | AlertCondition::DrRunFailed { plans }
-            | AlertCondition::DrSourceReturned { plans } => {
+            | AlertCondition::DrSourceReturned { plans }
+            | AlertCondition::DrReplicaFailed { plans } => {
                 if plans.len() > MAX_RULE_SUBJECTS {
                     return Err(AlertRuleError::TooManySubjects);
                 }
@@ -3203,6 +3227,14 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             ),
         ),
         (
+            "default-dr-replica-failed",
+            rule(
+                AlertCondition::DrReplicaFailed { plans: plans() },
+                Severity::Warning,
+                0,
+            ),
+        ),
+        (
             "default-backup-suspicious",
             rule(AlertCondition::BackupSuspicious, Severity::Critical, 0),
         ),
@@ -4361,7 +4393,7 @@ mod tests {
             }
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 65);
+        assert_eq!(rules.len(), 66);
         assert_eq!(
             rules
                 .iter()
@@ -4400,6 +4432,7 @@ mod tests {
             || s.condition.is_ceph_s3()
             || s.condition.is_share()
             || s.condition.is_bucket()
+            || s.condition.is_dr_replication()
             || s.condition.is_memory_reclaim()
             || *n == "default-node-memory-low"
             || PLAN79_DEFAULT_RULES.contains(n)

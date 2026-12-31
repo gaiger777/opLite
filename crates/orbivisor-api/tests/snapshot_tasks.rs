@@ -1674,7 +1674,7 @@ async fn shared_block_pool_tags_are_removed_by_one_usable_node_at_startup() {
 }
 
 /// 남은 태그 정리는 시작할 때뿐 아니라 `tag_sweep`마다 돈다. 공유 풀(RBD)에서는 만든 지 오래된
-/// 태그만 지운다(다른 노드의 Task가 막 찍은 태그일 수 있다). 노드 로컬 풀은 나이를 보지 않는다.
+/// 태그만 지운다(다른 노드의 Task가 막 찍은 태그일 수 있다). 노드 로컬 풀은 나이를 보지 않는다. 복제 볼륨은 건드리지 않는다.
 #[tokio::test]
 async fn block_tags_are_swept_periodically_sparing_new_shared_tags() {
     let mut env = Env::start().await;
@@ -1682,10 +1682,22 @@ async fn block_tags_are_swept_periodically_sparing_new_shared_tags() {
         &mut env,
         &[
             ("ceph", rbd("rbd"), &["r0"]),
-            ("thin", lvm("vg0"), &["lv0"]),
+            ("thin", lvm("vg0"), &["lv0", "replica"]),
         ],
     )
     .await;
+    // 복제 볼륨(계획 196)의 태그는 시점이다.
+    let mut replica = env
+        .cluster
+        .get::<VolumeSpec>(vols[2])
+        .unwrap()
+        .unwrap()
+        .spec;
+    replica.replica_of = Some(Uuid::now_v7());
+    env.cluster
+        .update_spec(vols[2], None, Default::default(), &replica)
+        .await
+        .unwrap();
     let sweep = std::time::Duration::from_millis(100);
     env.stop_runner().await;
     env.start_runner_config(storage.clone(), |c| c.tag_sweep = sweep)
@@ -1696,6 +1708,7 @@ async fn block_tags_are_swept_periodically_sparing_new_shared_tags() {
     storage.mark_fresh(&new);
     storage.set_tags(vols[0], &[&old, &new]);
     storage.set_tags(vols[1], &[&new]);
+    storage.set_tags(vols[2], &[&old]);
     let deadline = std::time::Instant::now() + common::WAIT;
     while storage.tags(vols[0]).len() != 1 || !storage.tags(vols[1]).is_empty() {
         assert!(std::time::Instant::now() < deadline, "tags were kept");
@@ -1703,6 +1716,7 @@ async fn block_tags_are_swept_periodically_sparing_new_shared_tags() {
     }
     tokio::time::sleep(sweep * 3).await;
     assert_eq!(storage.tags(vols[0]), [new.as_str()]);
+    assert_eq!(storage.tags(vols[2]), [old.as_str()]);
 }
 
 /// RBD 디스크: 실행 중인 VM을 멈추고 찍으며 메모리는 담지 못한다. 다른 노드가 만든 볼륨도 공유

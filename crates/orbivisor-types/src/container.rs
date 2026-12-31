@@ -221,6 +221,7 @@ pub fn container_allows(op: &TaskOp) -> bool {
         | TaskOp::VmUntemplate
         | TaskOp::VmBackup { .. }
         | TaskOp::BackupRestore { .. }
+        | TaskOp::ReplicaRecover { .. }
         | TaskOp::SnapshotCreate { .. }
         | TaskOp::SnapshotRevert { .. }
         | TaskOp::SnapshotDelete { .. }

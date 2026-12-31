@@ -32,6 +32,8 @@ pub const HASH_PAGE: u64 = 256 << 20;
 /// 펌웨어 상태의 이름(`GET /backup-data/{id}/firmware/{kind}`)
 pub const FIRMWARE_UEFI_VARS: &str = "uefi-vars";
 pub const FIRMWARE_TPM: &str = "tpm";
+/// 펌웨어 상태와 함께 주는 VM 설정(JSON). cloud-init의 비밀번호 해시와 user-data를 가리지 않는다: 되살린 VM이 그대로 쓴다.
+pub const FIRMWARE_VM_SPEC: &str = "vm-spec";
 /// 데이터 평면 티켓 헤더
 pub const TICKET_HEADER: &str = "x-backup-ticket";
 
@@ -96,7 +98,7 @@ pub struct OpenBackupSession {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub chain: Option<String>,
-    /// 펌웨어 상태(UEFI 변수, TPM)도 받는다(계획 196). TPM 상태에는 게스트가 봉인한 비밀이 있으므로 달라고 할 때만 읽는다.
+    /// 펌웨어 상태(UEFI 변수, TPM)와 VM 설정도 받는다(계획 196). TPM 상태에는 게스트가 봉인한 비밀이 있으므로 달라고 할 때만 읽는다.
     /// 읽지 못하면 세션이 실패한다.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub firmware: bool,
@@ -217,7 +219,7 @@ pub struct DataInfo {
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub consistency: Option<Consistency>,
     pub disks: Vec<DataDisk>,
-    /// 받을 수 있는 펌웨어 상태(`uefi-vars`, `tpm`). 열 때 `firmware`를 달라고 한 세션만
+    /// 받을 수 있는 펌웨어 상태와 VM 설정(`uefi-vars`, `tpm`, `vm-spec`). 열 때 `firmware`를 달라고 한 세션만
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub firmware: Vec<String>,
     /// 리스가 끝날 때까지(초)

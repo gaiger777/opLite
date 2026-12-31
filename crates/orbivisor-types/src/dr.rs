@@ -615,13 +615,42 @@ where
         .collect())
 }
 
+/// 복구 지점의 종류
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum PointKind {
+    /// 백업 사본
+    #[default]
+    Backup,
+    /// 이어서 복제하는 것의 시점(계획 196)
+    Replica,
+}
+
+impl PointKind {
+    pub fn of(copy: &Backup) -> Self {
+        match copy.spec.pool.is_empty() && copy.spec.store.is_none() {
+            true => Self::Replica,
+            false => Self::Backup,
+        }
+    }
+
+    fn is_backup(&self) -> bool {
+        *self == Self::Backup
+    }
+}
+
 /// VM 하나의 복구 지점
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct VmProtection {
     /// 원본 VM 이름
     pub vm: String,
-    /// 복구 지점(DR 사본 이름)
+    /// 복구 지점의 종류. 백업 사본이면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "PointKind::is_backup")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub kind: PointKind,
+    /// 복구 지점의 이름(DR 사본의 이름, 복제 시점이면 `web1@2026-12-31T09:41:00Z`)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub backup: Option<String>,
@@ -818,6 +847,7 @@ pub fn protection_at(
             match point {
                 None => VmProtection {
                     vm: v.vm.clone(),
+                    kind: PointKind::Backup,
                     backup: None,
                     backup_id: None,
                     point_at: None,
@@ -835,6 +865,7 @@ pub fn protection_at(
                     let over = plan.rpo_target_secs > 0 && age > plan.rpo_target_secs;
                     VmProtection {
                         vm: v.vm.clone(),
+                        kind: PointKind::of(b),
                         backup: Some(b.name.clone()),
                         backup_id: Some(b.id),
                         point_at: Some(at),
@@ -1019,6 +1050,9 @@ fn vm_readiness(
         if !here.gpu_pools.contains(to) {
             issue(ReadinessKind::GpuPool, to);
         }
+    }
+    if here.unreadable.contains(&v.vm) {
+        issue(ReadinessKind::ReplicaSettings, "");
     }
     match nics {
         None => issue(ReadinessKind::RecoveryPoint, ""),
@@ -1303,6 +1337,8 @@ pub struct ReadinessIssue {
 pub enum ReadinessKind {
     /// 쓸 수 있는 복구 지점이 없음
     RecoveryPoint,
+    /// 가장 새 복제 시점의 VM 설정을 이 클러스터가 읽지 못함(운영 쪽이 더 새 버전). 이 클러스터를 업그레이드하면 풀린다.
+    ReplicaSettings,
     /// 복구 지점이 쓰는 원본 네트워크의 대상(`networks` 맵, 없으면 같은 이름)이 없음
     Network,
     /// 보안 그룹 대상(`security_groups` 맵, 없으면 같은 이름)이 없음
@@ -1324,6 +1360,8 @@ pub struct DrInventory {
     pub nodes: BTreeSet<String>,
     /// GPU 풀(계획 94-5)
     pub gpu_pools: BTreeSet<String>,
+    /// 가장 새 복제 시점의 설정을 읽지 못하는 VM(그 계획의 원본 이름 — [`replica::unreadable`])
+    pub unreadable: BTreeSet<String>,
 }
 
 fn is_zero_u32(n: &u32) -> bool {
@@ -1373,7 +1411,11 @@ pub struct DrStep {
     pub group: String,
     /// 원본 VM 이름(뒷정리는 지울 VM 이름)
     pub vm: String,
-    /// 복구 지점(DR 사본 이름)
+    /// 복구 지점의 종류. 백업 사본이면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "PointKind::is_backup")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub kind: PointKind,
+    /// 복구 지점(DR 사본이나 복제 시점의 이름)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub backup: Option<String>,
@@ -1531,6 +1573,8 @@ pub enum PrepareStage {
     Backup,
     /// 그 백업을 이 클러스터로 복제하고 사본을 기다림
     Replicate,
+    /// 연속 복제하는 VM(백업·복제 대신): 꺼진 뒤의 시점이 오기를 기다림
+    Sync,
     /// 사본이 왔음(단계는 `pending`)
     Done,
 }
@@ -1562,6 +1606,34 @@ pub struct DrObservation {
     pub running_tasks: BTreeSet<Uuid>,
     /// 시험 라벨이 이 계획인 네트워크 이름(이미 있는 거품 네트워크가 이 계획의 것인지)
     pub test_networks: BTreeSet<String>,
+    /// 이 계획의 연속 복제(원본 VM 이름으로)
+    pub replicas: BTreeMap<String, ReplicaObservation>,
+}
+
+/// 연속 복제 하나에서 본 것(계획된 이전이 마지막 시점을 기다린다)
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReplicaObservation {
+    pub points: Vec<replica::ReplicaPoint>,
+    /// 이미 장애 조치함: 더 받지 않는다.
+    pub recovered: bool,
+    /// 마지막 회차의 오류
+    pub error: Option<String>,
+    /// 그 오류는 사람이 손대야 풀린다.
+    pub failed: bool,
+    pub last_try: Option<u64>,
+}
+
+impl From<&replica::VmReplica> for ReplicaObservation {
+    fn from(r: &replica::VmReplica) -> Self {
+        use replica::ReplicaPhase;
+        Self {
+            points: r.status.points.clone(),
+            recovered: r.status.phase == ReplicaPhase::Recovered,
+            error: r.status.error.clone(),
+            failed: r.status.phase == ReplicaPhase::Failed,
+            last_try: r.status.last_try,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1638,6 +1710,8 @@ pub enum DrAction {
     BackupSource { step: usize, vm: String },
     /// 운영 쪽 `POST /backups/{backup}/actions/replicate`(이 클러스터로)
     ReplicateSource { step: usize, backup: String },
+    /// 연속 복제하는 VM의 회차를 지금 돌린다. 시점이 오면 관찰([`DrObservation::replicas`])에 보인다.
+    SyncReplica { step: usize, vm: String },
     /// 되살리지 못한 VM의 운영 쪽 VM을 다시 켠다(`POST /vms/{vm}/actions/start`, 이 실행이 끈 것만)
     StartSource { step: usize, vm: String },
     /// 시험 VM을 끄고 지운다. 켜진 VM은 끄는 Task(`Task(id)`)를 내고 그 Task가 끝나 VM이 꺼지면 같은 할 일을 다시 받는다.
@@ -1688,6 +1762,7 @@ impl DrStep {
         DrStep {
             group,
             vm,
+            kind: PointKind::Backup,
             backup: None,
             backup_id: None,
             phase: DrPhase::Pending,
@@ -1708,6 +1783,13 @@ impl DrStep {
             copy_error: None,
             discard_vm: None,
         }
+    }
+
+    /// `copy`를 이 VM의 복구 지점으로 고른다.
+    fn choose(&mut self, copy: &Backup) {
+        self.kind = PointKind::of(copy);
+        self.backup = Some(copy.name.clone());
+        self.backup_id = Some(copy.id);
     }
 
     /// 일시 오류를 적는다(처음 난 시각은 그대로).
@@ -1783,8 +1865,7 @@ impl DrRunStatus {
                     restart_error: None,
                 });
             } else if let Some(b) = point {
-                step.backup = Some(b.name.clone());
-                step.backup_id = Some(b.id);
+                step.choose(b);
             } else if spec.allow_missing || spec.skip_vms.contains(&v.vm) {
                 // 요청이 알고 진행했다: 실패가 아니고 `on_timeout`에 들지 않는다.
                 step.phase = DrPhase::Skipped;
@@ -1961,7 +2042,8 @@ impl DrRunStatus {
             DrAction::ShutdownSource { step, .. }
             | DrAction::StopSource { step, .. }
             | DrAction::BackupSource { step, .. }
-            | DrAction::ReplicateSource { step, .. } => {
+            | DrAction::ReplicateSource { step, .. }
+            | DrAction::SyncReplica { step, .. } => {
                 let Some(st) = self.steps.get_mut(*step) else {
                     return;
                 };
@@ -2384,16 +2466,13 @@ fn restore_failed(
         ));
         step.tried.push(current);
         true
-    } else if let Some((name, id, lost)) =
-        (!planned).then(|| older_point(spec, step, obs)).flatten()
-    {
+    } else if let Some((copy, lost)) = (!planned).then(|| older_point(spec, step, obs)).flatten() {
         step.notes.push(format!(
-            "restoring {current} failed ({e}); trying the older recovery point {name} ({} s older than the first choice)",
-            lost
+            "restoring {current} failed ({e}); trying the older recovery point {} ({lost} s older than the first choice)",
+            copy.name
         ));
         step.tried.push(current);
-        step.backup = Some(name);
-        step.backup_id = Some(id);
+        step.choose(copy);
         step.lost_secs = Some(lost);
         true
     } else {
@@ -2445,14 +2524,14 @@ fn labelled(obs: &DrObservation, step: &DrStep) -> bool {
     step.vm_id.is_none() || seen_vm(obs, step).is_none_or(|v| v.labelled)
 }
 
-/// 복원이 실패한 단계가 다음에 쓸 더 오래된 복구 지점(이름·id·처음 고른 지점보다 오래된 초): 써 본 사본 수가
+/// 복원이 실패한 단계가 다음에 쓸 더 오래된 복구 지점(과 처음 고른 지점보다 오래된 초): 써 본 사본 수가
 /// [`MAX_RESTORE_ATTEMPTS`]보다 적고, 지금 사본보다 앞서 만든 것 가운데 가장 새 것(검증 실패·사슬 깨짐 빼고, `point_in_time`
 /// 안에서, 써 본 사본과 같은 전체 백업을 바탕으로 한 사슬도 빼고 — 깨진 바탕을 다시 읽지 않는다)
-fn older_point(
+fn older_point<'a>(
     spec: &DrRunSpec,
     step: &DrStep,
-    obs: &DrObservation,
-) -> Option<(String, Uuid, u64)> {
+    obs: &'a DrObservation,
+) -> Option<(&'a Backup, u64)> {
     let tried: BTreeSet<&str> = step
         .tried
         .iter()
@@ -2491,7 +2570,7 @@ fn older_point(
         })
         .map(|b| {
             let at = b.status.created_at.unwrap_or(0);
-            (b.name.clone(), b.id, first.saturating_sub(at))
+            (b, first.saturating_sub(at))
         })
 }
 
@@ -2542,7 +2621,8 @@ fn source_tail(s: &mut DrRunStatus, now: u64, actions: &mut Vec<DrAction>) {
         DrAction::ShutdownSource { step, .. }
         | DrAction::StopSource { step, .. }
         | DrAction::BackupSource { step, .. }
-        | DrAction::ReplicateSource { step, .. } => {
+        | DrAction::ReplicateSource { step, .. }
+        | DrAction::SyncReplica { step, .. } => {
             let keep = steps.get(*step).is_some_and(|st| !st.phase.is_terminal());
             if !keep && matches!(a, DrAction::ShutdownSource { .. }) {
                 unsent.push(*step);
@@ -2714,7 +2794,7 @@ fn restore_action(
 }
 
 /// 계획된 이전의 운영 쪽 준비(설계 §3.2): 그룹 역순으로 shutdown(5분 뒤 stop) → 새 백업 → 이 클러스터로 복제 → 사본이
-/// 오면 그 VM은 `pending`. 모두 끝났으면 참. 원격에 닿지 않으면 기다리고 그 까닭을 단계의 `last_error`에 적는다(사람이 취소할
+/// 오면 그 VM은 `pending`. 연속 복제하는 VM은 백업 대신 꺼진 뒤의 시점을 기다린다. 모두 끝났으면 참. 원격에 닿지 않으면 기다리고 그 까닭을 단계의 `last_error`에 적는다(사람이 취소할
 /// 수 있다). 단계마다 상한이 있다: 꺼지기 [`PREPARE_STOP_LIMIT_SECS`], 백업·복제 [`PREPARE_COPY_LIMIT_SECS`]. 뒤 그룹부터
 /// 보므로 한 걸음에 뒤 그룹이 꺼진 것을 보고 앞 그룹의 shutdown을 낸다.
 fn advance_prepare(
@@ -2753,6 +2833,7 @@ fn advance_prepare(
         }
         Some(src) => {
             let by_id: HashMap<Uuid, &Backup> = obs.backups.iter().map(|b| (b.id, b)).collect();
+            let replicated: BTreeSet<&str> = plan.replicated().map(|v| v.vm.as_str()).collect();
             let mut order: Vec<usize> = (0..s.steps.len()).collect();
             order.sort_by_key(|&i| std::cmp::Reverse(gi(&s.steps[i])));
             for i in order {
@@ -2771,9 +2852,14 @@ fn advance_prepare(
                             !matches!(p.stage, PrepareStage::Shutdown | PrepareStage::Stop)
                         })
                 });
+                let last_copy = match replicated.contains(s.steps[i].vm.as_str()) {
+                    true => PrepareStage::Sync,
+                    false => PrepareStage::Backup,
+                };
+                let ready = later_stopped.then_some(last_copy);
                 // 단계가 할 일 없이 넘어가면 같은 걸음에 다음 단계도 본다.
                 for _ in 0..4 {
-                    if !prepare_step(&mut s.steps[i], i, later_stopped, src, obs, &by_id, actions) {
+                    if !prepare_step(&mut s.steps[i], i, ready, src, obs, &by_id, actions) {
                         break;
                     }
                 }
@@ -2786,11 +2872,12 @@ fn advance_prepare(
 /// 운영 쪽을 읽지 못한 일시 오류의 머리(다시 읽으면 비운다)
 const SOURCE_READ: &str = "cannot read the source cluster";
 
-/// 준비 중인 VM 하나를 한 단계 본다. 할 일 없이 다음 단계로 넘어갔으면 참.
+/// 준비 중인 VM 하나를 한 단계 본다. `ready`는 꺼진 뒤 할 단계이고, 뒤 그룹이 아직 꺼지지 않았으면 없다. 할 일 없이 다음 단계로
+/// 넘어갔으면 참.
 fn prepare_step(
     step: &mut DrStep,
     i: usize,
-    later_stopped: bool,
+    ready: Option<PrepareStage>,
     src: &SourceObservation,
     obs: &DrObservation,
     by_id: &HashMap<Uuid, &Backup>,
@@ -2808,7 +2895,7 @@ fn prepare_step(
     let mut moved = false;
     let over = |at: Option<u64>, limit: u64| at.is_some_and(|t| now >= t + limit);
     match p.stage {
-        PrepareStage::Shutdown if !later_stopped => {}
+        PrepareStage::Shutdown if ready.is_none() => {}
         PrepareStage::Shutdown | PrepareStage::Stop => match src.vms.get(&vm) {
             None => {
                 // 운영 쪽에 없는 VM은 다시 켤 것도 없다.
@@ -2816,7 +2903,7 @@ fn prepare_step(
                 failed = Some(format!("VM {vm} is not on the source cluster"));
             }
             Some(true) => {
-                p.stage = PrepareStage::Backup;
+                p.stage = ready.unwrap_or(p.stage);
                 p.requested_at = None;
                 p.stage_at = Some(now);
                 moved = true;
@@ -2884,8 +2971,7 @@ fn prepare_step(
             if let Some(copy) = copy {
                 p.stage = PrepareStage::Done;
                 p.requested_at = None;
-                step.backup = Some(copy.name.clone());
-                step.backup_id = Some(copy.id);
+                step.choose(copy);
                 set_phase(step, DrPhase::Pending, now);
                 step.cleared();
                 return false;
@@ -2901,6 +2987,39 @@ fn prepare_step(
                     });
                 }
                 None => {}
+            }
+        }
+        PrepareStage::Sync => {
+            let since = p.stage_at;
+            let Some(r) = obs.replicas.get(&vm) else {
+                step.retrying(format!("VM {vm} has no replica on this cluster"), now);
+                return false;
+            };
+            // 켜져 있을 때 시작한 회차는 마지막 쓰기를 놓친다.
+            let last = |p: &&replica::ReplicaPoint| {
+                r.recovered || (p.source_stopped && Some(p.at) >= since)
+            };
+            let point = r.points.iter().rev().find(last).map(|p| p.id);
+            if let Some(copy) = obs.backups.iter().find(|b| Some(b.id) == point) {
+                p.stage = PrepareStage::Done;
+                p.requested_at = None;
+                step.choose(copy);
+                set_phase(step, DrPhase::Pending, now);
+                step.cleared();
+                return false;
+            }
+            if p.requested_at.is_none_or(|t| now >= t + RETRY_SECS) {
+                p.requested_at = Some(now);
+                let vm = vm.clone();
+                actions.push(DrAction::SyncReplica { step: i, vm });
+            }
+            // 끈 뒤에 해 본 회차의 오류만 본다.
+            if let Some(e) = r.error.as_ref().filter(|_| r.last_try >= since) {
+                let e = format!("replicating {vm}: {e}");
+                match r.failed {
+                    true => failed = Some(e),
+                    false => step.retrying(e, now),
+                }
             }
         }
         PrepareStage::Done => {}

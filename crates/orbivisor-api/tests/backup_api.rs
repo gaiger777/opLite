@@ -1058,7 +1058,11 @@ async fn firmware_goes_only_to_the_ticket() {
     let (id, ticket) = open(&admin, json!({ "firmware": true })).await;
     wait_state(&admin, &id, "ready").await;
     let info = info_of(&env, &id, &ticket).await;
-    assert_eq!(info["firmware"], json!(["uefi-vars", "tpm"]), "{info}");
+    assert_eq!(
+        info["firmware"],
+        json!(["uefi-vars", "tpm", "vm-spec"]),
+        "{info}"
+    );
     let (status, _) = get(&env, &format!("{id}/firmware/tpm"), "nope").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     for (kind, bytes) in [("uefi-vars", "vars"), ("tpm", "guest-secret")] {
@@ -1094,7 +1098,12 @@ async fn an_encrypted_tpm_is_refused() {
     let (id, ticket) = open(&admin, json!({ "firmware": true })).await;
     wait_state(&admin, &id, "ready").await;
     let info = info_of(&env, &id, &ticket).await;
-    assert_eq!(info["firmware"], json!(["uefi-vars"]), "{info}");
+    assert_eq!(info["firmware"], json!(["uefi-vars", "vm-spec"]), "{info}");
+    // 설정에도 이 클러스터의 키로 감싼 것은 없다.
+    let (status, spec) = get(&env, &format!("{id}/firmware/vm-spec"), &ticket).await;
+    assert_eq!(status, StatusCode::OK, "{spec}");
+    assert_eq!(spec["encryption"]["kek_id"], "kek-1");
+    assert!(!spec.to_string().contains("AA=="), "{spec}");
     let (status, e) = get(&env, &format!("{id}/firmware/tpm"), &ticket).await;
     assert_eq!(
         (status, e["code"].as_str()),

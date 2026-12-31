@@ -379,10 +379,10 @@ fn leader_leaf(
         drift_findings, evpn_findings, fc_port_findings, ft_findings, joined_findings,
         key_provider_findings, lock_host_findings, lockdown_findings, mirror_findings,
         os_patch_findings, path_down_findings, realm_findings, recovery_check_findings,
-        remote_token_findings, renew_findings, reuse_findings, rpo_findings, s3_findings,
-        secrets_locked_findings, share_failed_findings, share_full_findings, source_returned,
-        store_findings, suspicion_findings, token_findings, usb_findings, verify_findings,
-        wake_failed_findings, wire_findings,
+        remote_token_findings, renew_findings, replica_findings, reuse_findings, rpo_findings,
+        s3_findings, secrets_locked_findings, share_failed_findings, share_full_findings,
+        source_returned, store_findings, suspicion_findings, token_findings, usb_findings,
+        verify_findings, wake_failed_findings, wire_findings,
     };
     let applies = |n: &&Node| spec.applies_to_node(&n.name);
     Some(match c {
@@ -461,6 +461,7 @@ fn leader_leaf(
         AlertCondition::TokenReuseDetected => from_bools(reuse_findings(w.cluster)?),
         AlertCondition::DrRpoExceeded { .. } => from_bools(rpo_findings(w.cluster, c)?),
         AlertCondition::DrSourceReturned { .. } => from_bools(source_returned(w.cluster, c)?),
+        AlertCondition::DrReplicaFailed { .. } => from_bools(replica_findings(w.cluster, c)?),
         AlertCondition::NodeLinkDown { .. } | AlertCondition::BondDegraded => {
             let networks = if matches!(c, AlertCondition::NodeLinkDown { .. }) {
                 w.cluster.list::<NetworkSpec>().ok()?.1

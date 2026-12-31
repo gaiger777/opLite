@@ -1472,10 +1472,10 @@ impl NbdSource {
         }
     }
 
-    /// `qemu-nbd`를 끝내고 기다린다.
+    /// `qemu-nbd`를 끝내고 기다린다([`stop_server`]).
     pub async fn close(mut self) {
-        if let Some(child) = &mut self.child {
-            let _ = child.kill().await;
+        if let Some(child) = self.child.take() {
+            stop_server(child).await;
         }
         self.guard.take();
     }
@@ -1620,6 +1620,23 @@ async fn spawn_qemu_nbd(
     }
 }
 
+/// `qemu-nbd`를 SIGTERM으로 끝내 이미지를 닫게 한다(30초 안에 끝나지 않으면 SIGKILL). 바로 죽이면 Ceph가 30초 동안 그 클라이언트의
+/// 답을 기다려, 그 이미지의 다음 스냅샷과 그것을 찍는 VM의 쓰기가 함께 멈춘다.
+async fn stop_server(mut child: tokio::process::Child) {
+    if let Some(pid) = child.id().and_then(|p| i32::try_from(p).ok()) {
+        // SAFETY: 우리가 띄운 자식 프로세스에 보내는 신호다.
+        unsafe {
+            libc::kill(pid, libc::SIGTERM);
+        }
+    }
+    if tokio::time::timeout(Duration::from_secs(30), child.wait())
+        .await
+        .is_err()
+    {
+        let _ = child.kill().await;
+    }
+}
+
 /// 쓰기로 연 볼륨의 NBD 내보내기(계획 72 VMware 이전의 대상 — 설계 §9.1). 연결 하나로 쓰고 [`NbdTarget::close`] 전에
 /// `FLUSH`한다. drop되면 서버를 끝내고 소켓을 지운다.
 pub struct NbdTarget {
@@ -1661,22 +1678,10 @@ impl NbdTarget {
         }
     }
 
-    /// 서버를 끝내고 기다린다: `qemu-nbd`는 SIGTERM으로 이미지를 닫게 하고(30초 안에 끝나지 않으면 SIGKILL) 소켓을
-    /// 지운다. 쓴 내용은 그 전에 클라이언트가 `FLUSH`했다.
+    /// 서버를 끝내고 기다린 뒤([`stop_server`]) 소켓을 지운다. 쓴 내용은 그 전에 클라이언트가 `FLUSH`했다.
     pub async fn close(mut self) {
-        if let Some(mut child) = self.child.take() {
-            if let Some(pid) = child.id().and_then(|p| i32::try_from(p).ok()) {
-                // SAFETY: 우리가 띄운 자식 프로세스에 보내는 신호다.
-                unsafe {
-                    libc::kill(pid, libc::SIGTERM);
-                }
-            }
-            if tokio::time::timeout(Duration::from_secs(30), child.wait())
-                .await
-                .is_err()
-            {
-                let _ = child.kill().await;
-            }
+        if let Some(child) = self.child.take() {
+            stop_server(child).await;
         }
         self.guard.take();
         let _ = std::fs::remove_file(&self.socket);
@@ -4410,6 +4415,31 @@ pub(crate) mod tests {
             matches!(&err, DriverError::ToolFailed { stderr, .. } if stderr.contains("refused")),
             "{err:?}"
         );
+    }
+
+    /// 볼륨을 읽던 `qemu-nbd`는 SIGTERM을 받아 이미지를 닫고 끝난다.
+    #[tokio::test]
+    async fn closing_a_source_lets_qemu_nbd_close_the_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = "trap 'touch closed; exit 0' TERM; touch ready; while :; do sleep 0.02; done";
+        let child = tokio::process::Command::new("sh")
+            .args(["-c", script])
+            .current_dir(dir.path())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        while !dir.path().join("ready").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let source = NbdSource {
+            child: Some(child),
+            guard: None,
+            socket: dir.path().join("s.sock"),
+            export: String::new(),
+            size_bytes: 0,
+        };
+        source.close().await;
+        assert!(dir.path().join("closed").exists());
     }
 
     /// VM 내보내기(계획 72): 원본을 복사와 같은 인자로 열고(잠금은 지킨다) `-O vmdk -o subformat=streamOptimized,…`로

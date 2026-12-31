@@ -636,3 +636,6 @@
 1 e47bf2bb6fc44a39a0658fd429ff5f51df6c879b92a13b04fb362dac7a9aadd4
 # 계획 196: 백업 API 세션의 사슬(`TaskOp::BackupApiSession.chain`)과 해시·펌웨어 읽기, 연속 복제(종류 VmReplica, 복구 계획의 replication·DrVm.replicate, VolumeSpec.replica_of) — 모든 노드가 `dr-replication`을 알릴 때만 적는다
 1 2ba71c4578dc021c15953de1157933a8a972233dbcbde0e8bf56a8b9fef72308
+# 계획 196 3·4부: Task replica-recover, 복제의 reuse·failover, 실행 단계의 kind와 준비 단계 sync, 경보 조건 dr_replica_failed(모두 기능 상수
+# dr-replication 뒤에서만 생김), 응답 자료형(백업 세션의 VM 설정, 복구 지점의 kind) — 같은 번호
+1 6266f2a3edee559d80824ccd88770d86200830965d7f86e49267aa1923f8fb11

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{Client, Env, FakeStorage, WAIT, mark_pool_ready, vm_request};
-use orbivisor_api::{ReplicaKeeper, ReplicaKeeperConfig};
+use orbivisor_api::{DrProtection, DrProtectionConfig, ReplicaKeeper, ReplicaKeeperConfig};
 use orbivisor_types::dr::replica::{ReplicaDisk, ReplicaPoint, VmReplica, VmReplicaSpec};
 use orbivisor_types::node::{DR_REPLICATION, NodeSpec, NodeStatus};
 use orbivisor_types::remote::RemoteSpec;
@@ -158,10 +158,15 @@ async fn seed(env: &Env, storage: &FakeStorage, replica: &VmReplica) -> Volume {
         .await
         .unwrap();
     let mut status = replica.status.clone();
+    status.source_ca = Some(format!("sha256:{}", "0".repeat(64)));
+    status
+        .settings
+        .insert("a".into(), vm_request("web01")["spec"].clone());
     status.points = vec![ReplicaPoint {
         id: Uuid::now_v7(),
         at: 1_798_000_000,
         consistency: None,
+        source_stopped: false,
         changed_bytes: 1,
         settings: "a".into(),
         suspicious: false,
@@ -289,6 +294,43 @@ async fn a_local_pool_replica_stays_and_says_why() {
     .await;
     assert_ne!(again[0].id, made[0].id);
     assert!(again[0].status.points.is_empty());
+    keeper.shutdown().await;
+}
+
+/// 목록과 watch는 복제를 보이되 시점의 VM 설정(운영 쪽 cloud-init 등)은 싣지 않는다.
+#[tokio::test]
+async fn the_settings_of_points_stay_on_the_server() {
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+    let (env, admin, storage) = setup().await;
+    let keeper = keeper(&env);
+    let mut spec = plan();
+    spec["groups"][0]["vms"] = json!([{ "vm": "web01" }]);
+    create(&admin, "web-tier", spec).await;
+    let made = wait(&env, "one replica", |r| r.len() == 1).await;
+    let since = admin.get("/vms").await.1["revision"].as_u64().unwrap();
+    let url = admin.base.replace("http://", "ws://");
+    let url = format!("{url}/api/v1/watch?kinds=vm-replica&since={since}");
+    let mut req = url.into_client_request().unwrap();
+    let token = format!("Bearer {}", admin.token.as_ref().unwrap());
+    let headers = req.headers_mut();
+    headers.insert("authorization", token.parse().unwrap());
+    let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+    seed(&env, &storage, &made[0]).await;
+    let stored = replicas(&env).remove(0);
+    assert!(!stored.status.settings.is_empty());
+    let id = stored.status.points[0].id.to_string();
+    let event = loop {
+        let next = tokio::time::timeout(WAIT, futures_util::StreamExt::next(&mut ws)).await;
+        match next.expect("no event").unwrap().unwrap() {
+            Message::Text(text) if text.contains(&id) => break text.to_string(),
+            _ => {}
+        }
+    };
+    let list = admin.get("/dr-replicas").await.1.to_string();
+    for shown in [event, list] {
+        assert!(shown.contains(&id), "{shown}");
+        assert!(!shown.contains("memory_mib"), "{shown}");
+    }
     keeper.shutdown().await;
 }
 
@@ -533,4 +575,58 @@ async fn replicas_are_read_by_viewers_and_changed_by_admins() {
         now.status.settings, status.settings,
         "still there for a failover"
     );
+}
+
+/// 복제 시점도 복구 지점이다: 시점이 생기면 보호 상태에 곧 적히고, 보고와 시험이 그 시점을 고른다.
+#[tokio::test]
+async fn rpo_counts_replica_points() {
+    let (env, admin, storage) = setup().await;
+    let _keeper = keeper(&env);
+    let _protection = DrProtection::spawn(
+        env.state.clone(),
+        DrProtectionConfig {
+            tick: Duration::from_millis(20),
+            interval: Duration::from_secs(60),
+        },
+    );
+    create(&admin, "web-tier", plan()).await;
+    let made = wait(&env, "the replicas", |r| r.len() == 2).await;
+    seed(&env, &storage, &made[0]).await;
+    let mut status = wait(&env, "the point", |r| !r[0].status.points.is_empty()).await[0]
+        .status
+        .clone();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    status.points[0].at = now - 30;
+    env.cluster
+        .update_status::<VmReplicaSpec>(made[0].id, &status)
+        .await
+        .unwrap();
+    let until = tokio::time::Instant::now() + WAIT;
+    let plan = loop {
+        let (_, plan) = admin.get("/dr-plans/web-tier").await;
+        if plan["status"]["protection"][0]["ok"] == true {
+            break plan;
+        }
+        assert!(tokio::time::Instant::now() < until, "{plan}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let vms = plan["status"]["protection"].as_array().unwrap();
+    assert_eq!(vms[0]["kind"], "replica");
+    assert_eq!(vms[0]["backup_id"], json!(status.points[0].id));
+    assert_eq!(vms[1]["issue"], "no-recovery-point");
+    let (_, report) = admin.get("/dr-plans/web-tier/report").await;
+    assert_eq!(report["protected"], 1, "{report}");
+    assert_eq!(report["protection"][0]["kind"], "replica");
+    let missing = admin
+        .post("/dr-plans/web-tier/actions/test", json!({}))
+        .await;
+    assert_error(
+        &missing,
+        StatusCode::BAD_REQUEST,
+        "dr_missing_recovery_points",
+    );
+    assert_eq!(missing.1["details"]["vms"], json!(["web02"]));
 }

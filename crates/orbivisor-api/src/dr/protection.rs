@@ -1,4 +1,4 @@
-//! 복구 계획의 보호 상태(계획 76 설계 §3.1): 리더가 1분마다, 그리고 계획·백업·원격이 바뀌면 곧 계획마다
+//! 복구 계획의 보호 상태(계획 76 설계 §3.1): 리더가 1분마다, 그리고 계획·백업·원격·복제가 바뀌면 곧 계획마다
 //! [`orbivisor_types::dr::protection`]을 다시 세어 바뀌었을 때만 `status.protection`에 쓴다(Raft 부하). 나이(`age_secs`)만
 //! 바뀐 것은 바뀜으로 보지 않는다 — 저장된 나이는 `checked_at` 때의 것이고, 지금 나이는 보고(`/report`)가 다시 센다.
 //! RPO를 넘는 순간은 `ok`가 바뀌므로 1분 안에 적힌다. 원격의 id는 저장된 원격(`RemoteSpec::identity`)에서
@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError, Typed};
 use orbivisor_types::backup::{Backup, BackupSpec};
+use orbivisor_types::dr::replica::{VmReplicaSpec, recovery_copies};
 use orbivisor_types::dr::{RecoveryPlan, RecoveryPlanSpec, RecoveryPlanStatus, VmProtection};
 use orbivisor_types::remote::{Remote, RemoteSpec};
 use orbivisor_types::resource::ResourceSpec;
@@ -21,7 +22,7 @@ use crate::state::AppState;
 
 #[derive(Debug, Clone)]
 pub struct DrProtectionConfig {
-    /// 계획·백업·원격이 바뀌었는지 보는 간격
+    /// 계획·백업·원격·복제가 바뀌었는지 보는 간격
     pub tick: Duration,
     /// 바뀐 것이 없어도 다시 세는 간격(나이가 RPO를 넘는 것을 잡는다)
     pub interval: Duration,
@@ -90,16 +91,14 @@ async fn run(
             _ = &mut shutdown => return,
             done = refresh_all(cluster, now()) => done,
         };
-        // 쓰기가 모두 됐을 때만 기억한다(못 쓴 계획은 다음 tick에 다시 본다). 쓴 계획의 revision이 바뀌었으므로 입력
-        // 표시는 다시 읽는다.
-        last = done
-            .then(|| signature(cluster).map(|s| (Instant::now(), s)))
-            .flatten();
+        // 쓰기가 모두 됐을 때만 기억한다(못 쓴 계획은 다음 tick에 다시 본다). 세기 전의 표시를 기억하므로 세는 사이에 바뀐 것을
+        // 놓치지 않는다. 계획을 썼으면 다음 tick에 한 번 더 세지만 쓸 것이 없다.
+        last = done.then(|| (Instant::now(), sig));
     }
 }
 
-/// 입력(계획·백업·원격)이 바뀌었는지 싸게 알아보는 표시: 종류마다 (수, revision 합, 가장 큰 revision)
-type Signature = [(usize, u64, u64); 3];
+/// 입력(계획·백업·원격·복제)이 바뀌었는지 싸게 알아보는 표시: 종류마다 (수, revision 합, 가장 큰 revision)
+type Signature = [(usize, u64, u64); 4];
 
 fn sig_of<S: ResourceSpec>(items: &[Typed<S>]) -> (usize, u64, u64) {
     items
@@ -114,6 +113,7 @@ fn signature(cluster: &Cluster) -> Option<Signature> {
         sig_of(&cluster.list::<RecoveryPlanSpec>().ok()?.1),
         sig_of(&cluster.list::<BackupSpec>().ok()?.1),
         sig_of(&cluster.list::<RemoteSpec>().ok()?.1),
+        sig_of(&cluster.list::<VmReplicaSpec>().ok()?.1),
     ])
 }
 
@@ -165,9 +165,10 @@ pub(crate) async fn refresh_all(cluster: &Cluster, now: u64) -> bool {
             cluster.list::<RecoveryPlanSpec>()?.1,
             cluster.list::<BackupSpec>()?.1,
             cluster.list::<RemoteSpec>()?.1,
+            cluster.list::<VmReplicaSpec>()?.1,
         ))
     };
-    let (plans, backups, remotes) = match read() {
+    let (plans, mut backups, remotes, replicas) = match read() {
         Ok(v) => v,
         Err(e) => {
             tracing::debug!(error = %e, "cannot read recovery plans");
@@ -175,7 +176,14 @@ pub(crate) async fn refresh_all(cluster: &Cluster, now: u64) -> bool {
         }
     };
     let mut ok = true;
+    let copies = backups.len();
     for plan in plans {
+        // 복제 시점은 그 계획만 쓴다.
+        backups.truncate(copies);
+        if let Some(ca) = source_ca(&plan.spec, &remotes) {
+            let mine = replicas.iter().filter(|r| r.spec.plan == plan.id);
+            backups.extend(mine.flat_map(|r| recovery_copies(r, ca, 1)));
+        }
         let Some(status) = recount(&plan, &backups, &remotes, now) else {
             continue;
         };
