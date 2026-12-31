@@ -2292,7 +2292,7 @@
     }
   },
   "backupJobs": {
-    "pageHint": "Back up the chosen VMs at a set time and delete this schedule's backups the retention rules do not keep. Times are in UTC. The cluster leader runs the schedules, at most 2 backups per node at a time.",
+    "pageHint": "Back up the chosen VMs at a set time and delete this schedule's backups the retention rules do not keep. Times are shown in this browser's time zone. The cluster leader runs the schedules, at most 2 backups per node at a time.",
     "empty": "No backup schedules.",
     "vms": "VMs",
     "keep": "Keep",

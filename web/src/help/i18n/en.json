@@ -846,7 +846,7 @@
     "backupJobs": {
       "page": {
         "what": "A backup schedule says when to back up which VMs, where, and how many backups to keep.",
-        "how": "At the set time (UTC) the cluster backs up the chosen VMs one after another, then deletes backups older than the retention rules. It can also send copies to a remote cluster or another store.",
+        "how": "At the set time (this browser's time zone) the cluster backs up the chosen VMs one after another, then deletes backups older than the retention rules. It can also send copies to a remote cluster or another store.",
         "when": "Once a night is usual for production VMs. Turn on remote replication for important ones.",
         "diagram": "backupChain",
         "caution": "Each node runs only a few backups at once, so many VMs make a run take longer.",
@@ -2208,13 +2208,13 @@
     "energy": {
       "widget": {
         "what": "How much power the cluster draws now, and the energy and carbon of today and this month.",
-        "how": "Each node reads its power from the best source it has (BMC, in-band IPMI, a power meter, RAPL or a model) every 5 seconds; energy is power over time. Carbon is energy × the intensity set in Settings › Energy, and PUE multiplies everything for the building.",
+        "how": "Each node reads its power from the best source it has (a smart PDU, BMC, in-band IPMI, a power meter, RAPL or a model) every 5 seconds; energy is power over time. Carbon is energy × the intensity set in Settings › Energy, and PUE multiplies everything for the building.",
         "when": "To see what the cluster costs to run, and what DPM saves by putting idle nodes in standby.",
         "caution": "RAPL and the model are estimates — such values are marked. Nodes in standby draw only their standby power."
       },
       "source": {
         "what": "Where this node's power reading comes from.",
-        "how": "Automatic tries the BMC (Redfish, then IPMI), in-band IPMI, a hwmon power meter, RAPL and finally a model from idle to max W by CPU use.",
+        "how": "Automatic tries a smart PDU, the BMC (Redfish, then IPMI), in-band IPMI, a hwmon power meter, RAPL and finally a model from idle to max W by CPU use.",
         "caution": "RAPL covers only CPU and memory; the extra W adds the rest. The model is the roughest — set idle and max W from a real measurement if you can."
       },
       "carbon": {
