@@ -114,7 +114,7 @@ curl -s "$DATA/firmware/tpm" -H "x-backup-ticket: $TICKET" -o tpm2-00.permall
 - dirty bitmap을 쓰는 세션은 그 VM의 Task 줄에 선다: 세션이 열려 있는 동안 그 VM의 다른 백업·스냅샷·마이그레이션은 기다린다. **다 읽으면 곧바로 finish**한다. VM 전원 끄기는 줄을 서지 않는다 — 읽는 중에 VM을 끄면 읽기가 실패(503 `disk_unavailable`)하고 세션을 abort해야 한다.
 - 그런 VM의 시점은 fleecing으로 잡는다: 읽는 동안 게스트가 쓴 블록의 옛 내용을 VM 상태 디렉터리에 둔다(공간이 모자라면 읽기가 실패 — 안쪽 저장소 백업과 같은 `[backup] fleece_*` 설정).
 - RBD 스냅샷을 쓰는 세션은 스냅샷을 찍는 동안만 줄에 선다. 읽는 동안 VM을 끄거나 옮겨도 된다. 디스크를 지우거나 옮기는 작업은 세션을 닫고 이어 간다.
-- 게스트 에이전트가 있고 `freeze_fs`가 켜져 있으면 시점을 잡을 때 파일 시스템을 얼린다(`quiesce: false`로 끔). 얼리지 못하면 세션 정보 `warning`.
+- 게스트 에이전트가 있고 `freeze_fs`가 켜져 있으면 시점을 잡을 때 파일 시스템을 얼린다(`quiesce: false`로 끔). 얼리지 못하면 세션 정보 `warning`. 시점의 일관성은 세션 정보의 `consistency`(`crash`·`file-system`·`app`)이고, 꺼진 VM이면 없다. 디스크 정보의 `encrypted: true`는 원본 볼륨이 암호화되어 있다는 뜻이다. 데이터는 평문으로 나가므로 받는 쪽도 암호화해 둔다.
 
 ## 복원
 

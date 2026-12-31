@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::backup::BITMAP_PREFIX;
+use crate::snapshot::Consistency;
 
 /// 기능 표시(옛 노드는 새 Task를 풀지 못한다)
 pub use crate::node::BACKUP_API;
@@ -181,6 +182,10 @@ pub struct DataDisk {
     pub volume_id: Uuid,
     /// 가상 크기(바이트)
     pub size: u64,
+    /// 볼륨이 암호화되어 있다(계획 196). 읽는 내용은 풀린 것이다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub encrypted: bool,
 }
 
 /// 데이터 평면의 세션 정보(`GET /backup-data/{id}`)
@@ -207,6 +212,10 @@ pub struct DataInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub warning: Option<String>,
+    /// 켜진 VM의 디스크를 잡은 시점의 일관성(계획 196). 꺼진 VM이면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub consistency: Option<Consistency>,
     pub disks: Vec<DataDisk>,
     /// 받을 수 있는 펌웨어 상태(`uefi-vars`, `tpm`). 열 때 `firmware`를 달라고 한 세션만
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

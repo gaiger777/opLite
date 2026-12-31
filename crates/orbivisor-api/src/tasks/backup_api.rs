@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use orbivisor_driver::{FleeceRequest, MirrorProgress, NbdSource, NbdTarget, nbd_source};
+use orbivisor_driver::{FleeceRequest, MirrorProgress, NbdSource, NbdTarget};
 use orbivisor_types::backup_api::{
     DataDisk, FIRMWARE_TPM, FIRMWARE_UEFI_VARS, LABEL_CHECKPOINT, LABEL_CLOSE, LABEL_RESULT,
     MAX_CHAINS, SESSION_MAX_S, SessionMode, checkpoint_name, parse_checkpoint,
@@ -267,6 +267,7 @@ async fn open_read(ctx: &Ctx, task: &Task, args: &Args<'_>) -> Result<(Opened, R
         volume: volume.name.clone(),
         volume_id: volume.id,
         size,
+        encrypted: volume.spec.encryption.is_some(),
     };
     if running {
         let bitmaps = ctx
@@ -318,6 +319,7 @@ async fn open_read(ctx: &Ctx, task: &Task, args: &Args<'_>) -> Result<(Opened, R
             full_reason,
             checkpoint: Some(task.id),
             warning: export.quiesced.warning(),
+            consistency: Some(crate::tasks::snapshot::consistency(&export.quiesced)),
             firmware: Default::default(),
             disks: export
                 .disks
@@ -347,7 +349,9 @@ async fn open_read(ctx: &Ctx, task: &Task, args: &Args<'_>) -> Result<(Opened, R
                 .map_err(|e| format!("cannot read volume {:?}: {e}", volume.name))?;
             src.key = volume_secret(ctx, volume)?;
             let socket = socket_path(ctx, &format!("bapi{i}"), task.id);
-            let s = nbd_source(&ctx.config.qemu_nbd, &src, &socket)
+            let s = ctx
+                .storage
+                .open_source(&ctx.config.qemu_nbd, &src, &socket)
                 .await
                 .map_err(|e| format!("cannot read volume {:?}: {e}", volume.name));
             if s.is_err() {
@@ -383,6 +387,7 @@ async fn open_read(ctx: &Ctx, task: &Task, args: &Args<'_>) -> Result<(Opened, R
             .map(|_| "the VM is stopped; this backup is full".to_string()),
         checkpoint: None,
         warning: None,
+        consistency: None,
         firmware: Default::default(),
         disks: out,
     };
@@ -428,6 +433,7 @@ async fn open_write(ctx: &Ctx, task: &Task) -> Result<(Opened, Ready), String> {
         full_reason: None,
         checkpoint: None,
         warning: None,
+        consistency: None,
         firmware: Default::default(),
         disks: vec![OpenDisk {
             info: DataDisk {
@@ -435,6 +441,7 @@ async fn open_write(ctx: &Ctx, task: &Task) -> Result<(Opened, Ready), String> {
                 volume: volume.name.clone(),
                 volume_id: volume.id,
                 size: target.size_bytes,
+                encrypted: volume.spec.encryption.is_some(),
             },
             socket: target.socket.clone(),
             export: target.export.clone(),

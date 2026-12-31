@@ -978,9 +978,22 @@ pub struct FakeStorage {
     wipes: std::sync::Mutex<Vec<(Uuid, orbivisor_types::storage::WipeMode, bool)>>,
     /// 남은 횟수만큼 `wipe_volume`이 실패한다.
     failing_wipes: std::sync::Mutex<usize>,
+    /// `capacity`가 알릴 찬 비율(%)
+    used_percent: std::sync::atomic::AtomicU64,
 }
 
 impl FakeStorage {
+    /// 풀이 `percent`% 찼다.
+    pub fn fill(&self, percent: u64) {
+        self.used_percent.store(percent, Ordering::SeqCst);
+    }
+
+    /// 볼륨 `id`의 스냅샷 `tag`에 담긴 내용
+    pub fn snapshot_contents(&self, id: Uuid, tag: &str) -> Option<Vec<u8>> {
+        let all = self.snapshot_data.lock().unwrap();
+        all.get(&(id, tag.to_string())).cloned()
+    }
+
     /// `wipe_volume`의 (볼륨, 방법, 암호화)(차례대로, 실패 포함)
     pub fn wipes(&self) -> Vec<(Uuid, orbivisor_types::storage::WipeMode, bool)> {
         self.wipes.lock().unwrap().clone()
@@ -1475,9 +1488,10 @@ impl Storage for FakeStorage {
         })
     }
     async fn capacity(&self, _: &StoragePool) -> Result<Capacity, DriverError> {
+        let used = self.used_percent.load(Ordering::SeqCst);
         Ok(Capacity {
             total_bytes: 1 << 40,
-            available_bytes: 1 << 40,
+            available_bytes: (1 << 40) - ((1u64 << 40) * used).div_ceil(100),
         })
     }
     /// 공유 LVM 풀의 볼륨은 켠 장치 노드가 없어도 `/dev/{vg}/opl-{id}` 장치로 연다(Linux의 실제 위치는 `/dev`에 노드가

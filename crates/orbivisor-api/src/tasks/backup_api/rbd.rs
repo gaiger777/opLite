@@ -13,6 +13,7 @@ use orbivisor_types::backup_api::{
     DataDisk, LABEL_CHECKPOINT, LABEL_CLOSE, LABEL_DISKS, checkpoint_name, parse_checkpoint,
 };
 use orbivisor_types::node::DR_REPLICATION;
+use orbivisor_types::snapshot::Consistency;
 use orbivisor_types::storage::{PoolBackend, StoragePool, Volume};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec};
 use orbivisor_types::vm::{PowerState, Vm, VmPhase};
@@ -29,6 +30,8 @@ const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 
 /// 디스크를 바꾸는 Task가 그 디스크를 읽는 세션이 닫히기를 기다리는 한도(도는 요청 30초를 품는다)
 const CLOSE_WAIT: Duration = Duration::from_secs(60);
+/// 같은 사슬의 앞 세션이 닫히기를 기다리는 시간
+const OTHER_CLOSES: Duration = Duration::from_secs(5);
 
 /// 스냅샷으로 여는 VM인지. 되돌린 때를 적지 않는 옛 노드가 있으면 다음 증분이 구역을 빠뜨릴 수 있으므로 모든 노드가 알 때만이다.
 pub(super) fn applies(ctx: &Ctx, disks: &[(Volume, StoragePool)]) -> bool {
@@ -63,7 +66,7 @@ pub(super) async fn open(
     vm: &Vm,
     disks: Vec<(Volume, StoragePool)>,
 ) -> Result<(Snapshots, Ready), String> {
-    check_one_session(ctx, task, args.chain)?;
+    check_one_session(ctx, task, args.chain).await?;
     let mut tags = Vec::new();
     for (volume, pool) in &disks {
         check_local(ctx, volume, pool)?;
@@ -101,13 +104,13 @@ pub(super) async fn open(
         sources: vec![],
     };
     let opened = async {
-        let warning = take(ctx, task, args, vm, &taken).await?;
+        let took = take(ctx, task, args, vm, &taken).await?;
         let out = read(ctx, task, &mut taken, parent.as_deref()).await?;
-        Ok((warning, out))
+        Ok((took, out))
     }
     .await;
     match opened {
-        Ok((warning, disks)) => Ok((
+        Ok(((warning, consistency), disks)) => Ok((
             taken,
             Ready {
                 disks,
@@ -115,6 +118,7 @@ pub(super) async fn open(
                 full_reason,
                 checkpoint: Some(task.id),
                 warning,
+                consistency,
                 firmware: Default::default(),
             },
         )),
@@ -125,22 +129,31 @@ pub(super) async fn open(
     }
 }
 
-/// 같은 사슬의 다른 세션이 열려 있으면 실패한다(commit이 서로의 스냅샷을 지운다).
-fn check_one_session(ctx: &Ctx, task: &Task, chain: Option<&str>) -> Result<(), String> {
-    let (_, tasks) = ctx.cluster.list::<TaskSpec>().map_err(|e| e.to_string())?;
-    let other = tasks.iter().find(|t| {
-        t.id != task.id
-            && t.spec.target == task.spec.target
-            && !t.status.state.is_finished()
-            && t.labels.contains_key(LABEL_DISKS)
-            && matches!(&t.spec.op, TaskOp::BackupApiSession { chain: c, .. } if c.as_deref() == chain)
-    });
-    match other {
-        Some(t) => Err(format!(
-            "backup session {} of the same chain is still open; finish or close it first",
-            t.id
-        )),
-        None => Ok(()),
+/// 같은 사슬의 다른 세션이 열려 있으면 실패한다(commit이 서로의 스냅샷을 지운다). 방금 닫은 세션은 스냅샷을 지우는 데 잠시 걸리므로
+/// [`OTHER_CLOSES`]까지 기다린다.
+async fn check_one_session(ctx: &Ctx, task: &Task, chain: Option<&str>) -> Result<(), String> {
+    let until = tokio::time::Instant::now() + OTHER_CLOSES;
+    loop {
+        let (_, tasks) = ctx.cluster.list::<TaskSpec>().map_err(|e| e.to_string())?;
+        let other = tasks.iter().find(|t| {
+            t.id != task.id
+                && t.spec.target == task.spec.target
+                && !t.status.state.is_finished()
+                && t.labels.contains_key(LABEL_DISKS)
+                && matches!(&t.spec.op, TaskOp::BackupApiSession { chain: c, .. } if c.as_deref() == chain)
+        });
+        match other {
+            None => return Ok(()),
+            Some(_) if tokio::time::Instant::now() < until => {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            Some(t) => {
+                return Err(format!(
+                    "backup session {} of the same chain is still open; finish or close it first",
+                    t.id
+                ));
+            }
+        }
     }
 }
 
@@ -152,7 +165,7 @@ async fn take(
     args: &Args<'_>,
     vm: &Vm,
     s: &Snapshots,
-) -> Result<Option<String>, String> {
+) -> Result<(Option<String>, Option<Consistency>), String> {
     let failed = |e| format!("cannot take a snapshot of the disks: {e}");
     if vm.status.phase == VmPhase::Running {
         if let Err(e) = ctx.hv.clear_backup_leftovers(vm.id).await {
@@ -166,7 +179,8 @@ async fn take(
             .snapshot_save(vm.id, &s.tag, false, quiesce)
             .await
             .map_err(failed)?;
-        return Ok(quiesced.warning());
+        let consistency = crate::tasks::snapshot::consistency(&quiesced);
+        return Ok((quiesced.warning(), Some(consistency)));
     }
     for (volume, pool) in &s.disks {
         ctx.storage
@@ -179,7 +193,7 @@ async fn take(
     if now.spec.power != PowerState::Stopped || !is_down(&now) {
         return Err("the VM was started while the snapshot was taken; try again".into());
     }
-    Ok(None)
+    Ok((None, None))
 }
 
 /// 찍은 스냅샷을 읽기 전용으로 열고, `parent`가 있으면 그 뒤 바뀐 구역을 구한다.
@@ -221,6 +235,7 @@ async fn read(
                 volume: volume.name.clone(),
                 volume_id: volume.id,
                 size: nbd.size_bytes,
+                encrypted: volume.spec.encryption.is_some(),
             },
             socket: nbd.socket.clone(),
             export: nbd.export.clone(),

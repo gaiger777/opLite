@@ -27,6 +27,7 @@ use orbivisor_types::backup_api::{
     ticket_digest, ticket_matches,
 };
 use orbivisor_types::node::{BACKUP_API, DR_REPLICATION, NodeSpec};
+use orbivisor_types::snapshot::Consistency;
 use orbivisor_types::storage::{VolumeSpec, is_shared, pool_usable_on};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState};
 use orbivisor_types::vm::VmSpec;
@@ -129,6 +130,8 @@ pub(crate) struct Ready {
     pub full_reason: Option<String>,
     pub checkpoint: Option<Uuid>,
     pub warning: Option<String>,
+    /// 켜진 VM의 시점의 일관성(꺼진 VM이면 없음)
+    pub consistency: Option<Consistency>,
     pub firmware: SessionFirmware,
 }
 
@@ -260,6 +263,7 @@ impl ApiSession {
             since: self.since,
             checkpoint: ready.checkpoint,
             warning: ready.warning,
+            consistency: ready.consistency,
             disks: ready.disks.iter().map(|d| d.info.clone()).collect(),
             firmware: ready
                 .firmware

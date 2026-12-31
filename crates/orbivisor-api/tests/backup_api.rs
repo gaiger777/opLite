@@ -150,6 +150,7 @@ async fn full_then_incremental_backup_session() {
     assert_eq!(info["mode"], "read");
     assert_eq!(info["incremental"], false);
     assert_eq!(info["checkpoint"], id.as_str());
+    assert_eq!(info["consistency"], "crash");
     assert_eq!(info["disks"][0]["volume"], "root");
     assert_eq!(info["disks"][0]["size"], 2 * MIB);
     assert_eq!(info["disks"][1]["size"], MIB);
