@@ -11,7 +11,7 @@ Summary:        Orbivisor virtualization platform node
 License:        Proprietary
 URL:            https://github.com/gaiger777/opLite
 # 묶음 업그레이드는 받지 않고 `rpm -U`만 한다: 새 Requires는 그것이 없는 노드의 업그레이드를 막으므로 고를 수 있는 기능의 것은 Recommends에 둔다.
-Requires:       qemu-kvm-core, qemu-img, iproute, iputils, nftables, systemd
+Requires:       qemu-kvm-core, qemu-img, iproute, iproute-tc, iputils, nftables, systemd
 %ifarch aarch64
 Requires:       edk2-aarch64
 %else
