@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::backup::{Backup, BackupPhase, BackupTarget, VerifyState};
 use crate::dr::{MAX_NAME, TaskOutcome, fit_name, has_global};
-use crate::guest::GuestInfo;
+use crate::guest::{GuestHealth, GuestInfo};
 use crate::resource::{Kind, NameError, Resource, ResourceSpec, validate_name};
 use crate::vm::VmSpec;
 
@@ -360,6 +360,9 @@ pub enum CheckWait {
     Agent,
     /// 그 위에 게스트가 전역 주소를 하나 이상 알림
     Ip,
+    /// 에이전트가 답하고 게스트의 앱 건강 검사(`health.d`, 계획 158)가 모두 통과함(계획 202). 검사가 없는 게스트는 에이전트까지만
+    /// 보고 통과하며, 그 사실을 [`CheckAttempt::level`]과 `detail`에 적는다.
+    App,
 }
 
 impl CheckWait {
@@ -374,7 +377,7 @@ impl CheckWait {
 
     /// 게스트 에이전트가 있어야 하는 기다림인지(채널 없는 VM에 청하면 400)
     pub fn needs_agent(self) -> bool {
-        matches!(self, Self::Agent | Self::Ip)
+        matches!(self, Self::Agent | Self::Ip | Self::App)
     }
 }
 
@@ -632,6 +635,14 @@ pub struct CheckAttempt {
     #[serde(default, skip_serializing_if = "is_false")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub boot_recorded: bool,
+    /// 통과·실패를 정한 시각(계획 202). 옛 기록에는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub decided_at: Option<u64>,
+    /// 통과했으면 실제로 확인한 단계(계획 202)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub level: Option<CheckWait>,
 }
 
 /// 게스트 에이전트가 알린 것
@@ -647,6 +658,10 @@ pub struct GuestSeen {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(value_type = Vec<String>, default))]
     pub ips: Vec<IpAddr>,
+    /// 앱 건강 검사. 아직 돌리지 않았으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub health: Option<GuestHealth>,
 }
 
 impl From<&GuestInfo> for GuestSeen {
@@ -659,6 +674,7 @@ impl From<&GuestInfo> for GuestSeen {
                 .iter()
                 .flat_map(|n| n.addresses.iter().map(|a| a.ip))
                 .collect(),
+            health: info.health.clone(),
         }
     }
 }
@@ -862,6 +878,8 @@ impl CheckAttempt {
             guest: None,
             detail: String::new(),
             boot_recorded: false,
+            decided_at: None,
+            level: None,
         };
         match seen {
             None => fail(&mut a, "backup is gone".into()),
@@ -926,6 +944,17 @@ fn needs<'a>(spec: &RecoveryCheckSpec, b: &'a BackupSeen) -> Vec<&'a String> {
 
 /// 다음 할 일 하나(설계 §3.2). 순수 함수다.
 pub fn plan(check: &RecoveryCheck, obs: &CheckObservation) -> CheckAction {
+    let mut action = step(check, obs);
+    if let CheckAction::Update(next) = &mut action
+        && let Some(a) = next.attempts.last_mut()
+        && a.result.is_some()
+    {
+        a.decided_at.get_or_insert(obs.now);
+    }
+    action
+}
+
+fn step(check: &RecoveryCheck, obs: &CheckObservation) -> CheckAction {
     let spec = &check.spec;
     let s = &check.status;
     let now = obs.now;
@@ -1107,19 +1136,32 @@ fn waiting(check: &RecoveryCheck, a: &CheckAttempt, obs: &CheckObservation) -> C
         .guest
         .as_ref()
         .and_then(|g| g.ips.iter().find(|ip| has_global(std::slice::from_ref(ip))));
+    let health = vm.guest.as_ref().and_then(|g| g.health.as_ref());
     let met = settled
         && match spec.wait {
             CheckWait::Running => true,
             CheckWait::Agent => vm.guest.is_some(),
             CheckWait::Ip => global.is_some(),
+            CheckWait::App => health.is_some_and(|h| h.failed.is_empty()),
         };
     let guest = vm.guest.clone();
     if met {
+        let answered = match guest.as_ref().and_then(|g| g.os.as_deref()) {
+            Some(os) => format!("guest agent answered ({os})"),
+            None => "guest agent answered".to_string(),
+        };
+        // 검사가 없는 게스트는 에이전트까지만 확인한 것이다.
+        let checked = health.is_some_and(|h| h.checked);
+        let level = match spec.wait {
+            CheckWait::App if !checked => CheckWait::Agent,
+            wait => wait,
+        };
         let detail = match spec.wait {
             CheckWait::Running => format!("VM kept running for {}", dur(now - up)),
-            CheckWait::Agent => match guest.as_ref().and_then(|g| g.os.as_deref()) {
-                Some(os) => format!("guest agent answered ({os})"),
-                None => "guest agent answered".to_string(),
+            CheckWait::Agent => answered,
+            CheckWait::App => match checked {
+                true => format!("{answered}; app health checks passed"),
+                false => format!("{answered}; the guest has no app health checks"),
             },
             CheckWait::Ip => format!(
                 "guest reported address {}",
@@ -1131,6 +1173,7 @@ fn waiting(check: &RecoveryCheck, a: &CheckAttempt, obs: &CheckObservation) -> C
         if let Some(x) = next.attempts.last_mut() {
             x.phase = AttemptPhase::Passed;
             x.result = Some(BootState::Ok);
+            x.level = Some(level);
             x.detail = detail;
             x.guest = guest;
         }
@@ -1145,6 +1188,14 @@ fn waiting(check: &RecoveryCheck, a: &CheckAttempt, obs: &CheckObservation) -> C
             ),
             CheckWait::Agent => format!("guest agent did not answer within {within}"),
             CheckWait::Ip => format!("guest reported no global address within {within}"),
+            CheckWait::App => match (&vm.guest, health) {
+                (None, _) => format!("guest agent did not answer within {within}"),
+                (_, None) => format!("app health checks did not finish within {within}"),
+                (_, Some(h)) => format!(
+                    "app health checks still failing after {within}: {}",
+                    h.failed.join(", ")
+                ),
+            },
         };
         return update_attempt(s, |a| {
             fail(a, why);
@@ -1163,7 +1214,7 @@ fn decided(check: &RecoveryCheck, a: &CheckAttempt, obs: &CheckObservation) -> C
             boot: BootCheck {
                 at: obs.now,
                 state,
-                wait: check.spec.wait,
+                wait: a.level.unwrap_or(check.spec.wait),
                 detail: a.detail.clone(),
                 check: check.id,
                 os: a.guest.as_ref().and_then(|g| g.os.clone()),

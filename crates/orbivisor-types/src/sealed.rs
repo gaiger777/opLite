@@ -118,6 +118,8 @@ fn fields(kind: Kind) -> &'static [Field] {
         | Kind::RecoveryPlan
         | Kind::DrRun
         | Kind::VmReplica
+        | Kind::RecoveryProof
+        | Kind::RecoveryReport
         | Kind::VolumeSnapshot
         | Kind::FlowWatch
         | Kind::PortMirror

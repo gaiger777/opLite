@@ -103,6 +103,7 @@ pub mod quota;
 pub mod realm;
 pub mod reclaim;
 pub mod recovery_check;
+pub mod recovery_proof;
 pub mod rehearsal;
 pub mod remote;
 pub mod replication;

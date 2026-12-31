@@ -54,6 +54,22 @@ pub struct GuestInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub metrics: Option<GuestMetrics>,
+    /// 앱 건강 검사(`orbivisor-health`). 복구 시험의 VM에서만 돌린다(계획 202).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub health: Option<GuestHealth>,
+}
+
+/// 게스트의 앱 건강 검사 결과
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GuestHealth {
+    /// 게스트에 검사가 있어 돌렸는지
+    pub checked: bool,
+    /// 실패한 검사의 이름
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub failed: Vec<String>,
 }
 
 /// 게스트 안에서 본 지표(Orbivisor 에이전트 `orbivisor-metrics`). 퍼센트는 반올림한 정수, 부하는 ×100이다.
@@ -368,6 +384,7 @@ mod tests {
             }],
             agent_kind: None,
             metrics: None,
+            health: None,
         };
         let json = serde_json::to_value(&info).unwrap();
         assert_eq!(json["interfaces"][0]["addresses"][1]["ip"], "fe80::1");
@@ -415,6 +432,7 @@ mod tests {
                 .collect(),
             agent_kind: None,
             metrics: None,
+            health: None,
         };
         info.truncate();
         assert_eq!(info.agent_version.as_ref().unwrap().len(), MAX_GUEST_STRING);

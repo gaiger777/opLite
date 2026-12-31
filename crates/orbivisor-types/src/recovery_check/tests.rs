@@ -581,6 +581,8 @@ fn spec_and_status_round_trip_without_empty_fields() {
         guest: None,
         detail: String::new(),
         boot_recorded: false,
+        decided_at: None,
+        level: None,
     };
     assert_eq!(
         serde_json::to_value(&attempt).unwrap(),
@@ -595,6 +597,7 @@ fn spec_and_status_round_trip_without_empty_fields() {
             os: Some("Rocky Linux 10".into()),
             hostname: None,
             ips: vec!["10.0.0.5".parse().unwrap()],
+            health: None,
         }),
         boot_recorded: true,
         ..attempt
@@ -757,6 +760,7 @@ fn agent_guest() -> GuestSeen {
         os: Some("Rocky Linux 10".into()),
         hostname: Some("web".into()),
         ips: vec!["10.0.0.5".parse().unwrap()],
+        health: None,
     }
 }
 
@@ -1124,6 +1128,59 @@ fn ip_wait_needs_a_global_address() {
     let c = step(&c, &o);
     assert_eq!(last(&c).phase, AttemptPhase::Passed);
     assert_eq!(last(&c).detail, "guest reported address 10.0.0.5");
+}
+
+/// 앱 검사(계획 202): 통과할 때까지 기다리고, 검사가 없는 게스트는 에이전트까지만 확인했다고 적는다.
+#[test]
+fn app_wait_needs_passing_health_checks() {
+    let (mut c, ids) = check_with(1, false);
+    c.spec.wait = CheckWait::App;
+    let (c, mut o) = to_waiting(&c, &ids);
+    let mut see = |health: Option<(bool, &[&str])>, now: u64| {
+        let mut guest = agent_guest();
+        guest.health = health.map(|(checked, failed)| GuestHealth {
+            checked,
+            failed: failed.iter().map(|f| f.to_string()).collect(),
+        });
+        o.now = now;
+        o.vm = Some(vm_seen(true, Some(T0 + 60), Some(guest)));
+        o.clone()
+    };
+    let up = T0 + 60 + c.spec.settle_secs;
+    assert_eq!(plan(&c, &see(None, up)), CheckAction::Wait);
+    let failing: Option<(bool, &[&str])> = Some((true, &["db", "web"]));
+    assert_eq!(plan(&c, &see(failing, up)), CheckAction::Wait);
+
+    let passed = step(&c, &see(Some((true, &[])), up + 5));
+    let a = last(&passed);
+    assert_eq!(
+        (a.level, a.decided_at),
+        (Some(CheckWait::App), Some(up + 5))
+    );
+    assert!(
+        a.detail.ends_with("app health checks passed"),
+        "{}",
+        a.detail
+    );
+
+    let bare = step(&c, &see(Some((false, &[])), up + 5));
+    let a = last(&bare);
+    assert_eq!(
+        (a.result, a.level),
+        (Some(BootState::Ok), Some(CheckWait::Agent))
+    );
+    assert!(a.detail.ends_with("no app health checks"), "{}", a.detail);
+    let CheckAction::RecordBoot { boot, .. } = plan(&bare, &see(None, up + 5)) else {
+        panic!("no boot result");
+    };
+    assert_eq!(boot.wait, CheckWait::Agent);
+
+    let late = up + c.spec.timeout_secs;
+    let failed = step(&c, &see(failing, late));
+    let a = last(&failed);
+    assert_eq!((a.result, a.level), (Some(BootState::Failed), None));
+    assert_eq!(a.decided_at, Some(late));
+    assert!(a.detail.ends_with("db, web"), "{}", a.detail);
 }
 
 #[test]

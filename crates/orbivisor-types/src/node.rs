@@ -1138,6 +1138,7 @@ pub const FEATURES: &[&str] = &[
     CEPH_S3,
     S3_BUCKETS,
     DR_REPLICATION,
+    RECOVERY_PROOF,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1575,6 +1576,9 @@ pub const S3_BUCKETS: &str = "s3-buckets";
 /// 클러스터 사이 연속 복제(계획 196): 백업 API 세션의 사슬(`TaskOp::BackupApiSession.chain`). 옛 노드는 새 칸을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const DR_REPLICATION: &str = "dr-replication";
+/// 복구 증명(계획 202): 종류 `RecoveryProof`·`RecoveryReport`, 복구 시험의 기다림 `app`, 경보 조건 `recovery_proof_*`. 옛 노드는 새 종류와
+/// 값을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const RECOVERY_PROOF: &str = "recovery-proof";
 /// HA 게스트 감시의 건강 검사(계획 158): `ha.guest_watch.mode` = `app`. 옛 노드는 새 칸이 든 정책을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const GUEST_WATCH_APP: &str = "guest-watch-app";
@@ -2690,6 +2694,7 @@ mod tests {
                 "ceph-s3",
                 "s3-buckets",
                 "dr-replication",
+                "recovery-proof",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
