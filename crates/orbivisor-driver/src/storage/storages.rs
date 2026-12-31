@@ -473,6 +473,19 @@ impl Storage for Storages {
             .await
     }
 
+    async fn snapshot_diff(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+        from: &str,
+        to: &str,
+    ) -> Result<Vec<(u64, u64)>, DriverError> {
+        self.backend(pool)?
+            .snapshot_diff(pool, id, format, from, to)
+            .await
+    }
+
     async fn reserve_snapshot(
         &self,
         pool: &StoragePool,
@@ -1115,6 +1128,17 @@ mod tests {
             self.call("snapshot_tags_older_than")?;
             Ok(vec![])
         }
+        async fn snapshot_diff(
+            &self,
+            _: &StoragePool,
+            _: Uuid,
+            _: ImageFormat,
+            _: &str,
+            _: &str,
+        ) -> Result<Vec<(u64, u64)>, DriverError> {
+            self.call("snapshot_diff")?;
+            Ok(vec![])
+        }
         async fn resize_volume(
             &self,
             _: &StoragePool,
@@ -1326,6 +1350,7 @@ mod tests {
                 .snapshot_tags_older_than(&p, id, f, Duration::from_secs(60))
                 .await
                 .unwrap();
+            storages.snapshot_diff(&p, id, f, "a", "b").await.unwrap();
             storages.resize_volume(&p, id, f, 2).await.unwrap();
             storages.volume_source(&p, id, f, None).await.unwrap();
             storages.release_source(&p, id, f, None).await.unwrap();
@@ -1361,6 +1386,7 @@ mod tests {
                 "snapshot_delete",
                 "snapshot_tags",
                 "snapshot_tags_older_than",
+                "snapshot_diff",
                 "resize_volume",
                 "volume_source",
                 "release_source",

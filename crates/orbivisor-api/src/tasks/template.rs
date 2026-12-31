@@ -35,6 +35,7 @@ pub(super) async fn flatten(ctx: &Ctx, id: Uuid) -> Result<(), String> {
             vm.name
         ));
     }
+    super::backup_api::rbd::close_readers(ctx, &[id], "the disk is being flattened").await;
     ctx.storage
         .flatten_volume(&pool, id, volume.spec.format)
         .await

@@ -358,6 +358,20 @@ pub trait Storage: Send + Sync {
         self.snapshot_tags(pool, id, format).await
     }
 
+    /// 볼륨의 스냅샷 `from`과 `to` 사이에 바뀐 (시작, 길이) 구역(차례대로, 지운 곳도 담는다 — 계획 196). RBD만 된다.
+    async fn snapshot_diff(
+        &self,
+        _pool: &StoragePool,
+        _id: Uuid,
+        _format: ImageFormat,
+        _from: &str,
+        _to: &str,
+    ) -> Result<Vec<(u64, u64)>, DriverError> {
+        Err(DriverError::InvalidSpec(
+            "this storage cannot compare snapshots".into(),
+        ))
+    }
+
     /// 내부 스냅샷을 찍기 전에 볼륨이 저장소에서 `bytes`만큼의 자리를 갖게 한다(계획 91 §7.3 — 공유 LVM qcow2는 LV를
     /// 그만큼 늘리고 줄이지 않는다). 이미 그 이상이면 할 일이 없다. 늘렸으면 `true`. 기본은 할 일이 없다(파일 풀은
     /// 파일이 자라고, 블록 스냅샷 풀은 스냅샷이 스스로 자리를 잡는다). VM이 실행 중이어도 부를 수 있다(그 VM의 노드에서).
@@ -494,6 +508,17 @@ pub trait Storage: Send + Sync {
         Err(DriverError::InvalidSpec(
             "this storage cannot export VMDK files".into(),
         ))
+    }
+
+    /// 볼륨 원본 `src`([`volume_source`](Storage::volume_source)가 돌려준 것)를 유닉스 소켓 `socket`에 읽기 전용으로 내보낸다.
+    /// 기본은 `qemu_nbd`로 연다([`nbd_source`]).
+    async fn open_source(
+        &self,
+        qemu_nbd: &Path,
+        src: &VolumeSource,
+        socket: &Path,
+    ) -> Result<NbdSource, DriverError> {
+        nbd_source(qemu_nbd, src, socket).await
     }
 
     /// 볼륨 `src`([`volume_source`](Storage::volume_source)가 돌려준 것, 스냅샷 없이)를 유닉스 소켓 `socket`에 **쓰기로**
@@ -1411,7 +1436,9 @@ fn is_block_device(path: &Path) -> bool {
 /// 소켓을 지운다.
 #[derive(Debug)]
 pub struct NbdSource {
-    child: tokio::process::Child,
+    /// `qemu-nbd`(없으면 시험의 같은 프로세스 서버 — `guard`가 쥔다)
+    child: Option<tokio::process::Child>,
+    guard: Option<tokio::sync::oneshot::Sender<()>>,
     /// 유닉스 소켓
     pub socket: PathBuf,
     /// 내보내기 이름(`qemu-nbd`의 기본 — 빈 이름)
@@ -1422,15 +1449,35 @@ pub struct NbdSource {
 
 impl Drop for NbdSource {
     fn drop(&mut self) {
-        let _ = self.child.start_kill();
+        if let Some(child) = &mut self.child {
+            let _ = child.start_kill();
+        }
         let _ = std::fs::remove_file(&self.socket);
     }
 }
 
 impl NbdSource {
+    /// 같은 프로세스 안의 서버(시험의 가짜 스토리지): `guard`를 버리면 서버가 멈춘다.
+    pub fn in_process(
+        socket: PathBuf,
+        size_bytes: u64,
+        guard: tokio::sync::oneshot::Sender<()>,
+    ) -> Self {
+        NbdSource {
+            child: None,
+            guard: Some(guard),
+            socket,
+            export: String::new(),
+            size_bytes,
+        }
+    }
+
     /// `qemu-nbd`를 끝내고 기다린다.
     pub async fn close(mut self) {
-        let _ = self.child.kill().await;
+        if let Some(child) = &mut self.child {
+            let _ = child.kill().await;
+        }
+        self.guard.take();
     }
 }
 
@@ -1509,7 +1556,8 @@ async fn spawn_nbd(
 ) -> Result<NbdSource, DriverError> {
     let child = spawn_qemu_nbd(qemu_nbd, args, socket).await?;
     Ok(NbdSource {
-        child,
+        child: Some(child),
+        guard: None,
         socket: socket.to_path_buf(),
         export: String::new(),
         size_bytes,

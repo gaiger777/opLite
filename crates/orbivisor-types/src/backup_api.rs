@@ -31,8 +31,10 @@ pub const TICKET_HEADER: &str = "x-backup-ticket";
 pub const LABEL_RESULT: &str = "backup-api.result";
 /// 세션 Task의 레이블: 남긴 체크포인트(uuid)
 pub const LABEL_CHECKPOINT: &str = "backup-api.checkpoint";
-/// 세션 Task의 레이블: 제어 평면이 적는 닫기 요청(`abort`)
+/// 세션 Task의 레이블: 닫기 요청. 제어 평면은 `abort`를, 디스크를 바꾸는 Task는 그 까닭을 적는다.
 pub const LABEL_CLOSE: &str = "backup-api.close";
+/// 세션 Task의 레이블: 스냅샷으로 읽고 있는 볼륨 id들(쉼표로 이음, 계획 196)
+pub const LABEL_DISKS: &str = "backup-api.disks";
 
 /// 세션 종류
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

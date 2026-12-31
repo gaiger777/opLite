@@ -2,10 +2,13 @@
 //! 넣고, 끝내기·닫기 요청·리스 만료까지 기다린 뒤 닫는다. 이어 가지 않는다(opld가 다시 뜨면 실패로 남고, 남은 fleecing은 다음
 //! `fleece_begin`이 치운다).
 //!
-//! - 읽기, 실행 중인 VM: `since` 체크포인트 비트맵이 모든 디스크에 있으면 부모로 주고 fleecing(새 비트맵 = 이 세션의
+//! - 읽기, 디스크가 모두 암호화하지 않은 RBD인 VM: 스냅샷에서([`rbd`] — VM의 줄을 잡지 않는다).
+//! - 읽기, 그 밖의 실행 중인 VM: `since` 체크포인트 비트맵이 모든 디스크에 있으면 부모로 주고 fleecing(새 비트맵 = 이 세션의
 //!   체크포인트). 끝낼 때 `fleece_end(commit)` — commit이면 부모를 지우고 새 비트맵을 남긴다.
-//! - 읽기, 꺼진 VM: 디스크마다 읽기 전용 `qemu-nbd`. 바뀐 구역도 체크포인트도 없다.
+//! - 읽기, 그 밖의 꺼진 VM: 디스크마다 읽기 전용 `qemu-nbd`. 바뀐 구역도 체크포인트도 없다.
 //! - 쓰기: 볼륨을 쓰기로 연다(`open_target`). commit이면 flush.
+
+pub(super) mod rbd;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -64,6 +67,8 @@ enum Opened {
     Fleece(Box<FleeceRequest>),
     /// 꺼진 VM의 읽기 전용 qemu-nbd(볼륨·풀과 함께 — `release_source`)
     Sources(Vec<(NbdSource, Volume, StoragePool)>),
+    /// RBD 스냅샷
+    Snapshots(rbd::Snapshots),
     /// 쓰기 볼륨
     Target(Box<(NbdTarget, Volume, StoragePool)>),
 }
@@ -100,7 +105,14 @@ pub(super) async fn run(ctx: &Ctx, task: &Task, args: Args<'_>) -> Result<Option
         SessionMode::Write => open_write(ctx, task).await?,
     };
     let checkpoint = ready.checkpoint;
+    let snapshots = match &opened {
+        Opened::Snapshots(s) => Some(s.disks.clone()),
+        _ => None,
+    };
     session.set_ready(ready);
+    if snapshots.is_some() {
+        ctx.release_lane(task.id);
+    }
     stage(ctx, task.id, STAGE_READY).await;
     tracing::info!(session = %task.id, mode = ?args.mode, "backup API session is ready");
     let end = wait(ctx, task.id, &session).await;
@@ -117,8 +129,12 @@ pub(super) async fn run(ctx: &Ctx, task: &Task, args: Args<'_>) -> Result<Option
     match end {
         Close::Commit => {
             if let Some(c) = checkpoint {
-                prune_chain(ctx, task.spec.target, args.chain, c).await;
+                // 앞 체크포인트는 새것을 적은 뒤에 지운다(사이에 끊겨도 하나는 쓸 수 있다).
                 set_task_label(&ctx.cluster, task.id, LABEL_CHECKPOINT, &c.to_string()).await?;
+                match &snapshots {
+                    Some(disks) => rbd::prune(ctx, disks, args.chain, c).await,
+                    None => prune_bitmaps(ctx, task.spec.target, args.chain, c).await,
+                }
             }
             set_task_label(&ctx.cluster, task.id, LABEL_RESULT, "committed").await?;
             Ok(None)
@@ -146,9 +162,12 @@ async fn wait(ctx: &Ctx, id: Uuid, session: &ApiSession) -> Close {
             return Close::Expired(why);
         }
         if let Ok(Some(t)) = ctx.cluster.get::<TaskSpec>(id)
-            && t.labels.get(LABEL_CLOSE).map(String::as_str) == Some("abort")
+            && let Some(why) = t.labels.get(LABEL_CLOSE)
         {
-            return Close::Abort("aborted by the client".into());
+            return Close::Abort(match why.as_str() {
+                "abort" => "aborted by the client".into(),
+                why => why.into(),
+            });
         }
         let _ = tokio::time::timeout(TICK, rx.changed()).await;
     }
@@ -177,9 +196,9 @@ fn check_chain_room<'a>(
     ))
 }
 
-/// 사슬 `chain`의 체크포인트를 `keep` 하나만 남긴다. `since` 없이 연 세션은 앞 체크포인트를 부모로 삼지 않으므로 하이퍼바이저가
+/// 사슬 `chain`의 체크포인트 비트맵을 `keep` 하나만 남긴다. `since` 없이 연 세션은 앞 체크포인트를 부모로 삼지 않으므로 하이퍼바이저가
 /// 지우지 않는다. 지우지 못하면 다음 commit이 다시 지운다.
-async fn prune_chain(ctx: &Ctx, vm: Uuid, chain: Option<&str>, keep: Uuid) {
+async fn prune_bitmaps(ctx: &Ctx, vm: Uuid, chain: Option<&str>, keep: Uuid) {
     let old = match ctx.hv.backup_bitmaps(vm).await {
         Ok(disks) => disks
             .iter()
@@ -210,6 +229,10 @@ async fn open_read(ctx: &Ctx, task: &Task, args: &Args<'_>) -> Result<(Opened, R
     let disks = ready_disks(ctx, &vm.spec)?;
     if disks.is_empty() {
         return Err("the VM has no disks".into());
+    }
+    if rbd::applies(ctx, &disks) {
+        let (snapshots, ready) = rbd::open(ctx, task, args, &vm, disks).await?;
+        return Ok((Opened::Snapshots(snapshots), ready));
     }
     let info = |i: usize, (volume, _): &(Volume, StoragePool), size: u64| DataDisk {
         index: i,
@@ -276,6 +299,7 @@ async fn open_read(ctx: &Ctx, task: &Task, args: &Args<'_>) -> Result<(Opened, R
                     socket: export.socket.clone(),
                     export: d.export.clone(),
                     dirty: d.dirty_context.clone(),
+                    changed: None,
                 })
                 .collect(),
         };
@@ -313,6 +337,7 @@ async fn open_read(ctx: &Ctx, task: &Task, args: &Args<'_>) -> Result<(Opened, R
                     socket: s.socket.clone(),
                     export: s.export.clone(),
                     dirty: None,
+                    changed: None,
                 });
                 opened.push((s, volume.clone(), pool.clone()));
             }
@@ -383,6 +408,7 @@ async fn open_write(ctx: &Ctx, task: &Task) -> Result<(Opened, Ready), String> {
             socket: target.socket.clone(),
             export: target.export.clone(),
             dirty: None,
+            changed: None,
         }],
     };
     Ok((Opened::Target(Box::new((target, volume, pool))), ready))
@@ -416,6 +442,10 @@ async fn close(
             .map_err(|e| format!("cannot close the disk export: {e}")),
         Opened::Sources(opened) => {
             release_sources(ctx, opened).await;
+            Ok(())
+        }
+        Opened::Snapshots(s) => {
+            s.close(ctx, commit).await;
             Ok(())
         }
         Opened::Target(t) => {

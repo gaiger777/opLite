@@ -976,6 +976,9 @@ pub(super) async fn revert(ctx: &Ctx, task: &Task, id: Uuid) -> Result<(), Strin
         current_tpm(ctx, &get_vm(ctx, vm_id)?).await?;
     }
 
+    let ids: Vec<Uuid> = disks.iter().map(|(v, _)| v.id).collect();
+    super::backup_api::rbd::close_readers(ctx, &ids, "the VM is being reverted to a snapshot")
+        .await;
     // 여기서 멈추면 VM은 꺼진 채 남는다. 같은 되돌리기를 다시 하면 처음부터 한다(설계 §6).
     for (volume, pool) in &disks {
         // API는 이 Task가 도는 동안 전원 조작을 막지만, 그 확인과 겹친 요청이 켰을 수 있다.

@@ -22,12 +22,16 @@ const MIB: usize = 1 << 20;
 async fn create_pool(env: &Env, name: &str) {
     let path = env.dir.path().join(name);
     std::fs::create_dir_all(&path).unwrap();
+    create_pool_on(env, name, PoolBackend::Dir { path }).await;
+}
+
+async fn create_pool_on(env: &Env, name: &str, backend: PoolBackend) {
     let pool = Resource::new(
         name,
         StoragePoolSpec {
-            backend: PoolBackend::Dir { path },
+            shared: matches!(backend, PoolBackend::Rbd { .. }),
+            backend,
             nodes: vec![],
-            shared: false,
             backups: false,
             folder: None,
             backup_lock_days: None,
@@ -593,4 +597,341 @@ async fn a_named_chain_needs_every_node() {
         "{e}"
     );
     back_up(&env, &admin, json!({})).await;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// RBD 스냅샷에서 읽는 세션(계획 196)
+// ---------------------------------------------------------------------------------------------------------------
+
+const KIB: usize = 1 << 10;
+const DAY: Duration = Duration::from_secs(24 * 3600);
+
+/// 디스크 둘(2 MiB, 1 MiB)이 Ceph 풀에 있는 실행 중인 VM `web`. 남은 태그는 `sweep`마다 치운다. 답의 끝은 두 볼륨의 id다.
+async fn setup_rbd(sweep: Duration) -> (Env, Client, Arc<FakeStorage>, Uuid, [Uuid; 2]) {
+    let mut env = Env::start().await;
+    env.stop_runner().await;
+    let storage = Arc::new(FakeStorage::default());
+    storage.enable_sources();
+    env.start_runner_config(storage.clone(), |c| c.tag_sweep = sweep)
+        .await;
+    let admin = env.admin().await;
+    let backend = PoolBackend::Rbd {
+        pool: "vms".into(),
+        namespace: None,
+        user: None,
+        conf: None,
+    };
+    create_pool_on(&env, "ceph", backend).await;
+    env.pool_ready("ceph").await;
+    create_pool(&env, "local").await;
+    let mut ids = [Uuid::nil(); 2];
+    for (i, (name, size)) in [("root", 2 * MIB), ("data", MIB)].into_iter().enumerate() {
+        ids[i] = raw_volume(&admin, &storage, name, size, i as u8 + 1).await;
+    }
+    let mut req = vm_request("web");
+    req["spec"]["disks"] = json!([
+        { "volume": "root", "bus": "virtio-blk" },
+        { "volume": "data", "bus": "virtio-blk" }
+    ]);
+    let (status, vm) = admin.post("/vms", req).await;
+    assert_eq!(status, StatusCode::CREATED, "{vm}");
+    let vm: Uuid = vm["id"].as_str().unwrap().parse().unwrap();
+    power_on(&env, &admin).await;
+    let cluster = env.cluster.clone();
+    let taking = storage.clone();
+    env.hv.on_snapshot(move |vm, tag| {
+        let vm = cluster
+            .get::<orbivisor_types::vm::VmSpec>(vm)
+            .unwrap()
+            .unwrap();
+        for d in &vm.spec.disks {
+            let v = cluster.get_by_name::<VolumeSpec>(&d.volume).unwrap();
+            taking.take_tag(v.unwrap().id, tag);
+        }
+    });
+    (env, admin, storage, vm, ids)
+}
+
+/// VM `web`를 켠다. macOS의 reconciler는 RBD 디스크의 VM을 켜지 않으므로 켜는 동안만 풀을 Dir로 둔다.
+async fn power_on(env: &Env, admin: &Client) {
+    let pool = |backend: PoolBackend| async {
+        let p = env.cluster.get_by_name::<StoragePoolSpec>("ceph").unwrap();
+        let p = p.unwrap();
+        let spec = StoragePoolSpec {
+            backend,
+            ..p.spec.clone()
+        };
+        env.cluster
+            .update_spec(p.id, Some(p.revision), p.labels.clone(), &spec)
+            .await
+            .unwrap();
+        p.spec.backend
+    };
+    let path = env.dir.path().join("local");
+    let rbd = pool(PoolBackend::Dir { path }).await;
+    succeeded(&admin.act("web", "start").await);
+    pool(rbd).await;
+}
+
+async fn raw_volume(
+    admin: &Client,
+    storage: &FakeStorage,
+    name: &str,
+    size: usize,
+    seed: u8,
+) -> Uuid {
+    let (status, task) = admin
+        .post(
+            "/volumes",
+            json!({"name": name, "spec": {"pool": "ceph", "size_bytes": size as u64, "format": "raw"}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    succeeded(&admin.wait_task(&task).await);
+    let id = task["spec"]["target"].as_str().unwrap().parse().unwrap();
+    storage.seed(id, image(seed, size));
+    id
+}
+
+/// 준비된 세션의 디스크 `disk`에서 바뀐 구역들
+async fn changed(env: &Env, id: &str, ticket: &str, disk: usize) -> Value {
+    let path = format!("{id}/disks/{disk}/extents?kind=changed");
+    let (status, page) = json_of(data(env, reqwest::Method::GET, &path, ticket)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    page["extents"].clone()
+}
+
+async fn info_of(env: &Env, id: &str, ticket: &str) -> Value {
+    json_of(data(env, reqwest::Method::GET, id, ticket)).await.1
+}
+
+async fn finish(env: &Env, admin: &Client, id: &str, ticket: &str, commit: bool) {
+    let path = format!("{id}/finish");
+    let r = data(env, reqwest::Method::POST, &path, ticket).json(&json!({ "commit": commit }));
+    assert_eq!(json_of(r).await.0, StatusCode::ACCEPTED);
+    wait_state(admin, id, if commit { "committed" } else { "aborted" }).await;
+}
+
+fn extent(offset: usize, length: usize) -> Value {
+    json!({ "offset": offset, "length": length })
+}
+
+fn checkpoint(id: &str) -> String {
+    checkpoint_name(None, id.parse().unwrap())
+}
+
+/// 체크포인트는 VM을 껐다 켜도, 꺼져 있어도 남는다. 바뀐 구역만 나오고 옛 체크포인트는 지운다.
+#[tokio::test]
+async fn an_rbd_checkpoint_survives_a_restart() {
+    let (env, admin, storage, _, [root, second]) = setup_rbd(DAY).await;
+    let (a, ticket) = open(&admin, json!({})).await;
+    wait_state(&admin, &a, "ready").await;
+    // 연 뒤의 쓰기는 이 세션에 보이지 않는다.
+    storage.poke(root, 0, &[7; 16]);
+    let r = data(&env, reqwest::Method::GET, &format!("{a}/disks/0"), &ticket)
+        .header("range", format!("bytes=0-{}", 2 * MIB - 1))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.bytes().await.unwrap(), image(1, 2 * MIB));
+    finish(&env, &admin, &a, &ticket, true).await;
+    assert!(env.hv.fleece_calls().is_empty(), "no fleecing for RBD");
+
+    succeeded(&admin.act("web", "stop").await);
+    storage.poke(second, 512 * KIB, &[9; 5000]);
+    // 꺼진 채로
+    let (b, ticket) = open(&admin, json!({ "since": a })).await;
+    wait_state(&admin, &b, "ready").await;
+    let info = info_of(&env, &b, &ticket).await;
+    assert_eq!(info["incremental"], true, "{info}");
+    assert_eq!(info["checkpoint"], b, "{info}");
+    assert_eq!(
+        changed(&env, &b, &ticket, 0).await,
+        json!([extent(0, 4096)])
+    );
+    assert_eq!(
+        changed(&env, &b, &ticket, 1).await,
+        json!([extent(512 * KIB, 8192)])
+    );
+    finish(&env, &admin, &b, &ticket, true).await;
+    for v in [root, second] {
+        assert_eq!(storage.tags(v), [checkpoint(&b)]);
+    }
+    // 다시 켠 뒤
+    power_on(&env, &admin).await;
+    let (c, ticket) = open(&admin, json!({ "since": b })).await;
+    wait_state(&admin, &c, "ready").await;
+    assert_eq!(info_of(&env, &c, &ticket).await["incremental"], true);
+    assert_eq!(changed(&env, &c, &ticket, 0).await, json!([]));
+    // 닫으면 이 세션의 스냅샷만 지우고 기준은 남긴다.
+    finish(&env, &admin, &c, &ticket, false).await;
+    assert_eq!(storage.tags(root), [checkpoint(&b)]);
+}
+
+/// 지난 스냅샷으로 되돌려도 증분이고, 되돌아간 구역까지 담는다.
+#[tokio::test]
+async fn a_revert_is_part_of_the_next_increment() {
+    let (env, admin, storage, _, [root, _]) = setup_rbd(DAY).await;
+    let (status, task) = admin
+        .post("/vms/web/snapshots", json!({ "name": "before" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    succeeded(&admin.wait_task(&task).await);
+    storage.poke(root, MIB, &[5; 4096]);
+    let (a, _) = back_up(&env, &admin, json!({})).await;
+    let (status, task) = admin
+        .post("/vms/web/snapshots/before/revert", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    succeeded(&admin.wait_task(&task).await);
+    let (b, ticket) = open(&admin, json!({ "since": a })).await;
+    wait_state(&admin, &b, "ready").await;
+    assert_eq!(
+        changed(&env, &b, &ticket, 0).await,
+        json!([extent(MIB, 4096)])
+    );
+}
+
+/// 나중에 더한 디스크에는 기준이 없으므로 전체 백업이 되고 까닭을 말한다. 늘린 디스크는 증분이다.
+#[tokio::test]
+async fn an_added_disk_makes_it_full_and_a_grown_one_does_not() {
+    let (env, admin, storage, _, [_, second]) = setup_rbd(DAY).await;
+    let (a, _) = back_up(&env, &admin, json!({})).await;
+    let mut grown = storage.contents(second).unwrap();
+    grown.resize(2 * MIB, 0);
+    grown[MIB + 8 * KIB] = 1;
+    storage.seed(second, grown);
+    let (b, ticket) = open(&admin, json!({ "since": a })).await;
+    wait_state(&admin, &b, "ready").await;
+    let info = info_of(&env, &b, &ticket).await;
+    assert_eq!(info["disks"][1]["size"], 2 * MIB, "{info}");
+    assert_eq!(
+        changed(&env, &b, &ticket, 1).await,
+        json!([extent(MIB + 8 * KIB, 4096)])
+    );
+    finish(&env, &admin, &b, &ticket, true).await;
+
+    succeeded(&admin.act("web", "stop").await);
+    raw_volume(&admin, &storage, "third", MIB, 3).await;
+    let (_, vm) = admin.get("/vms/web").await;
+    let mut spec = vm["spec"].clone();
+    spec["disks"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "volume": "third", "bus": "virtio-blk" }));
+    let (status, e) = admin
+        .put(
+            "/vms/web",
+            json!({ "labels": {}, "spec": spec }),
+            vm["revision"].as_u64(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{e}");
+    let (c, ticket) = open(&admin, json!({ "since": b })).await;
+    wait_state(&admin, &c, "ready").await;
+    let info = info_of(&env, &c, &ticket).await;
+    assert_eq!(info["incremental"], false);
+    assert_eq!(
+        info["full_reason"],
+        format!("a disk was added after checkpoint {b}; this backup is full")
+    );
+}
+
+/// 되돌린 때를 적지 않는 옛 노드가 있으면 비트맵으로 연다.
+#[tokio::test]
+async fn an_old_node_keeps_the_bitmap_way() {
+    let (env, admin, storage, _, [root, _]) = setup_rbd(DAY).await;
+    env.without_feature(DR_REPLICATION).await;
+    back_up(&env, &admin, json!({})).await;
+    assert_eq!(env.hv.fleece_calls().len(), 2);
+    assert!(storage.tags(root).is_empty());
+}
+
+/// 세션이 열려 있어도 VM의 다른 일은 돈다. 되돌리기는 그 디스크를 읽는 세션을 닫는다. 같은 사슬은 하나만 열린다.
+#[tokio::test]
+async fn an_open_rbd_session_does_not_hold_the_vm() {
+    let (env, admin, storage, _, [root, _]) = setup_rbd(DAY).await;
+    let (a, ticket) = open(&admin, json!({})).await;
+    wait_state(&admin, &a, "ready").await;
+    let (status, task) = admin
+        .post("/vms/web/snapshots", json!({ "name": "s" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    succeeded(&admin.wait_task(&task).await);
+
+    let (b, _) = open(&admin, json!({})).await;
+    let s = wait_state(&admin, &b, "failed").await;
+    let want = format!("backup session {a} of the same chain is still open");
+    assert!(s["error"].as_str().unwrap().contains(&want), "{s}");
+    let (other, _) = open(&admin, json!({ "chain": "dr" })).await;
+    wait_state(&admin, &other, "ready").await;
+
+    let (status, task) = admin.post("/vms/web/snapshots/s/revert", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    succeeded(&admin.wait_task(&task).await);
+    for id in [&a, &other] {
+        let s = wait_state(&admin, id, "aborted").await;
+        let error = s["error"].as_str().unwrap();
+        assert!(
+            error.contains("the VM is being reverted to a snapshot"),
+            "{error}"
+        );
+    }
+    let (status, e) = json_of(data(
+        &env,
+        reqwest::Method::GET,
+        &format!("{a}/disks/0/extents?kind=allocated"),
+        &ticket,
+    ))
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{e}");
+    let left = storage.tags(root);
+    assert!(
+        left.iter().all(|t| parse_checkpoint(t).is_none()),
+        "{left:?}"
+    );
+}
+
+/// 찍지 못한 세션은 태그를 남기지 않고, 끝맺지 못한 세션의 스냅샷과 7일이 지난 체크포인트는 지운다. 열린 세션과 그 기준은 남긴다.
+#[tokio::test]
+async fn unused_rbd_checkpoints_are_removed() {
+    let (env, admin, storage, _, [root, _]) = setup_rbd(Duration::from_millis(100)).await;
+    env.hv
+        .fail_next_snapshot(orbivisor_driver::DriverError::Timeout("QMP transaction"));
+    let (failed, _) = open(&admin, json!({})).await;
+    wait_state(&admin, &failed, "failed").await;
+    // QEMU가 뒤늦게 찍었다.
+    storage.take_tag(root, &checkpoint(&failed));
+    storage.age_tag(&checkpoint(&failed), DAY);
+
+    let gone = |tag: String| {
+        let storage = storage.clone();
+        async move {
+            for _ in 0..100 {
+                if !storage.tags(root).contains(&tag) {
+                    return true;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            false
+        }
+    };
+    assert!(gone(checkpoint(&failed)).await, "left by a failed session");
+
+    let (a, ticket) = open(&admin, json!({})).await;
+    storage.age_tag(&checkpoint(&a), 6 * DAY);
+    wait_state(&admin, &a, "ready").await;
+    finish(&env, &admin, &a, &ticket, true).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(storage.tags(root), [checkpoint(&a)], "six days old");
+
+    let (b, ticket) = open(&admin, json!({ "since": a })).await;
+    storage.age_tag(&checkpoint(&b), Duration::ZERO);
+    wait_state(&admin, &b, "ready").await;
+    storage.age_tag(&checkpoint(&a), 8 * DAY);
+    storage.age_tag(&checkpoint(&b), DAY);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(storage.tags(root).len(), 2, "both are in use");
+    finish(&env, &admin, &b, &ticket, false).await;
+    assert!(gone(checkpoint(&a)).await, "eight days old");
 }

@@ -156,6 +156,8 @@ pub(super) async fn run(ctx: &Ctx, task: &Task, to_name: &str) -> Result<(), Str
         }
         _ => false,
     };
+    super::backup_api::rbd::close_readers(ctx, &[id], "the disk is being moved to another pool")
+        .await;
     let mut rec = DiskRecord {
         vm: using.as_ref().map_or(id, |(vm, _)| vm.id),
         task: task.id,

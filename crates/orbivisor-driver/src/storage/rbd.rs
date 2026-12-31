@@ -32,12 +32,19 @@ const RBD_TIMEOUT: Duration = Duration::from_secs(60);
 /// 이미지 크기에 비례해 오래 걸리는 명령(지우기, 되돌리기)을 기다리는 시간
 const RBD_LONG_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// 되돌린 때를 적는 이미지 메타데이터의 이름. 복제본(clone) 이미지를 되돌리면 객체 지도로 셈한 차이가 구역을 빠뜨리므로
+/// (계획 196 설계 §7), 이 번호보다 새롭지 않은 스냅샷부터의 차이는 정확하게 셈한다. clone은 부모의 값을 물려받는다(더 정확할
+/// 뿐이다).
+const REVERTED: &str = "orbivisor-reverted";
+
 /// 이미지 크기는 이 배수로 올린다(`rbd create --size`는 MiB 단위다).
 const IMAGE_ALIGN: u64 = 1 << 20;
 
 /// 이미지의 스냅샷 하나
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RbdSnapshot {
+    /// Ceph 풀 안에서 만든 순서대로 커지는 번호
+    pub id: u64,
     /// `@` 뒤의 이름
     pub tag: String,
     /// 스냅샷 때의 이미지 크기
@@ -77,6 +84,18 @@ pub trait RbdOps: Send + Sync {
     /// 이미지의 스냅샷들. 만든 순서(오래된 것부터)다.
     async fn snapshots(&self, image: &RbdTarget) -> Result<Vec<RbdSnapshot>, DriverError>;
     async fn snapshot(&self, image: &RbdTarget, tag: &str) -> Result<(), DriverError>;
+    /// 스냅샷 `from`과 `to` 사이에 바뀐 (시작, 길이) 구역(`rbd diff`, 지운 곳도 담는다). `exact`가 아니면 객체 지도로 객체
+    /// 단위로 빠르게 셈한다(`--whole-object`).
+    async fn diff(
+        &self,
+        image: &RbdTarget,
+        from: &str,
+        to: &str,
+        exact: bool,
+    ) -> Result<Vec<(u64, u64)>, DriverError>;
+    /// 마지막으로 되돌릴 때 가장 새 스냅샷의 번호([`REVERTED`]). 되돌린 적이 없으면 `None`.
+    async fn reverted(&self, image: &RbdTarget) -> Result<Option<u64>, DriverError>;
+    async fn set_reverted(&self, image: &RbdTarget, newest: u64) -> Result<(), DriverError>;
     /// 이미지를 스냅샷 `tag`로 되돌린다(`rbd snap rollback`). 더 새 스냅샷은 남는다.
     async fn rollback(&self, image: &RbdTarget, tag: &str) -> Result<(), DriverError>;
     async fn remove_snapshot(&self, image: &RbdTarget, tag: &str) -> Result<(), DriverError>;
@@ -273,19 +292,57 @@ fn parse_snapshots(out: &[u8]) -> Result<Vec<RbdSnapshot>, DriverError> {
                 Some(Value::Bool(v)) => *v,
                 _ => false,
             };
-            Ok((
+            Ok(RbdSnapshot {
                 id,
-                RbdSnapshot {
-                    tag: tag.to_string(),
-                    size_bytes: size,
-                    created,
-                    protected,
-                },
-            ))
+                tag: tag.to_string(),
+                size_bytes: size,
+                created,
+                protected,
+            })
         })
         .collect::<Result<Vec<_>, DriverError>>()?;
-    snapshots.sort_by_key(|(id, _)| *id);
-    Ok(snapshots.into_iter().map(|(_, s)| s).collect())
+    snapshots.sort_by_key(|s| s.id);
+    Ok(snapshots)
+}
+
+/// `rbd diff --format json`의 구역들. 지운 곳(`exists`가 거짓 — 0으로 읽힌다)도 바뀐 곳이다. 붙은 것은 합친다.
+fn parse_diff(out: &[u8]) -> Result<Vec<(u64, u64)>, DriverError> {
+    #[derive(serde::Deserialize)]
+    struct Extent {
+        offset: u64,
+        length: u64,
+    }
+    let mut all: Vec<Extent> = serde_json::from_slice(out).map_err(bad_output)?;
+    all.sort_by_key(|e| e.offset);
+    let mut merged: Vec<(u64, u64)> = Vec::new();
+    for e in all {
+        match merged.last_mut() {
+            Some((at, len)) if *at + *len >= e.offset => {
+                *len = (*len).max(e.offset + e.length - *at);
+            }
+            _ => merged.push((e.offset, e.length)),
+        }
+    }
+    Ok(merged)
+}
+
+/// `rbd image-meta list --format json`(`[{이름: 값}]`, 없으면 빈 출력이나 빈 목록)의 [`REVERTED`]
+fn parse_reverted(out: &[u8]) -> Result<Option<u64>, DriverError> {
+    if out.trim_ascii().is_empty() {
+        return Ok(None);
+    }
+    let v = json(out)?;
+    let value = match &v {
+        Value::Array(items) => items.iter().find_map(|i| i.get(REVERTED)),
+        v => v.get(REVERTED),
+    };
+    value
+        .map(|n| {
+            n.as_str()
+                .and_then(|n| n.parse().ok())
+                .ok_or_else(|| bad_output(format!("image-meta {v}")))
+        })
+        .transpose()
 }
 
 /// `rbd info --format json`의 `parent`(clone이면 `{pool}[/{namespace}]/{image}@{snapshot}`). 휴지통에 든 부모도
@@ -440,6 +497,37 @@ impl RbdOps for SystemRbd {
         let name = format!("{}@{tag}", image_spec(image));
         self.change(image, &["snap", "create", &name], RBD_TIMEOUT)
             .await
+    }
+
+    async fn diff(
+        &self,
+        image: &RbdTarget,
+        from: &str,
+        to: &str,
+        exact: bool,
+    ) -> Result<Vec<(u64, u64)>, DriverError> {
+        let to = format!("{}@{to}", image_spec(image));
+        let mut args = vec!["diff", "--format", "json", "--from-snap", from];
+        if !exact {
+            args.push("--whole-object");
+        }
+        args.push(&to);
+        parse_diff(
+            &RBD.run_read("rbd", &rbd_args(image, &args), RBD_LONG_TIMEOUT)
+                .await?,
+        )
+    }
+
+    async fn reverted(&self, image: &RbdTarget) -> Result<Option<u64>, DriverError> {
+        let spec = image_spec(image);
+        let args = rbd_args(image, &["image-meta", "list", "--format", "json", &spec]);
+        parse_reverted(&RBD.run_read("rbd", &args, RBD_TIMEOUT).await?)
+    }
+
+    async fn set_reverted(&self, image: &RbdTarget, newest: u64) -> Result<(), DriverError> {
+        let (spec, newest) = (image_spec(image), newest.to_string());
+        let args = ["image-meta", "set", &spec, REVERTED, &newest];
+        self.change(image, &args, RBD_TIMEOUT).await
     }
 
     async fn rollback(&self, image: &RbdTarget, tag: &str) -> Result<(), DriverError> {
@@ -1014,8 +1102,23 @@ impl Storage for RbdStorage {
         self.ops.snapshot(&image, tag).await
     }
 
+    /// 되돌린 적이 있는 구간이면 정확하게, 아니면 객체 지도로 셈한다([`REVERTED`]).
+    async fn snapshot_diff(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+        from: &str,
+        to: &str,
+    ) -> Result<Vec<(u64, u64)>, DriverError> {
+        let image = Self::target(pool, id, format)?;
+        let since = self.existing_snapshot(&image, id, from).await?.id;
+        let exact = self.ops.reverted(&image).await?.is_some_and(|r| since <= r);
+        self.ops.diff(&image, from, to, exact).await
+    }
+
     /// 아무 스냅샷으로나 되돌린다(더 새 스냅샷은 남는다). 이미지를 연 클라이언트가 없어야 한다
-    /// (있으면 일시 오류).
+    /// (있으면 일시 오류). 되돌리기 전에 그때를 적는다([`REVERTED`]).
     async fn snapshot_revert(
         &self,
         pool: &StoragePool,
@@ -1026,6 +1129,10 @@ impl Storage for RbdStorage {
         let image = Self::target(pool, id, format)?;
         self.existing_snapshot(&image, id, tag).await?;
         self.unwatched(&image).await?;
+        let newest = self.ops.snapshots(&image).await?.iter().map(|s| s.id).max();
+        if let Some(newest) = newest {
+            self.ops.set_reverted(&image, newest).await?;
+        }
         self.ops.rollback(&image, tag).await
     }
 
@@ -1276,6 +1383,10 @@ mod tests {
         no_du: Mutex<bool>,
         /// 연 클라이언트(watcher)가 있는 이미지 사양
         watched: Mutex<Vec<String>>,
+        /// 찍은 스냅샷(`{사양}@{tag}`)의 차례 — 자리 + 1이 그 번호다.
+        taken_snapshots: Mutex<Vec<String>>,
+        /// 이미지 사양의 [`REVERTED`]
+        reverted: Mutex<BTreeMap<String, u64>>,
     }
 
     impl FakeRbd {
@@ -1309,6 +1420,11 @@ mod tests {
             let mut images = self.images.lock().unwrap();
             let snapshots = &mut images.get_mut(spec).unwrap().snapshots;
             snapshots.iter_mut().find(|s| s.0 == tag).unwrap().2 = created;
+        }
+
+        fn snapshot_id(&self, name: &str) -> u64 {
+            let taken = self.taken_snapshots.lock().unwrap();
+            taken.iter().rposition(|t| t == name).map_or(0, |i| i + 1) as u64
         }
 
         fn missing(spec: &str) -> DriverError {
@@ -1404,6 +1520,7 @@ mod tests {
             Ok(i.snapshots
                 .iter()
                 .map(|(tag, size, created)| RbdSnapshot {
+                    id: self.snapshot_id(&format!("{spec}@{tag}")),
                     tag: tag.clone(),
                     size_bytes: *size,
                     created: *created,
@@ -1419,6 +1536,38 @@ mod tests {
             let i = images.get_mut(&spec).ok_or_else(|| Self::missing(&spec))?;
             i.snapshots
                 .push((tag.into(), i.size, Some(SystemTime::now())));
+            self.taken_snapshots
+                .lock()
+                .unwrap()
+                .push(format!("{spec}@{tag}"));
+            Ok(())
+        }
+
+        async fn diff(
+            &self,
+            image: &RbdTarget,
+            from: &str,
+            to: &str,
+            exact: bool,
+        ) -> Result<Vec<(u64, u64)>, DriverError> {
+            let how = if exact { "exact" } else { "fast" };
+            self.call(format!("diff {how} {} {from}..{to}", image_spec(image)))?;
+            Ok(vec![(0, 4 << 20)])
+        }
+
+        async fn reverted(&self, image: &RbdTarget) -> Result<Option<u64>, DriverError> {
+            Ok(self
+                .reverted
+                .lock()
+                .unwrap()
+                .get(&image_spec(image))
+                .copied())
+        }
+
+        async fn set_reverted(&self, image: &RbdTarget, newest: u64) -> Result<(), DriverError> {
+            let spec = image_spec(image);
+            self.call(format!("reverted {spec} {newest}"))?;
+            self.reverted.lock().unwrap().insert(spec, newest);
             Ok(())
         }
 
@@ -2078,7 +2227,13 @@ mod tests {
             storage.snapshot_revert(&p, id, RAW, "x").await.unwrap_err(),
             "not found",
         );
-        assert_eq!(rbd.taken(), [format!("snap rollback {}@a", spec(id))]);
+        assert_eq!(
+            rbd.taken(),
+            [
+                format!("reverted {} 2", spec(id)),
+                format!("snap rollback {}@a", spec(id))
+            ]
+        );
 
         // 없는 태그와 없는 볼륨은 지운 것으로 본다.
         storage.snapshot_delete(&p, id, RAW, "x").await.unwrap();
@@ -2094,6 +2249,68 @@ mod tests {
         rbd.changing.lock().unwrap().push(spec(id));
         let err = storage.snapshot_delete(&p, id, RAW, "c").await.unwrap_err();
         assert!(matches!(err, DriverError::Timeout(RBD_BUSY)), "{err:?}");
+    }
+
+    /// 되돌린 때의 가장 새 스냅샷보다 새롭지 않은 스냅샷부터의 차이는 정확하게, 그 뒤 스냅샷부터는 빠르게 셈한다.
+    #[tokio::test]
+    async fn a_reverted_image_is_compared_exactly() {
+        let (rbd, storage) = setup("/nonexistent/qemu-img");
+        let (p, id) = (pool(), Uuid::now_v7());
+        storage.create_volume(&p, id, MIB, RAW).await.unwrap();
+        for tag in ["a", "b"] {
+            storage.snapshot_create(&p, id, RAW, tag).await.unwrap();
+        }
+        storage.snapshot_diff(&p, id, RAW, "a", "b").await.unwrap();
+        storage.snapshot_revert(&p, id, RAW, "a").await.unwrap();
+        storage.snapshot_create(&p, id, RAW, "c").await.unwrap();
+        storage.snapshot_create(&p, id, RAW, "d").await.unwrap();
+        rbd.taken();
+        for (from, to) in [("a", "c"), ("b", "c"), ("c", "d")] {
+            storage.snapshot_diff(&p, id, RAW, from, to).await.unwrap();
+        }
+        let spec = spec(id);
+        assert_eq!(
+            rbd.taken(),
+            [
+                format!("diff exact {spec} a..c"),
+                format!("diff exact {spec} b..c"),
+                format!("diff fast {spec} c..d"),
+            ]
+        );
+        invalid(
+            storage
+                .snapshot_diff(&p, id, RAW, "x", "d")
+                .await
+                .unwrap_err(),
+            "not found",
+        );
+    }
+
+    /// 되돌린 때를 적지 못하면 되돌리지 않는다(다음 증분이 구역을 빠뜨린다).
+    #[tokio::test]
+    async fn a_revert_marks_the_image_first() {
+        let (rbd, storage) = setup("/nonexistent/qemu-img");
+        let (p, id) = (pool(), Uuid::now_v7());
+        storage.create_volume(&p, id, MIB, RAW).await.unwrap();
+        storage.snapshot_create(&p, id, RAW, "a").await.unwrap();
+        let mark = format!("reverted {} 1", spec(id));
+        rbd.fail_on(&mark);
+        rbd.taken();
+        storage.snapshot_revert(&p, id, RAW, "a").await.unwrap_err();
+        assert_eq!(rbd.taken(), [mark]);
+    }
+
+    #[test]
+    fn a_diff_keeps_discarded_extents() {
+        let out = br#"[{"offset":4194304,"length":4194304,"exists":"false"},{"offset":0,"length":4194304,"exists":"true"},{"offset":16777216,"length":512,"exists":"true"}]"#;
+        assert_eq!(parse_diff(out).unwrap(), [(0, 8 << 20), (16 << 20, 512)]);
+        assert_eq!(parse_diff(b"[]\n").unwrap(), []);
+        assert!(parse_diff(b"").is_err());
+        let meta = br#"[{"orbivisor-reverted":"42"},{"other":"x"}]"#;
+        assert_eq!(parse_reverted(meta).unwrap(), Some(42));
+        assert_eq!(parse_reverted(b"").unwrap(), None);
+        assert_eq!(parse_reverted(b"[]").unwrap(), None);
+        assert!(parse_reverted(br#"[{"orbivisor-reverted":"x"}]"#).is_err());
     }
 
     /// 되돌리기는 이미지를 연 클라이언트가 없어야 한다(일시 오류). 활성화(VM 시작)는 그 이미지를
@@ -2113,7 +2330,7 @@ mod tests {
         storage.activate_volume(&p, id, RAW).await.unwrap();
         rbd.watched.lock().unwrap().clear();
         storage.snapshot_revert(&p, id, RAW, "a").await.unwrap();
-        assert_eq!(rbd.taken(), [format!("snap rollback {}@a", spec(id))]);
+        assert_eq!(rbd.taken()[1], format!("snap rollback {}@a", spec(id)));
 
         rbd.changing.lock().unwrap().push(spec(id));
         let err = storage.activate_volume(&p, id, RAW).await.unwrap_err();
@@ -2497,18 +2714,21 @@ mod tests {
             parse_snapshots(snaps).unwrap(),
             [
                 RbdSnapshot {
+                    id: 4,
                     tag: "a".into(),
                     size_bytes: 1024,
                     created: Some(UNIX_EPOCH + Duration::from_secs(1_790_845_205)),
                     protected: false,
                 },
                 RbdSnapshot {
+                    id: 5,
                     tag: "c".into(),
                     size_bytes: 1024,
                     created: None,
                     protected: false,
                 },
                 RbdSnapshot {
+                    id: 9,
                     tag: "b".into(),
                     size_bytes: 2048,
                     created: None,

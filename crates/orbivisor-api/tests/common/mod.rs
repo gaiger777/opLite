@@ -888,6 +888,10 @@ pub struct FakeStorage {
     sizes: std::sync::Mutex<std::collections::HashMap<Uuid, u64>>,
     /// 같은 id의 새 사본을 만든 볼륨(디스크 이동) — 다음 지우기는 옛 사본이다.
     moved: std::sync::Mutex<std::collections::HashSet<Uuid>>,
+    /// 내용을 정한([`FakeStorage::seed`]) 볼륨의 스냅샷 (볼륨, 태그) 때의 내용
+    snapshot_data: std::sync::Mutex<std::collections::HashMap<(Uuid, String), Vec<u8>>>,
+    /// 태그를 만든 지 지난 시간([`FakeStorage::age_tag`])
+    tag_ages: std::sync::Mutex<std::collections::HashMap<String, Duration>>,
     paused: std::sync::atomic::AtomicBool,
     reached: tokio::sync::Notify,
     release: tokio::sync::Notify,
@@ -1133,6 +1137,20 @@ impl FakeStorage {
     /// 태그 `tag`를 막 만든 것으로 둔다(`snapshot_tags_older_than`이 고르지 않는다).
     pub fn mark_fresh(&self, tag: &str) {
         self.fresh_tags.lock().unwrap().push(tag.into());
+    }
+
+    /// 볼륨에 태그를 찍는다(실행 중인 VM의 스냅샷을 QEMU가 찍은 것처럼). 내용을 정한 볼륨이면 그 내용도 담는다.
+    pub fn take_tag(&self, id: Uuid, tag: &str) {
+        let mut tags = self.tags.lock().unwrap();
+        tags.entry(id).or_default().push(tag.into());
+        if let Some(data) = self.contents(id) {
+            (self.snapshot_data.lock().unwrap()).insert((id, tag.into()), data);
+        }
+    }
+
+    /// 태그 `tag`를 만든 지 `age`가 지난 것으로 둔다.
+    pub fn age_tag(&self, tag: &str, age: Duration) {
+        self.tag_ages.lock().unwrap().insert(tag.into(), age);
     }
 
     /// 볼륨 `id`의 스냅샷 태그를 바꾼다(Orbivisor 밖에서 만든 스냅샷 등).
@@ -1551,9 +1569,7 @@ impl Storage for FakeStorage {
         if self.failing_creates.lock().unwrap().contains(&id) {
             return Err(DriverError::Lvm("injected".into()));
         }
-        let mut tags = self.tags.lock().unwrap();
-        tags.entry(id).or_default().push(tag.into());
-        drop(tags);
+        self.take_tag(id, tag);
         if self.timing_out_creates.lock().unwrap().contains(&id) {
             return Err(DriverError::Timeout("lvm command"));
         }
@@ -1578,10 +1594,86 @@ impl Storage for FakeStorage {
         _: &StoragePool,
         id: Uuid,
         _: ImageFormat,
-        _: &str,
+        tag: &str,
     ) -> Result<(), DriverError> {
         self.record("revert", id).await;
+        let then = self
+            .snapshot_data
+            .lock()
+            .unwrap()
+            .get(&(id, tag.into()))
+            .cloned();
+        if let Some(data) = then {
+            self.seed(id, data);
+        }
         Ok(())
+    }
+    /// 두 스냅샷의 내용을 4 KiB마다 견준다.
+    async fn snapshot_diff(
+        &self,
+        _: &StoragePool,
+        id: Uuid,
+        _: ImageFormat,
+        from: &str,
+        to: &str,
+    ) -> Result<Vec<(u64, u64)>, DriverError> {
+        let all = self.snapshot_data.lock().unwrap();
+        let of = |tag: &str| {
+            all.get(&(id, tag.to_string()))
+                .ok_or_else(|| DriverError::InvalidSpec(format!("snapshot {tag} not found")))
+        };
+        let (from, to) = (of(from)?, of(to)?);
+        let mut from = from.clone();
+        from.resize(to.len(), 0);
+        Ok(to
+            .chunks(4096)
+            .zip(from.chunks(4096))
+            .enumerate()
+            .filter(|(_, (a, b))| a != b)
+            .map(|(i, (a, _))| (i as u64 * 4096, a.len() as u64))
+            .collect())
+    }
+    /// 볼륨(또는 스냅샷)의 내용(없으면 0)을 같은 프로세스 NBD 서버로 내보낸다(`qemu-nbd` 없이).
+    async fn open_source(
+        &self,
+        _: &Path,
+        src: &VolumeSource,
+        socket: &Path,
+    ) -> Result<orbivisor_driver::NbdSource, DriverError> {
+        let id: Uuid = src
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.parse().ok())
+            .ok_or_else(|| DriverError::InvalidSpec("not a fake volume".into()))?;
+        let data = match &src.snapshot {
+            Some(tag) => {
+                let all = self.snapshot_data.lock().unwrap();
+                all.get(&(id, tag.clone())).cloned()
+            }
+            None => self.contents(id),
+        };
+        let mut data = data.unwrap_or_default();
+        data.resize(src.size_bytes as usize, 0);
+        let mut server = orbivisor_store::nbd::NbdServer::new();
+        server.add(
+            "",
+            Arc::new(orbivisor_store::nbd::export::MemoryExport::new(
+                data,
+                Default::default(),
+            )),
+        );
+        let _ = std::fs::remove_file(socket);
+        let listener = tokio::net::UnixListener::bind(socket)?;
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        tokio::spawn(Arc::new(server).serve(listener, async {
+            let _ = stopped.await;
+        }));
+        Ok(orbivisor_driver::NbdSource::in_process(
+            socket.to_path_buf(),
+            src.size_bytes,
+            stop,
+        ))
     }
     async fn drop_backup_bitmaps(
         &self,
@@ -1609,6 +1701,7 @@ impl Storage for FakeStorage {
         if let Some(tags) = self.tags.lock().unwrap().get_mut(&id) {
             tags.retain(|t| t != tag);
         }
+        self.snapshot_data.lock().unwrap().remove(&(id, tag.into()));
         Ok(())
     }
     async fn snapshot_tags(
@@ -1624,13 +1717,14 @@ impl Storage for FakeStorage {
         _: &StoragePool,
         id: Uuid,
         _: ImageFormat,
-        _: Duration,
+        age: Duration,
     ) -> Result<Vec<String>, DriverError> {
         let fresh = self.fresh_tags.lock().unwrap().clone();
+        let ages = self.tag_ages.lock().unwrap().clone();
         Ok(self
             .tags(id)
             .into_iter()
-            .filter(|t| !fresh.contains(t))
+            .filter(|t| !fresh.contains(t) && ages.get(t).is_none_or(|a| *a > age))
             .collect())
     }
     async fn reserve_snapshot(
@@ -1694,7 +1788,11 @@ impl Storage for FakeStorage {
         if !self.sources.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(DriverError::InvalidSpec("not supported".into()));
         }
-        let size = self.sizes.lock().unwrap().get(&id).copied();
+        let then = tag.and_then(|tag| {
+            let all = self.snapshot_data.lock().unwrap();
+            all.get(&(id, tag.to_string())).map(|d| d.len() as u64)
+        });
+        let size = then.or_else(|| self.sizes.lock().unwrap().get(&id).copied());
         Ok(VolumeSource {
             key: None,
             path: format!("/fake/{id}").into(),

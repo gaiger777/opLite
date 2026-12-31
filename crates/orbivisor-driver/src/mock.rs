@@ -548,6 +548,9 @@ pub struct MockHypervisor {
     start_reached: Notify,
     /// 멈춘 `start`를 놓아준다
     start_released: Notify,
+    /// 성공한 `snapshot_save`마다 (VM, 태그)로 부른다.
+    #[allow(clippy::type_complexity)]
+    on_snapshot: Mutex<Option<Box<dyn Fn(Uuid, &str) + Send + Sync>>>,
     /// 멈춘 `mirror_disks`가 들어왔다
     mirror_reached: Notify,
     /// 멈춘 `mirror_disks`를 놓아준다
@@ -867,6 +870,7 @@ impl Default for MockHypervisor {
             save_reached: Notify::new(),
             start_reached: Notify::new(),
             start_released: Notify::new(),
+            on_snapshot: Mutex::new(None),
             mirror_reached: Notify::new(),
             mirror_released: Notify::new(),
             incoming_wait_reached: Notify::new(),
@@ -1461,6 +1465,11 @@ impl MockHypervisor {
     /// VM `id`의 `fleece_begin`이 부모 비트맵 문맥으로 알릴 디스크마다의 바뀐 (시작, 길이) 범위
     pub fn set_fleece_dirty(&self, id: Uuid, ranges: Vec<Vec<(u64, u64)>>) {
         self.state.lock().unwrap().fleece_dirty.insert(id, ranges);
+    }
+
+    /// 성공한 `snapshot_save`마다 `f`를 부른다(가짜 저장소가 같은 디스크에 태그를 남기게).
+    pub fn on_snapshot(&self, f: impl Fn(Uuid, &str) + Send + Sync + 'static) {
+        *self.on_snapshot.lock().unwrap() = Some(Box::new(f));
     }
 
     /// 다음 `fleece_begin` 한 번을 이 오류로 실패시킨다(비트맵은 그대로).
@@ -2274,10 +2283,14 @@ impl Hypervisor for MockHypervisor {
             .or_default()
             .push((tag.to_string(), memory));
         let quiesced = Self::quiesce(&mut st, id, quiesce && !memory);
-        match st.fail_next_snapshot.take() {
-            Some(err) => Err(err),
-            None => Ok(quiesced),
+        if let Some(err) = st.fail_next_snapshot.take() {
+            return Err(err);
         }
+        drop(st);
+        if let Some(f) = &*self.on_snapshot.lock().unwrap() {
+            f(id, tag);
+        }
+        Ok(quiesced)
     }
 
     /// `snapshot_save`처럼 태그를 남기고, 주입한 실패가 없으면 비트맵도 만든다.

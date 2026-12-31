@@ -97,6 +97,8 @@ pub(crate) struct OpenDisk {
     pub export: String,
     /// 체크포인트 뒤 바뀐 곳의 메타 문맥(증분 읽기만)
     pub dirty: Option<String>,
+    /// 체크포인트 뒤 바뀐 (시작, 길이) 구역(RBD 스냅샷의 증분 읽기만, 차례대로)
+    pub changed: Option<Arc<Vec<(u64, u64)>>>,
 }
 
 /// 준비된 세션의 내용(세션 Task가 채운다)
@@ -817,6 +819,18 @@ pub async fn data_extents(
         .unwrap_or(EXTENT_PAGE)
         .clamp(1, EXTENT_PAGE)
         .min(size - q.offset);
+    let page = |ranges: &[(u64, u64)]| {
+        let end = q.offset + len;
+        Json(ExtentPage {
+            extents: clip_extents(ranges, q.offset, len),
+            next: (end < size).then_some(end),
+        })
+    };
+    if let (ExtentKind::Changed, Some(changed)) = (q.kind, &d.changed) {
+        let from = changed.partition_point(|(at, n)| at + n <= q.offset);
+        let to = changed.partition_point(|(at, _)| *at < q.offset + len);
+        return Ok(page(&changed[from..to.max(from)]));
+    }
     let (context, flag, want) = match q.kind {
         ExtentKind::Changed => {
             let ctx = d.dirty.clone().ok_or_else(|| {
@@ -854,11 +868,7 @@ pub async fn data_extents(
         return Err(nbd_failed("the changed-block context is missing"));
     };
     let _ = c.disconnect().await;
-    let end = q.offset + len;
-    Ok(Json(ExtentPage {
-        extents: clip_extents(&ranges, q.offset, len),
-        next: (end < size).then_some(end),
-    }))
+    Ok(page(&ranges))
 }
 
 /// 디스크의 바이트(`Range: bytes=a-b` 필수, 한 번에 64 MiB까지) — 206

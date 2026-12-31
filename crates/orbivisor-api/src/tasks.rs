@@ -77,6 +77,7 @@ use orbivisor_types::storage::{
 };
 use orbivisor_types::task::{Task, TaskFailure, TaskOp, TaskSpec, TaskState, TaskStatus};
 use orbivisor_types::vm::{PowerState, Vm, VmPhase, VmSpec};
+use tokio::sync::oneshot::error::TryRecvError;
 use tokio::sync::{oneshot, watch};
 use tokio::task::{AbortHandle, JoinHandle};
 use uuid::Uuid;
@@ -598,8 +599,26 @@ struct Ctx {
     cloned: std::sync::Mutex<HashMap<Uuid, clone::Made>>,
     /// 라이브 복원이 opld 안에서 내보내는 저장소 백업(VM별 — `backup-serve` 헬퍼를 쓰지 않을 때, 계획 68)
     live_serving: std::sync::Mutex<HashMap<Uuid, backup_store::Serving>>,
+    /// 줄을 잡고 있는 Task(Task id별). 버리면 그 줄의 다음 Task가 시작한다.
+    lanes: std::sync::Mutex<HashMap<Uuid, oneshot::Sender<()>>>,
     /// 실행기가 멈췄는지. 뒤에서 도는 일(남은 태그 지우기)이 보고 함께 멈춘다.
     stopped: watch::Sender<bool>,
+}
+
+impl Ctx {
+    /// 도는 Task `id`가 잡은 줄([`queue`])을 놓는다. 그 뒤로는 VM·볼륨을 바꾸는 다른 Task와 함께 돈다.
+    fn release_lane(&self, id: Uuid) {
+        self.lanes.lock().unwrap().remove(&id);
+    }
+}
+
+/// Task가 끝나거나 끊기면 줄을 놓는다.
+struct Lane(Arc<Ctx>, Uuid);
+
+impl Drop for Lane {
+    fn drop(&mut self) {
+        self.0.release_lane(self.1);
+    }
 }
 
 impl TaskRunner {
@@ -631,6 +650,7 @@ impl TaskRunner {
             config,
             cloned: Default::default(),
             live_serving: Default::default(),
+            lanes: Default::default(),
             stopped: watch::channel(false).0,
         });
         let (revision, tasks) = loop {
@@ -674,8 +694,8 @@ async fn run(ctx: Arc<Ctx>, mut shutdown: oneshot::Receiver<()>, unmounted: Vec<
     let mut started: HashSet<Uuid> = HashSet::new();
     // 실행 중인 Task. 실행기가 멈출 때 함께 멈춘다.
     let mut running: HashMap<Uuid, AbortHandle> = HashMap::new();
-    // 줄(볼륨, VM)별 마지막 Task. 같은 줄의 Task는 앞의 것이 끝난 뒤에 시작한다(`queue`).
-    let mut by_target: HashMap<Uuid, JoinHandle<()>> = HashMap::new();
+    // 줄(볼륨, VM)별 마지막 Task가 줄을 놓으면 닫히는 채널. 같은 줄의 Task는 앞의 것이 놓은 뒤에 시작한다(`queue`).
+    let mut by_target: HashMap<Uuid, oneshot::Receiver<()>> = HashMap::new();
     let mut first = true;
     'sync: loop {
         let (revision, tasks) = match ctx.cluster.list::<TaskSpec>() {
@@ -689,7 +709,7 @@ async fn run(ctx: Arc<Ctx>, mut shutdown: oneshot::Receiver<()>, unmounted: Vec<
             }
         };
         running.retain(|_, h| !h.is_finished());
-        by_target.retain(|_, h| !h.is_finished());
+        by_target.retain(|_, lane| lane.try_recv() == Err(TryRecvError::Empty));
         started.retain(|id| {
             tasks
                 .iter()
@@ -846,8 +866,19 @@ async fn sweep_block_tags(ctx: Arc<Ctx>) {
                 continue;
             }
         };
+        let left = backup_api::rbd::left(&ctx, &volume, &pool, &tags).await;
         for tag in tags {
             let Ok(id) = tag.parse::<Uuid>() else {
+                if left.contains(&tag) {
+                    tracing::info!(volume = %volume.name, tag, "removing an unused backup checkpoint");
+                    if let Err(e) = ctx
+                        .storage
+                        .snapshot_delete(&pool, volume.id, format, &tag)
+                        .await
+                    {
+                        tracing::warn!(volume = %volume.name, tag, error = %e, "cannot remove a backup checkpoint");
+                    }
+                }
                 continue;
             };
             if !matches!(ctx.cluster.get::<SnapshotSpec>(id), Ok(None)) {
@@ -1086,7 +1117,8 @@ fn queue(ctx: &Ctx, task: &Task) -> Option<Uuid> {
         TaskOp::AcmeOrder { .. } | TaskOp::Apply { .. } => return Some(target),
         // 묶음 하나에 Task 하나(계획 124 — 대상은 묶음 id)
         TaskOp::VmBatchCreate { .. } => return Some(target),
-        // 백업 API 읽기 세션(계획 113)은 VM의 줄 — 백업·스냅샷·마이그레이션과 겹치지 않는다(대상 = VM).
+        // 백업 API 읽기 세션(계획 113)은 VM의 줄 — 백업·스냅샷·마이그레이션과 겹치지 않는다(대상 = VM). RBD 스냅샷에서 읽는
+        // 세션(계획 196)은 연 뒤에 줄을 놓는다.
         TaskOp::BackupApiSession {
             mode: orbivisor_types::backup_api::SessionMode::Read,
             ..
@@ -1189,14 +1221,14 @@ fn queue(ctx: &Ctx, task: &Task) -> Option<Uuid> {
     Some(volume_id)
 }
 
-/// Task를 실행한다. 줄(`queue`)이 있으면 그 줄의 앞 Task가 끝난 뒤에 시작한다.
+/// Task를 실행한다. 줄(`queue`)이 있으면 그 줄의 앞 Task가 끝난(또는 줄을 놓은, [`Ctx::release_lane`]) 뒤에 시작한다.
 /// `interrupted`면 이전 opld가 실행하다 멈춘 Task이므로 실패로 기록한다. 업그레이드 Task는 opld 밖의
 /// 유닛에서 돌고 opld를 다시 시작하게 하므로 실패로 기록하지 않고 그 유닛을 이어서 지켜본다.
 fn start(
     ctx: &Arc<Ctx>,
     started: &mut HashSet<Uuid>,
     running: &mut HashMap<Uuid, AbortHandle>,
-    by_target: &mut HashMap<Uuid, JoinHandle<()>>,
+    by_target: &mut HashMap<Uuid, oneshot::Receiver<()>>,
     task: Task,
     interrupted: bool,
 ) {
@@ -1204,8 +1236,15 @@ fn start(
     let id = task.id;
     let queue = queue(ctx, &task);
     let previous = queue.and_then(|q| by_target.remove(&q));
+    if let Some(q) = queue {
+        let (held, released) = oneshot::channel();
+        ctx.lanes.lock().unwrap().insert(id, held);
+        by_target.insert(q, released);
+    }
+    let lane = Lane(ctx.clone(), id);
     let ctx = ctx.clone();
     let handle = tokio::spawn(async move {
+        let _lane = lane;
         if let Some(previous) = previous {
             let _ = previous.await;
         }
@@ -1236,9 +1275,6 @@ fn start(
         }
     });
     running.insert(id, handle.abort_handle());
-    if let Some(q) = queue {
-        by_target.insert(q, handle);
-    }
 }
 
 /// `resume`이면 이전 opld가 실행하던 Task를 이어서 한다(업그레이드만).
@@ -2585,6 +2621,7 @@ async fn check_iso_source(source: &Path) -> Result<(), String> {
 
 async fn delete_volume(ctx: &Ctx, task: Uuid, id: Uuid) -> Result<(), String> {
     check_deletable(ctx, id)?;
+    backup_api::rbd::close_readers(ctx, &[id], "the volume is being deleted").await;
     ft_protect::until_free(ctx, id).await?;
     volume_reclaim::until_done(ctx, id).await?;
     // 풀의 `wipe_on_delete`(계획 127-5)대로 남은 데이터를 지운다. 지우는 동안 API는 이 볼륨을 붙이거나 찍거나 복사·옮기지
