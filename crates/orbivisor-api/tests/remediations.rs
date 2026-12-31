@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::anthropic::{FakeAnthropic, Message};
+use common::openai::{FakeOpenAi, MODEL, Reply};
 use common::{ADMIN_PASSWORD, Client, Env, FakeStorage, WAIT, vm_request};
 use orbivisor_api::{RemediationRunner, RemediationRunnerConfig};
 use orbivisor_types::alert::{ActiveAlert, AlertRule, AlertRuleSpec, AlertRuleStatus};
@@ -150,6 +151,19 @@ impl Rig {
                 return;
             }
         }
+    }
+
+    /// 공급자를 로컬 모델로 바꾼다.
+    async fn local_model(&self) -> FakeOpenAi {
+        let fake = FakeOpenAi::start().await;
+        let settings = json!({
+            "enabled": true, "provider": "openai_compatible", "base_url": fake.base_url,
+            "allow_http": true, "model": MODEL,
+            "redaction": { "ip": false, "mac": false, "users": false, "names": false, "free_text": "keep" },
+        });
+        let (status, view) = self.admin.put("/ai/settings", settings, None).await;
+        assert_eq!(status, StatusCode::OK, "{view}");
+        fake
     }
 
     async fn power(&self) -> Value {
@@ -457,8 +471,10 @@ async fn investigations_over_the_limit_wait_for_their_turn() {
         ids.push((vm["id"].as_str().unwrap().parse().unwrap(), name, "firing"));
     }
     rig.alerts(&ids).await;
+    // 자리가 날 때까지 여러 번 다시 시도한다. 그 시도는 새 대화의 빠르기 한도에 들지 않는다.
     for _ in &ids {
-        rig.fake.push(Message::text("Nothing to do."));
+        let answer = Message::text("Nothing to do.");
+        rig.fake.push(answer.delay(Duration::from_secs(1)));
     }
     rig.make_policy(json!({})).await;
     let start = Instant::now();
@@ -520,6 +536,62 @@ async fn a_summary_from_logs_is_only_for_those_who_may_read_them() {
         seen["warnings"][0]["code"], "target_without_alert",
         "{seen}"
     );
+}
+
+/// 로컬 모델에는 분석 뒤에 조치를 따로 묻는다: JSON 글로 답하면 서버가 제안으로 돌리고, 막히면 까닭과 함께 한 번 더 묻는다. 요약은
+/// 분석한 글이다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_local_model_is_asked_for_the_action_after_its_analysis() {
+    let rig = Rig::start().await;
+    let fake = rig.local_model().await;
+    let look = json!({ "kind": "vm", "name": "web" });
+    fake.push(Reply::tools(&[("call_1", "get_object", look)]));
+    fake.push(Reply::text("web이 꺼져 있습니다."));
+    // 꺼진 VM은 재부팅할 수 없다.
+    fake.push(Reply::text(
+        r#"{"kind":"vm_action","vm":"web","action":"reboot"}"#,
+    ));
+    let start = r#"{"kind":"vm_action","vm":"web","action":"start"}"#;
+    fake.push(Reply::text(&format!("```json\n{start}\n```")));
+    rig.make_policy(json!({})).await;
+
+    let r = rig.reach(RemediationState::Proposed).await;
+    assert_eq!(r.status.summary, "web이 꺼져 있습니다.");
+    let p = r.status.proposal.as_ref().unwrap();
+    assert_eq!((p.action.as_str(), p.target.as_str()), ("vm-start", "web"));
+    let asked: Vec<String> = (fake.requests().iter())
+        .map(|r| {
+            let last = r.body["messages"].as_array().unwrap().last().unwrap();
+            last["content"].as_str().unwrap().to_string()
+        })
+        .collect();
+    assert_eq!(asked.len(), 4, "{asked:#?}");
+    assert!(!asked[0].contains("propose_change로"), "{}", asked[0]);
+    assert!(asked[2].starts_with("Now choose") && asked[2].contains(start));
+    // 변경 기록을 읽지 않았으므로 되돌리기는 보이지 않는다.
+    assert!(!asked[2].contains("history_restore"), "{}", asked[2]);
+    assert!(
+        asked[3].contains("vm_not_running") && asked[3].contains(start),
+        "{}",
+        asked[3]
+    );
+}
+
+/// 읽지도 않은 변경 기록으로 되돌리자는 답은 제안이 되지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_local_model_cannot_make_up_a_revision_to_restore() {
+    let rig = Rig::start().await;
+    let fake = rig.local_model().await;
+    let look = json!({ "kind": "vm", "name": "web" });
+    fake.push(Reply::tools(&[("call_1", "get_object", look)]));
+    fake.push(Reply::text("web이 꺼져 있습니다."));
+    fake.push(Reply::text(
+        r#"{"kind":"history_restore","object_kind":"Vm","name":"web","revision":1}"#,
+    ));
+    rig.make_policy(json!({})).await;
+    let r = rig.reach(RemediationState::NoAction).await;
+    assert_eq!(r.status.summary, "web이 꺼져 있습니다.");
+    assert_eq!(fake.requests().len(), 3);
 }
 
 /// 모델이 답하지 않아도 까닭과 함께 남고, 끈 정책은 새로 조사하지 않는다.

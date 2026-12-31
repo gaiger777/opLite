@@ -583,7 +583,14 @@ struct Turn<'a> {
     report: TurnReport,
     /// 이 차례에 제안을 하나라도 만들었나 — 제안 카드가 답의 알맹이라 "근거 없음" 알림을 붙이지 않는다.
     proposed: bool,
+    /// 경보 조사에서 조치를 따로 물은 수([`Turn::choose`])
+    asked_action: u32,
+    /// 이 차례에 변경 기록을 읽었나
+    read_history: bool,
 }
+
+/// 경보 조사의 답이 끝나고 조치를 따로 묻기 시작했다는 알림. 이 앞의 글이 요약이다.
+pub(crate) const CHOOSE: &str = "choose_action";
 
 impl Turn<'_> {
     fn emit(&self, event: AiEvent) {
@@ -718,8 +725,9 @@ impl Turn<'_> {
                     truncate_chars(&outcome.api, AUDIT_API_CHARS)
                 ),
             );
-            if call.name == "propose_change" && outcome.status == AiToolStatus::Ok {
-                self.proposed = true;
+            if outcome.status == AiToolStatus::Ok {
+                self.proposed |= call.name == "propose_change";
+                self.read_history |= call.name == "config_history";
             }
             blocks.push(tool_result(&call.id, &outcome.content, outcome.is_error));
             if outcome.end_turn {
@@ -731,6 +739,38 @@ impl Turn<'_> {
         self.report.tools += done.min(allowed) as u32;
         self.conversation.save_pseudonyms();
         (!ended).then_some(blocks)
+    }
+
+    /// 경보 조사(계획 204)의 답이 끝났다: 로컬 모델에는 조치를 따로 묻는다. 긴 답을 쓰면서는 제안을 글로만 쓰거나 `action`을
+    /// 빼고 부른다(실험실의 qwen3). 받은 JSON은 도구
+    /// 호출과 같은 길로 돌린다. 다음에 물을 글을 돌려준다(막혔으면 까닭과 함께 한 번 더).
+    async fn choose(&mut self, reply: &str, turn_bytes: &AtomicU64) -> Option<String> {
+        let slot = (self.input.draft.as_ref()).filter(|_| !self.proposed)?;
+        let ask = slot.choices(self.read_history)?;
+        let rules = &self.input.settings.redaction;
+        let ask = (self.conversation.pseudonyms.locked()).redact_text(rules, &ask);
+        self.asked_action += 1;
+        if self.asked_action == 1 {
+            self.emit(AiEvent::Notice {
+                code: CHOOSE.into(),
+                message: "the analysis is complete; asking for the action".into(),
+            });
+            return Some(ask);
+        }
+        let json = reply.get(reply.find('{')?..=reply.rfind('}')?)?;
+        let input: Value = serde_json::from_str(json).ok()?;
+        // 보기에 없어도 리비전을 지어내 되돌리기를 답할 때가 있다.
+        if input["kind"] == "history_restore" && !self.read_history {
+            return None;
+        }
+        let call = ToolCall {
+            id: format!("choose-{}", self.asked_action),
+            name: "propose_change".into(),
+            input: Ok(input),
+        };
+        let blocks = self.run_tools(&[call], turn_bytes).await?;
+        let why = blocks[0]["content"].as_str().unwrap_or_default();
+        (!self.proposed && self.asked_action == 2).then(|| format!("{why}\n{ask}"))
     }
 }
 
@@ -749,6 +789,8 @@ pub async fn run(
         base: conversation.history_len(),
         report: TurnReport::default(),
         proposed: false,
+        asked_action: 0,
+        read_history: false,
     };
     let n = input.turn;
     let settings = &input.settings;
@@ -1071,6 +1113,14 @@ pub async fn run(
                         code: "citations_removed".into(),
                         message: format!("{removed} citation(s) pointed at evidence that does not exist and were removed"),
                     });
+                }
+                if local
+                    && !full
+                    && turn.report.calls < settings.limits.max_calls
+                    && let Some(ask) = turn.choose(&response.text(), &turn_bytes).await
+                {
+                    conversation.push_message(n, json!({ "role": "user", "content": ask }));
+                    continue;
                 }
                 // 인사에 도구 없이 답했으면 인용할 사실이 없다.
                 let greeting = turn.report.tools == 0 && is_greeting(&input.question);

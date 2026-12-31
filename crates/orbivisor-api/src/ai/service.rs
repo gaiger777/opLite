@@ -1711,9 +1711,6 @@ impl AiService {
         }
         self.check_budget(state, caller.user(), &spec.limits)
             .await?;
-        if existing.is_none() {
-            self.may_create(caller.user(), &spec.limits).await?;
-        }
         let client: Arc<dyn ModelClient> = match self.model_client.locked().clone() {
             Some(client) => client,
             None => super::client::from_spec(&spec, self.client_config(spec.provider))
@@ -1748,6 +1745,10 @@ impl AiService {
             service: state.ai.clone(),
             conversation: id,
         };
+        // 자리를 잡은 뒤에 센다: 자리가 없어 거절한 것까지 세면, 기다리며 다시 시도하는 경보 조사가 빠르기 한도를 다 쓴다.
+        if existing.is_none() {
+            self.may_create(caller.user(), &spec.limits).await?;
+        }
         let (found, first) = match existing {
             Some(found) => (found, false),
             None => (

@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
-use orbivisor_types::ai::{AiEvent, AiEvidence, AiProposalRequest, AiSeqEvent, AiToolGroup};
+use orbivisor_types::ai::{
+    AiEvent, AiEvidence, AiProposalRequest, AiProvider, AiSeqEvent, AiToolGroup,
+};
 use orbivisor_types::alert::{AlertRuleSpec, AlertView, AlertsResponse, Evaluator, SubjectKind};
 use orbivisor_types::audit::AuditTarget;
 use orbivisor_types::authz::Privilege;
@@ -31,6 +33,7 @@ use super::mark;
 use crate::ai::proposal::DraftSlot;
 use crate::ai::service::enabled_spec;
 use crate::ai::tools::dispatch::Caller;
+use crate::ai::turn::CHOOSE;
 use crate::audit::system_entry;
 use crate::authz::Owners;
 use crate::backups::now;
@@ -415,9 +418,11 @@ async fn ask(state: &Arc<AppState>, r: &Remediation) -> Result<Found, ApiError> 
             .ok_or_else(|| ApiError::conflict("policy_off", "the policy was turned off or deleted"))
     };
     let actions = allowed()?;
-    let diagnoses = enabled_spec(state)?.tools.contains(&AiToolGroup::Logs);
-    let question = question(&r.spec, &actions, diagnoses);
-    let slot = DraftSlot::new(r.name.clone(), actions);
+    let ai = enabled_spec(state)?;
+    let diagnoses = ai.tools.contains(&AiToolGroup::Logs);
+    let local = ai.provider == AiProvider::OpenaiCompatible;
+    let question = question(&r.spec, &actions, diagnoses, local);
+    let slot = DraftSlot::new(r.name.clone(), choices(&r.spec.alert, &actions));
     let caller = Caller::policy(r.spec.account, r.spec.policy);
     let events = state
         .ai
@@ -495,16 +500,24 @@ fn answer(events: &[AiSeqEvent]) -> Result<(String, Vec<AiEvidence>), ApiError> 
     let mut text = String::new();
     let mut evidence = Vec::new();
     let (mut failed, mut stop) = (None, "");
+    // 답을 마친 뒤 조치를 따로 물었으면 그 앞의 글이 답이다.
+    let mut whole = None;
     for e in events {
         match &e.event {
             AiEvent::Text { text: more } => text.push_str(more),
             AiEvent::ToolCall { .. } => text.clear(),
             AiEvent::Notice { code, .. } if code == "stream_reset" => text.clear(),
+            AiEvent::Notice { code, .. } if code == CHOOSE => {
+                whole = Some(std::mem::take(&mut text))
+            }
             AiEvent::Evidence { evidence: e } => evidence.push(e.clone()),
             AiEvent::Error { message, .. } => failed = Some(message.clone()),
             AiEvent::TurnEnd { stop_reason } => stop = stop_reason,
             _ => {}
         }
+    }
+    if let Some(whole) = whole.filter(|_| stop != "cancelled") {
+        (text, failed, stop) = (whole, None, "end_turn");
     }
     let why = match (failed, stop) {
         (_, "cancelled") => return Err(ApiError::conflict(STOPPED, "the investigation stopped")),
@@ -520,11 +533,55 @@ fn answer(events: &[AiSeqEvent]) -> Result<(String, Vec<AiEvidence>), ApiError> 
     Err(ApiError::conflict("investigation_failed", why))
 }
 
+/// 허용한 조치마다 로컬 모델에 보일 `propose_change`의 입력과 쓰임
+fn choices(
+    alert: &RemediationAlert,
+    allowed: &BTreeSet<RemediationAction>,
+) -> BTreeMap<RemediationAction, String> {
+    let s = &alert.subject;
+    let name = |kind, other| {
+        if s.kind == kind {
+            s.name.as_str()
+        } else {
+            other
+        }
+    };
+    let vm = name(SubjectKind::Vm, "<VM name>");
+    let node = name(SubjectKind::Node, "<node name>");
+    let line = |a: RemediationAction| {
+        let when = match a {
+            RemediationAction::VmStart => "turn on a VM that is off",
+            RemediationAction::VmReboot => "only for a VM that is running",
+            RemediationAction::VmMigrate => "move the VM to another node",
+            RemediationAction::VmShutdown => "shut down a running VM",
+            RemediationAction::VmStop => "cut the power of a running VM",
+            RemediationAction::HistoryRestore => "undo the settings change that caused the alert",
+            RemediationAction::Apply => "change settings",
+            RemediationAction::NodeDrain => "move every VM off the node",
+        };
+        let input = match a {
+            RemediationAction::HistoryRestore => {
+                r#""history_restore","object_kind":"<kind>","name":"<name>","revision":<number>"#
+                    .into()
+            }
+            RemediationAction::Apply => r#""apply","manifest":"<JSON text>""#.into(),
+            RemediationAction::NodeDrain => format!(r#""node_drain","node":"{node}""#),
+            _ => {
+                let action = a.vm_action().unwrap_or_default();
+                format!(r#""vm_action","vm":"{vm}","action":"{action}""#)
+            }
+        };
+        format!(r#"{{"kind":{input}}} ({when})"#)
+    };
+    allowed.iter().map(|a| (*a, line(*a))).collect()
+}
+
 /// 조사할 질문. 이름은 다른 질문처럼 가려지고, 자유롭게 쓴 글(경보의 상세 글)은 넣지 않는다 — 도구로 읽는다.
 fn question(
     spec: &RemediationSpec,
     allowed: &BTreeSet<RemediationAction>,
     diagnoses: bool,
+    local: bool,
 ) -> String {
     let a = &spec.alert;
     let line = |a: &RemediationAlert| {
@@ -560,13 +617,26 @@ fn question(
     };
     let ask = match spec.language {
         RemediationLanguage::Ko => {
-            "한국어로 답하세요. 원인, 근거, 조치하지 않으면 생기는 일을 짧게 쓰세요. 고칠 조치가 분명하면 propose_change로 \
-             하나만 제안하고, 분명하지 않으면 제안하지 말고 사람이 확인할 것을 쓰세요."
+            "한국어로 답하세요. 원인, 근거, 조치하지 않으면 생기는 일을 짧게 쓰세요."
         }
         RemediationLanguage::En => {
-            "Answer in English. Briefly give the cause, the evidence, and what happens if nobody acts. If one action \
-             clearly fixes it, propose exactly that with propose_change. If not, propose nothing and say what a \
-             person should check."
+            "Answer in English. Briefly give the cause, the evidence, and what happens if nobody acts."
+        }
+    };
+    // 로컬 모델에는 조치를 답한 뒤에 따로 묻는다(`Turn::choose`).
+    let act = match (spec.language, local) {
+        (RemediationLanguage::Ko, false) => {
+            "고칠 조치가 분명하면 propose_change로 하나만 제안하고, 분명하지 않으면 제안하지 말고 사람이 확인할 것을 쓰세요."
+        }
+        (RemediationLanguage::Ko, true) => {
+            "조치는 답한 다음에 따로 묻습니다. 지금은 조치를 고르거나 도구 이름을 쓰지 마세요."
+        }
+        (RemediationLanguage::En, false) => {
+            "If one action clearly fixes it, propose exactly that with propose_change. If not, propose nothing and say \
+             what a person should check."
+        }
+        (RemediationLanguage::En, true) => {
+            "You are asked for the action after your answer. Do not choose one or name tools now."
         }
     };
     // `diagnose`는 로그 묶음의 도구다.
@@ -581,7 +651,7 @@ fn question(
         "This investigation was started by an alert, not by a person. Nobody can answer questions during it.\n\
          Alert: {}\nAlert key: {}\n{related}\
          Actions this policy allows: {actions}\n\
-         {start} {ask}",
+         {start} {ask} {act}",
         line(a),
         a.key(),
     )
@@ -650,6 +720,23 @@ mod tests {
         assert_eq!(answer, "The VM crashed [e2].");
         assert_eq!(cited.len(), 1);
         assert_eq!(cited[0].id, "e2");
+    }
+
+    /// 조치를 따로 물은 뒤에 끊겨도 분석은 남는다. 데몬이 내려간 것이면 다시 조사한다.
+    #[test]
+    fn the_answer_is_the_text_before_the_action_was_asked() {
+        let ask = AiEvent::Notice {
+            code: CHOOSE.into(),
+            message: String::new(),
+        };
+        let asked = |stop| {
+            let events = vec![text("The VM crashed."), ask.clone(), text("{}"), end(stop)];
+            answer(&seq(events))
+        };
+        for stop in ["end_turn", "error"] {
+            assert_eq!(asked(stop).unwrap().0, "The VM crashed.");
+        }
+        assert_eq!(asked("cancelled").unwrap_err().code, STOPPED);
     }
 
     #[test]

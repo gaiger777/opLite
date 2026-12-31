@@ -203,7 +203,8 @@ pub(crate) struct DraftSlot {
     /// 조치 제안의 이름(감사 줄에 남는다)
     pub(crate) name: String,
     draft: Arc<std::sync::Mutex<Option<Draft>>>,
-    allowed: std::collections::BTreeSet<RemediationAction>,
+    /// 허용한 조치와, 로컬 모델에 보일 그 `propose_change`의 입력
+    allowed: std::collections::BTreeMap<RemediationAction, String>,
 }
 
 impl DraftSlot {
@@ -214,13 +215,28 @@ impl DraftSlot {
 
     pub(crate) fn new(
         name: String,
-        allowed: std::collections::BTreeSet<RemediationAction>,
+        allowed: std::collections::BTreeMap<RemediationAction, String>,
     ) -> Self {
         Self {
             name,
             draft: Arc::default(),
             allowed,
         }
+    }
+
+    /// 로컬 모델에 분석 뒤 따로 묻는 글: 어느 조치인가. 변경 기록을 읽지 않은 조사에는 되돌리기를 보이지 않는다(리비전을
+    /// 지어낸다). 고를 것이 없으면 None.
+    pub(crate) fn choices(&self, read_history: bool) -> Option<String> {
+        let lines: String = (self.allowed.iter())
+            .filter(|(a, _)| read_history || **a != RemediationAction::HistoryRestore)
+            .map(|(_, line)| format!("- {line}\n"))
+            .collect();
+        (!lines.is_empty()).then(|| {
+            format!(
+                "Now choose the action. This policy allows:\n{lines}If one of them clearly fixes the alert, reply \
+                 with only that JSON object, filled in. Otherwise reply only NONE."
+            )
+        })
     }
 
     pub(crate) fn take(&self) -> Option<Draft> {
@@ -239,7 +255,7 @@ impl ProposalSink for DraftSlot {
 
     fn add(&self, _turn: u32, draft: Draft) -> Result<AiProposalView, String> {
         let action = RemediationAction::of(draft.kind, draft.action.as_deref());
-        if !action.is_some_and(|a| self.allowed.contains(&a)) {
+        if !action.is_some_and(|a| self.allowed.contains_key(&a)) {
             return Err(
                 "this policy does not allow that action; propose an allowed one or none".into(),
             );
