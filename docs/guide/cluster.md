@@ -1754,6 +1754,8 @@ orbivisorctl alert rule delete cpu-hot           # 그 규칙의 활성 경보�
 | `dr_rpo_exceeded`(API) | 복구 계획에 복구 지점이 없거나(검증 실패 포함 — RPO 목표가 0이어도) RPO 목표보다 오래된 VM이 있음(계획 76, [DR 계획](backup.md#보호-상태와-rpo-경보) — 계획마다 하나, `plans`로 거름) | **리더** | 복구 계획 |
 | `dr_run_failed`(API) | DR 실행(시험·장애 조치·뒷정리)이 `failed`·`partial`로 끝남, 또는 도는 실행이 30분 넘게 나아가지 않음("stalled", 이벤트) | **리더** | 복구 계획 |
 | `dr_replica_failed`(API) | [연속 복제](backup.md#연속-복제)하는 VM의 회차가 3번 잇달아 실패했거나 까닭이 있어 멈춤(일시 중지·장애 조치한 것은 뺌 — 계획마다 하나, `plans`로 거름) | **리더** | 복구 계획 |
+| `recovery_proof_failed`(API) | [정기 복구 테스트](backup.md#정기-복구-테스트와-서명한-보고서)의 마지막 시험에 실패한 VM이 있음(일정마다 하나, 문구에 VM과 까닭) | **리더** | 복구 테스트 일정 |
+| `recovery_proof_overdue`(API) | 정기 복구 테스트가 `max_age_days` 안에 증명하지 못한 VM이 있음(일정마다 하나) | **리더** | 복구 테스트 일정 |
 | `dr_source_returned`(API) | 재해 장애 조치 뒤 운영 클러스터가 다시 닿는데 되살린 VM이 운영 쪽에서 아직 멈추지 않음(두 벌 위험 — [fence-source](backup.md#재해-뒤-prod가-돌아올-때두-벌-막기)) | **리더** | 복구 계획 |
 | `node_joined`(API) | 노드가 클러스터에 합류함(계획 79 — 합류 토큰은 노드 루트와 같으므로 모르는 합류를 알아차리게). 합류를 받은 API가 노드 라벨 `orbivisor.io/joined-at`과 감사 줄을 남기고, 합류 뒤 1시간 참이라 한 번 울리고 풀린다(클러스터를 만든 첫 노드와 이 판 전에 합류한 노드는 울리지 않음). **실수 합류**(모르는 사이 토큰을 쓴 합류)를 알리는 장치다 — 악의 있는 합류자는 멤버가 된 뒤 리더가 보기(5초) 전에 자기 노드 라벨이나 규칙을 지울 수 있다. 그런 경우는 감사 로그(`node join …`)으로 본다. 노드를 PUT으로 고칠 때 라벨을 비워 보내도 경보가 조용히 풀린다 | **리더** | 노드 |
 | `--condition ha_capacity_insufficient [--level insufficient\|degraded]` | HA 대비(N+1)가 모자람(계획 81): 이 노드가 죽으면 켜지 못하는 HA VM이 있음(`insufficient`, 기본), `degraded`면 그에 더해 옮겨 받은 노드의 메모리 넘침·95 % 넘는 추정 사용·`ha_may_violate` 규칙 위반에도. 리더 HA 관리자가 10초마다 미리 고른 결과(`ha readiness`와 같음)로 보고, 문구에 "If svc02 fails, 2 HA VMs cannot start (db1: 이유; web4: 이유)"처럼 무엇이 왜 못 켜지는지 적는다. 리더가 복구 중이거나 결과가 낡았으면 그대로 둔다 | **리더** | 노드(죽는 쪽) |
@@ -1891,6 +1893,8 @@ Severity: warning
 | `default-dr-rpo-exceeded` | `dr_rpo_exceeded`(모든 계획) | warning | 0 |
 | `default-dr-run-failed` | `dr_run_failed`(모든 계획) | warning | 0 |
 | `default-dr-replica-failed` | `dr_replica_failed`(모든 계획) | warning | 0 |
+| `default-recovery-proof-failed` | `recovery_proof_failed` | warning | 0 |
+| `default-recovery-proof-overdue` | `recovery_proof_overdue` | warning | 0 |
 | `default-backup-suspicious` | `backup_suspicious` | critical | 0 |
 | `default-backup-verify-failed` | `backup_verify_failed` | warning | 0 |
 | `default-backup-store-unavailable` | `backup_store_unavailable` | warning | 300초 |

@@ -379,6 +379,14 @@ export const GROUPS: NavGroup[] = [
             key: "nav.backupStores",
             kind: "backup-store",
           },
+          // 정기 복구 테스트(계획 202)
+          {
+            to: "/recovery-proofs",
+            help: "recoveryProofs",
+            key: "nav.recoveryProofs",
+            kind: "recovery-proof",
+            keywords: "nav.recoveryProofsKeywords",
+          },
         ],
       },
       // 원격 클러스터의 상태·복제, DR 복구 계획·실행(계획 76). 실행 화면(`/dr-runs/<id>`)도 이 항목이다. 주소·토큰 관리는

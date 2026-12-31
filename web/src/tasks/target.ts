@@ -339,5 +339,8 @@ export function alertHref(subject: AlertSubject): string {
     // 복구 시험(계획 108): 보호 › 백업 › 복구 시험의 그 시험 서랍
     case "recovery_check":
       return `/backups?tab=checks&open=${enc(subject.id)}`;
+    // 정기 복구 테스트(계획 202): 그 일정의 서랍
+    case "recovery_proof":
+      return `/recovery-proofs?open=${enc(subject.id)}`;
   }
 }

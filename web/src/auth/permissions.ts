@@ -60,6 +60,7 @@ export type Kind =
   | "key-provider"
   // 복구 시험(계획 108, 루트 — 읽기 `system.read`, 쓰기·동작 `backup.restore`). watch로는 사건만 받아 목록을 다시 읽는다.
   | "recovery-check"
+  | "recovery-proof"
   // 클러스터 업그레이드(계획 118, 루트 — 읽기 `cluster.read`, 만들기·동작 `cluster.admin`). watch로는 사건만 받아 목록을 다시 읽는다.
   | "cluster-upgrade";
 

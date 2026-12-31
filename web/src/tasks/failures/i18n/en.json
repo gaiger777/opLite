@@ -343,6 +343,14 @@
       "cause": "A recovery check failed: no candidate backup booted on the isolated networks.",
       "fix": "Open the check in Backups › Recovery checks and read each attempt's reason. Check older backups, or fix the backups of the VM. Deleting the check clears the alert."
     },
+    "recovery_proof_failed": {
+      "cause": "Some VMs could not be started from their backups in a scheduled recovery check. In a real failure those backups may not recover them.",
+      "fix": "Open the schedule in Backups › Scheduled recovery checks and read the reason for each VM. Back up the VM again and choose \"Check now\"; the alert clears when the check passes."
+    },
+    "recovery_proof_overdue": {
+      "cause": "Some VMs were not confirmed to start from a backup within the time you set. They have no usable backup, keep failing, or have not had their turn yet.",
+      "fix": "Read the reason for each VM in Backups › Scheduled recovery checks. If their turn comes too late, check more VMs per run or run the schedule more often."
+    },
     "certificate_expiring": {
       "cause": "A certificate expires soon.",
       "fix": "Renew it on the Certificates page or check its automatic renewal (ACME)."

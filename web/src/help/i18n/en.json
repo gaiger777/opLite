@@ -734,6 +734,20 @@
         "secrets": "Sealed secrets",
         "note": "Lockdown turns SSH off. Strict mode blocks the server console login as well."
       },
+      "recoveryProof": {
+        "alt": "Scheduled recovery check diagram: at set times a backup is started as a VM on an isolated network and checked, and the result goes into a signed report. A failure raises an alert.",
+        "backup": "Backup of a VM",
+        "schedule": "at set times",
+        "isolated": "Isolated network",
+        "isolatedSub": "starts as a temporary VM",
+        "passed": "Confirmed",
+        "passedSub": "OS and apps work",
+        "failed": "Failed",
+        "failedSub": "reason and alert",
+        "report": "Signed report",
+        "reportSub": "every result is kept",
+        "note": "Production VMs and networks are not affected."
+      },
       "drReplication": {
         "alt": "Continuous replication: changed data of the production VM is sent to this cluster at each interval as recovery points, which are used for tests and failovers.",
         "vm": "Production VM",
@@ -1072,6 +1086,17 @@
         "what": "External account binding (EAB) is a key pair (key id + HMAC key) that links the account you made on the CA's website to this ACME account.",
         "when": "ZeroSSL, Google Trust Services and many in-house CAs require it. Let's Encrypt does not.",
         "caution": "The HMAC key is not shown again after saving."
+      }
+    },
+    "recoveryProofs": {
+      "page": {
+        "what": "Having a backup does not mean that it recovers. Scheduled recovery checks start backups as temporary VMs on an isolated network at set times and confirm automatically that they really work.",
+        "when": "Use them when you have important VMs, or have to hand recovery drill results to an auditor. Once a week in the early hours, after backups finish, is usually right.",
+        "how": "VMs are checked one at a time, starting with the one not confirmed for the longest time. The newest backup is restored and started, the OS boot and app checks are confirmed, and the temporary VM is deleted.\nResult: Confirmed, Failed, No usable backup or Skipped. VMs that were not confirmed show the reason.\nReport: each run creates a report signed with a node's key. orbivisorctl recovery-proof verify checks a downloaded file without the cluster.",
+        "example": "With 40 VMs and 10 checked every Sunday, every VM is checked once in 4 weeks. With a limit of 30 days, all of them stay within it.",
+        "diagram": "recoveryProof",
+        "caution": "A cluster administrator can create new reports, so the signature reveals changes by anyone else and later changes to single reports. Store audit reports outside the cluster as they are created. Deleting a schedule deletes its reports.",
+        "view": "Confirmed VMs: VMs whose recovery was confirmed within the limit.\nOverdue: VMs not confirmed within the limit. Select a name to see the reason for each VM."
       }
     },
     "backupStores": {

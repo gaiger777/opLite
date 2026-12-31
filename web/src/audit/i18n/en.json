@@ -70,6 +70,10 @@
       "POST /recovery-checks/{key}/actions/cancel": "Cancel recovery check {{key}}",
       "POST /recovery-checks/{key}/actions/cleanup": "Clean up recovery check {{key}}",
       "POST /recovery-checks/{key}/actions/promote": "Move the VM of recovery check {{key}} to production",
+      "POST /recovery-proofs": "Add a scheduled recovery check",
+      "PUT /recovery-proofs/{key}": "Change scheduled recovery check {{key}}",
+      "DELETE /recovery-proofs/{key}": "Delete scheduled recovery check {{key}}",
+      "POST /recovery-proofs/{key}/actions/run": "Run scheduled recovery check {{key}} now",
       "POST /cluster-upgrades": "Start a cluster upgrade",
       "POST /cluster-upgrades/preview": "Preview a cluster upgrade plan",
       "DELETE /cluster-upgrades/{key}": "Delete cluster upgrade {{key}}",
@@ -464,6 +468,9 @@
       "bucket": {
         "put-back": "Bucket {{key}} put back to its saved settings (changed outside)",
         "key-removed": "Finished access key of bucket {{key}} deleted automatically"
+      },
+      "recovery-proof": {
+        "report": "Created a report of scheduled recovery check {{key}}"
       },
       "alert-rule": {
         "fold": "Removed duplicate alert rule {{key}} — a default rule covers it"

@@ -7677,6 +7677,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/recovery-proofs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_proofs"];
+        put?: never;
+        /** 일정을 만든다. 리더가 곧 다음 회차의 시각(`status.next_run`)을 적는다. */
+        post: operations["create_proof"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recovery-proofs/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_proof"];
+        /**
+         * 일정의 스펙 전체를 바꾼다. 끄면 도는 회차는 지금 시험까지만 하고 끝난다. 시각을 바꾸거나 다시 켜면 다음 회차를 지금부터 다시
+         *     센다.
+         */
+        put: operations["update_proof"];
+        post?: never;
+        /** 일정을 지운다. 그 보고서도 곧 지워진다(필요하면 먼저 받아 둔다). 도는 복구 시험은 끝까지 간다. */
+        delete: operations["delete_proof"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recovery-proofs/{key}/actions/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 회차를 지금 시작하게 한다. 도는 회차가 있으면 409 `recovery_proof_running`, 꺼 둔 일정이면 409 `recovery_proof_disabled`. */
+        post: operations["run_proof"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recovery-proofs/{key}/coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["proof_coverage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recovery-proofs/{key}/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_proof_reports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recovery-proofs/{key}/reports/{number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 서명한 보고서 파일. `orbivisorctl recovery-proof verify`가 클러스터에 닿지 않고 확인한다. */
+        get: operations["get_proof_report"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/rehearsals": {
         parameters: {
             query?: never;
@@ -12471,6 +12575,12 @@ export interface components {
             kind: "recovery_check_failed";
         } | {
             /** @enum {string} */
+            kind: "recovery_proof_failed";
+        } | {
+            /** @enum {string} */
+            kind: "recovery_proof_overdue";
+        } | {
+            /** @enum {string} */
             kind: "node_unstable";
         } | {
             /**
@@ -15216,12 +15326,19 @@ export interface components {
              * @description 켜진 시각. 켜지 못했으면 없다(그때는 부팅 결과를 백업에 쓰지 않는다).
              */
             booted_at?: number;
+            /**
+             * Format: int64
+             * @description 통과·실패를 정한 시각(계획 202). 옛 기록에는 없다.
+             */
+            decided_at?: number;
             /** @description 통과·실패 까닭 */
             detail?: string;
             /** Format: int64 */
             finished_at?: number;
             /** @description 게스트 에이전트가 답했으면 본 것 */
             guest?: components["schemas"]["GuestSeen"];
+            /** @description 통과했으면 실제로 확인한 단계(계획 202) */
+            level?: components["schemas"]["CheckWait"];
             /** @description 이 시도의 VM이 붙는 거품 이름 */
             networks?: string[];
             phase: components["schemas"]["AttemptPhase"];
@@ -15290,7 +15407,7 @@ export interface components {
          * @description 무엇을 보면 통과인가
          * @enum {string}
          */
-        CheckWait: "running" | "agent" | "ip";
+        CheckWait: "running" | "agent" | "ip" | "app";
         /** @description 받은 이미지를 확인하는 방법 */
         Checksum: {
             /** @enum {string} */
@@ -15809,6 +15926,16 @@ export interface components {
          * @enum {string}
          */
         CoreScheduling: "on" | "no_smt" | "unsupported" | "off";
+        CoveredVm: {
+            /** @description 마지막 시도의 결과. 아직 차례가 오지 않았으면 없다. */
+            last?: components["schemas"]["ProofOutcome"];
+            name: string;
+            overdue: boolean;
+            /** @description 마지막 증명. 한 번도 증명하지 못했으면 없다. */
+            proven?: components["schemas"]["Proven"];
+            /** Format: uuid */
+            vm: string;
+        };
         /** @description 아키텍처 하나의 클러스터 기준 */
         CpuBaselineInfo: {
             arch: components["schemas"]["Arch"];
@@ -16687,6 +16814,54 @@ export interface components {
                 test_networks?: {
                     [key: string]: string;
                 };
+            };
+        };
+        CreateRequest_RecoveryProofSpec: {
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /** @description 복구 증명 일정(Raft 리소스, 폴더 없음). 만들고 고치기는 루트 `cluster.admin`이다. */
+            spec: {
+                /** @default true */
+                enabled: boolean;
+                level?: components["schemas"]["ProofLevel"];
+                /**
+                 * Format: int32
+                 * @description 이 날수 안에 증명하지 못한 VM은 기한이 지난 것이다(1~365).
+                 * @default 30
+                 */
+                max_age_days: number;
+                /** @description 원본 네트워크 → 격리 네트워크. 맵에 없는 것은 회차가 거품 네트워크를 만든다. */
+                networks?: {
+                    [key: string]: string;
+                };
+                /**
+                 * Format: int32
+                 * @description 회차마다 시험할 VM 수(1~100)
+                 * @default 10
+                 */
+                per_run: number;
+                /** @description 시험 VM 디스크를 둘 풀 */
+                pool: string;
+                schedule: components["schemas"]["JobSchedule"];
+                /**
+                 * Format: int64
+                 * @default 60
+                 */
+                settle_secs: number;
+                /**
+                 * Format: int64
+                 * @description 복원을 시작해 판정까지 걸려도 되는 시간(초). 넘으면 `slow`로 적는다.
+                 */
+                target_rto_secs?: number;
+                /**
+                 * Format: int64
+                 * @default 900
+                 */
+                timeout_secs: number;
+                /** @description 증명할 VM */
+                vms: components["schemas"]["VmSelector"];
             };
         };
         CreateRequest_SecurityGroupSpec: {
@@ -20651,6 +20826,13 @@ export interface components {
             /** Format: int64 */
             used_bytes?: number;
         };
+        /** @description 게스트의 앱 건강 검사 결과 */
+        GuestHealth: {
+            /** @description 게스트에 검사가 있어 돌렸는지 */
+            checked: boolean;
+            /** @description 실패한 검사의 이름 */
+            failed?: string[];
+        };
         /** @description 게스트 안에서 본 vCPU·메모리 블록(`orbivisor-metrics`의 `hotplug`, 계획 129) */
         GuestHotplug: {
             /**
@@ -20687,6 +20869,8 @@ export interface components {
             collected_at: number;
             /** @description 파일 시스템(`guest-get-fsinfo`) */
             filesystems?: components["schemas"]["GuestFs"][];
+            /** @description 앱 건강 검사(`orbivisor-health`). 복구 시험의 VM에서만 돌린다(계획 202). */
+            health?: components["schemas"]["GuestHealth"];
             /** @description 호스트 이름(`guest-get-host-name`) */
             hostname?: string;
             /** @description NIC와 주소(`guest-network-get-interfaces`) */
@@ -20853,6 +21037,8 @@ export interface components {
         };
         /** @description 게스트 에이전트가 알린 것 */
         GuestSeen: {
+            /** @description 앱 건강 검사. 아직 돌리지 않았으면 없다. */
+            health?: components["schemas"]["GuestHealth"];
             hostname?: string;
             ips?: string[];
             os?: string;
@@ -22837,7 +23023,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "vm-replica" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "port-mirror" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup" | "update-bundle" | "user-prefs" | "ca-request" | "tls-certificate" | "scim-group" | "shared-folder" | "s3-bucket";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "vm-replica" | "recovery-proof" | "recovery-report" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "port-mirror" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup" | "update-bundle" | "user-prefs" | "ca-request" | "tls-certificate" | "scim-group" | "shared-folder" | "s3-bucket";
         /** @description KMIP 서버 연결 */
         KmipConfig: {
             /** @description `host:port`(앞부터 차례로 시도) */
@@ -25711,6 +25897,93 @@ export interface components {
                      *     `clear-fence`가 운영자의 확인으로 비운다. 옛 기록(이름만)도 읽는다.
                      */
                     source_fence_pending?: components["schemas"]["FencePending"][];
+                };
+            }[];
+            /** Format: int64 */
+            revision: number;
+        };
+        /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
+        List_Resource_RecoveryProofSpec_RecoveryProofStatus: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                name: string;
+                /**
+                 * Format: int64
+                 * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+                 */
+                revision: number;
+                /** @description 복구 증명 일정(Raft 리소스, 폴더 없음). 만들고 고치기는 루트 `cluster.admin`이다. */
+                spec: {
+                    /** @default true */
+                    enabled: boolean;
+                    level?: components["schemas"]["ProofLevel"];
+                    /**
+                     * Format: int32
+                     * @description 이 날수 안에 증명하지 못한 VM은 기한이 지난 것이다(1~365).
+                     * @default 30
+                     */
+                    max_age_days: number;
+                    /** @description 원본 네트워크 → 격리 네트워크. 맵에 없는 것은 회차가 거품 네트워크를 만든다. */
+                    networks?: {
+                        [key: string]: string;
+                    };
+                    /**
+                     * Format: int32
+                     * @description 회차마다 시험할 VM 수(1~100)
+                     * @default 10
+                     */
+                    per_run: number;
+                    /** @description 시험 VM 디스크를 둘 풀 */
+                    pool: string;
+                    schedule: components["schemas"]["JobSchedule"];
+                    /**
+                     * Format: int64
+                     * @default 60
+                     */
+                    settle_secs: number;
+                    /**
+                     * Format: int64
+                     * @description 복원을 시작해 판정까지 걸려도 되는 시간(초). 넘으면 `slow`로 적는다.
+                     */
+                    target_rto_secs?: number;
+                    /**
+                     * Format: int64
+                     * @default 900
+                     */
+                    timeout_secs: number;
+                    /** @description 증명할 VM */
+                    vms: components["schemas"]["VmSelector"];
+                };
+                status: {
+                    /** @description VM id → 마지막 시도의 결과(건너뛴 것은 뺀다). 늘 실패하는 VM이 다른 VM의 차례를 막지 않게 한다. */
+                    last?: {
+                        [key: string]: components["schemas"]["ProofOutcome"];
+                    };
+                    /** @description 마지막 보고서 본문의 SHA-256. 다음 보고서가 가리킨다. */
+                    last_report?: string;
+                    /**
+                     * Format: int64
+                     * @description 다음 회차(유닉스 초). 꺼진 일정이면 없다.
+                     */
+                    next_run?: number;
+                    /** @description VM id → 마지막 증명 */
+                    proven?: {
+                        [key: string]: components["schemas"]["Proven"];
+                    };
+                    /** @description 도는 회차 */
+                    run?: components["schemas"]["ProofRun"];
+                    /**
+                     * Format: int64
+                     * @description 끝낸 회차 수(마지막 보고서의 번호)
+                     * @default 0
+                     */
+                    runs: number;
+                    /** @description 다음 회차가 차례와 상관없이 시험할 VM(사람이 청한 것). 비면 차례대로 고른다. */
+                    wanted?: string[];
                 };
             }[];
             /** Format: int64 */
@@ -32439,10 +32712,87 @@ export interface components {
             /** @description NIC를 되돌리고 라벨을 뗐다(남은 일은 거품 지우기) */
             remapped?: boolean;
         };
+        /** @description 일정이 맡는 VM과 그 증명 */
+        ProofCoverage: {
+            /** @description 이름으로 골랐지만 없는 VM */
+            missing: string[];
+            /**
+             * Format: int32
+             * @description 기한이 지난 VM 수
+             */
+            overdue: number;
+            /**
+             * Format: int32
+             * @description 기한 안에 증명한 VM 수
+             */
+            proven: number;
+            /** @description 맡는 VM(이름 차례) */
+            vms: components["schemas"]["CoveredVm"][];
+        };
+        /** @description 회차가 고른 VM 하나 */
+        ProofItem: {
+            /**
+             * Format: uuid
+             * @description 만든 복구 시험 id
+             */
+            check?: string;
+            name: string;
+            /** @description 정하기 전이면 없다. */
+            outcome?: components["schemas"]["ProofOutcome"];
+            /** @description 켜 볼 백업. 믿을 백업이 없으면 없다. */
+            point?: components["schemas"]["ProofPoint"];
+            /** Format: uuid */
+            vm: string;
+        };
+        /**
+         * @description 어디까지 확인하나
+         * @enum {string}
+         */
+        ProofLevel: "auto" | "running" | "agent" | "app";
+        ProofOutcome: {
+            /**
+             * Format: int64
+             * @description 정한 시각(유닉스 초)
+             */
+            at: number;
+            /** @description 까닭(영어 한 줄) */
+            detail: string;
+            /** @description 확인한 단계. 켜지 못했으면 없다. */
+            level?: components["schemas"]["CheckWait"];
+            result: components["schemas"]["ProofResult"];
+            /**
+             * Format: int64
+             * @description 복원을 시작해 판정까지(초)
+             */
+            secs?: number;
+            /** @description 목표 시간을 넘김 */
+            slow?: boolean;
+        };
+        ProofPoint: {
+            /** Format: uuid */
+            backup: string;
+            /** Format: int64 */
+            created_at: number;
+            name: string;
+            /** @description 사는 곳: 백업 풀 이름 또는 `store:<저장소 이름>` */
+            target: string;
+        };
         /** @description 요소를 빼거나 복구 코드를 다시 만들 때의 본인 확인: TOTP 코드나 복구 코드(`code`), 또는 로컬 사용자의 비밀번호 */
         ProofRequest: {
             code?: string;
             password?: string;
+        };
+        /** @enum {string} */
+        ProofResult: "proven" | "failed" | "no-point" | "skipped";
+        ProofRun: {
+            items: components["schemas"]["ProofItem"][];
+            /**
+             * Format: int64
+             * @description 회차 번호(1부터)
+             */
+            number: number;
+            /** Format: int64 */
+            started_at: number;
         };
         /** @description TXT가 퍼졌는지 확인하는 방법 */
         Propagation: {
@@ -32464,6 +32814,25 @@ export interface components {
         ProtectionWarning: "versioning_off" | "versioning_suspended" | "no_object_lock" | "governance" | "retention_shorter" | "unknown";
         /** @enum {string} */
         Protocol: "tcp" | "udp" | "icmp" | "icmpv6";
+        /** @description 증명된 VM */
+        Proven: {
+            /**
+             * Format: int64
+             * @description 판정한 시각(유닉스 초)
+             */
+            at: number;
+            level: components["schemas"]["CheckWait"];
+            /**
+             * Format: int64
+             * @description 켜 본 백업을 만든 시각
+             */
+            point_at: number;
+            /**
+             * Format: int64
+             * @description 복원을 시작해 판정까지(초)
+             */
+            secs: number;
+        };
         /** @description 공급자 네트워크가 붙는 물리 망(계획 66 §8) */
         Provider: {
             /** @description 물리 망 이름(`[a-z][a-z0-9-]{0,30}`). 노드마다 `NodeSpec.sdn.physnets`가 이 이름을 그 노드의 Linux 브리지에 잇는다. */
@@ -32955,6 +33324,75 @@ export interface components {
              */
             recommended?: string;
         };
+        /** @description 복구 증명 일정(Raft 리소스, 폴더 없음). 만들고 고치기는 루트 `cluster.admin`이다. */
+        RecoveryProofSpec: {
+            /** @default true */
+            enabled: boolean;
+            level?: components["schemas"]["ProofLevel"];
+            /**
+             * Format: int32
+             * @description 이 날수 안에 증명하지 못한 VM은 기한이 지난 것이다(1~365).
+             * @default 30
+             */
+            max_age_days: number;
+            /** @description 원본 네트워크 → 격리 네트워크. 맵에 없는 것은 회차가 거품 네트워크를 만든다. */
+            networks?: {
+                [key: string]: string;
+            };
+            /**
+             * Format: int32
+             * @description 회차마다 시험할 VM 수(1~100)
+             * @default 10
+             */
+            per_run: number;
+            /** @description 시험 VM 디스크를 둘 풀 */
+            pool: string;
+            schedule: components["schemas"]["JobSchedule"];
+            /**
+             * Format: int64
+             * @default 60
+             */
+            settle_secs: number;
+            /**
+             * Format: int64
+             * @description 복원을 시작해 판정까지 걸려도 되는 시간(초). 넘으면 `slow`로 적는다.
+             */
+            target_rto_secs?: number;
+            /**
+             * Format: int64
+             * @default 900
+             */
+            timeout_secs: number;
+            /** @description 증명할 VM */
+            vms: components["schemas"]["VmSelector"];
+        };
+        RecoveryProofStatus: {
+            /** @description VM id → 마지막 시도의 결과(건너뛴 것은 뺀다). 늘 실패하는 VM이 다른 VM의 차례를 막지 않게 한다. */
+            last?: {
+                [key: string]: components["schemas"]["ProofOutcome"];
+            };
+            /** @description 마지막 보고서 본문의 SHA-256. 다음 보고서가 가리킨다. */
+            last_report?: string;
+            /**
+             * Format: int64
+             * @description 다음 회차(유닉스 초). 꺼진 일정이면 없다.
+             */
+            next_run?: number;
+            /** @description VM id → 마지막 증명 */
+            proven?: {
+                [key: string]: components["schemas"]["Proven"];
+            };
+            /** @description 도는 회차 */
+            run?: components["schemas"]["ProofRun"];
+            /**
+             * Format: int64
+             * @description 끝낸 회차 수(마지막 보고서의 번호)
+             * @default 0
+             */
+            runs: number;
+            /** @description 다음 회차가 차례와 상관없이 시험할 VM(사람이 청한 것). 비면 차례대로 고른다. */
+            wanted?: string[];
+        };
         /** @description Redfish BMC. Basic 인증으로 `ComputerSystem.Reset`(`ForceOff`)을 부르고 `PowerState`로 확인한다. */
         RedfishFence: {
             /** @description BMC 인증서를 확인할 CA(PEM). 없으면 시스템 루트 */
@@ -33434,6 +33872,45 @@ export interface components {
              */
             schedule: string;
         };
+        ReportBody: {
+            cluster: string;
+            cluster_id: string;
+            /**
+             * Format: int32
+             * @description 일정이 맡는 VM 수
+             */
+            covered: number;
+            /** Format: int64 */
+            finished_at: number;
+            /** @description 이 회차가 고른 VM 모두 */
+            items: components["schemas"]["ProofItem"][];
+            level: components["schemas"]["ProofLevel"];
+            /** Format: int32 */
+            max_age_days: number;
+            /**
+             * Format: int64
+             * @description 회차 번호(1부터, 빈틈이 없다)
+             */
+            number: number;
+            /** @description 이 회차가 끝났을 때 기한이 지난 VM의 이름 */
+            overdue: string[];
+            /** @description 앞 보고서 본문의 SHA-256(16진수). 첫 보고서면 없다. */
+            previous?: string;
+            /**
+             * Format: uuid
+             * @description 일정 id와 이름
+             */
+            proof: string;
+            proof_name: string;
+            /** Format: int32 */
+            schema: number;
+            /** Format: int64 */
+            started_at: number;
+            /** Format: int64 */
+            target_rto_secs?: number;
+            /** @description 보고서를 만든 Orbivisor 버전 */
+            version: string;
+        };
         /** @description 항목 한 줄 */
         ReportRow: {
             /** Format: int64 */
@@ -33471,31 +33948,23 @@ export interface components {
             /** @description 경고 수 */
             warnings: number;
         };
-        /** @description 모은 수 */
+        /** @description 보고서 목록의 한 줄(서명한 본문은 빼고) */
         ReportSummary: {
-            /** @description 상태별 항목 수(있는 상태만) */
-            by_state: {
-                [key: string]: number;
-            };
+            /** Format: int32 */
+            failed: number;
             /**
              * Format: int64
-             * @description 디스크 용량 합(바이트)
+             * @description 회차가 끝난 시각(유닉스 초)
              */
-            capacity_bytes: number;
-            /**
-             * Format: int64
-             * @description 지금 회차에서 복사한 바이트의 합(디스크마다의 회차 체크포인트)
-             */
-            copied_bytes: number;
-            /** @description 내린 시간(전환한 항목만) */
-            downtime_s: components["schemas"]["DowntimeSummary"];
-            /**
-             * Format: int64
-             * @description 마지막 델타 바이트의 합
-             */
-            last_delta_bytes: number;
-            /** @description 항목 수 */
-            vms: number;
+            finished_at: number;
+            /** Format: int32 */
+            no_point: number;
+            /** Format: int64 */
+            number: number;
+            /** Format: int32 */
+            proven: number;
+            /** Format: int32 */
+            skipped: number;
         };
         /** @description `POST /dr-plans/{key}/actions/reprotect` 본문(설계 §3.6) */
         ReprotectRequest: {
@@ -35678,6 +36147,89 @@ export interface components {
             };
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
+        Resource_RecoveryProofSpec_RecoveryProofStatus: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int64
+             * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+             */
+            revision: number;
+            /** @description 복구 증명 일정(Raft 리소스, 폴더 없음). 만들고 고치기는 루트 `cluster.admin`이다. */
+            spec: {
+                /** @default true */
+                enabled: boolean;
+                level?: components["schemas"]["ProofLevel"];
+                /**
+                 * Format: int32
+                 * @description 이 날수 안에 증명하지 못한 VM은 기한이 지난 것이다(1~365).
+                 * @default 30
+                 */
+                max_age_days: number;
+                /** @description 원본 네트워크 → 격리 네트워크. 맵에 없는 것은 회차가 거품 네트워크를 만든다. */
+                networks?: {
+                    [key: string]: string;
+                };
+                /**
+                 * Format: int32
+                 * @description 회차마다 시험할 VM 수(1~100)
+                 * @default 10
+                 */
+                per_run: number;
+                /** @description 시험 VM 디스크를 둘 풀 */
+                pool: string;
+                schedule: components["schemas"]["JobSchedule"];
+                /**
+                 * Format: int64
+                 * @default 60
+                 */
+                settle_secs: number;
+                /**
+                 * Format: int64
+                 * @description 복원을 시작해 판정까지 걸려도 되는 시간(초). 넘으면 `slow`로 적는다.
+                 */
+                target_rto_secs?: number;
+                /**
+                 * Format: int64
+                 * @default 900
+                 */
+                timeout_secs: number;
+                /** @description 증명할 VM */
+                vms: components["schemas"]["VmSelector"];
+            };
+            status: {
+                /** @description VM id → 마지막 시도의 결과(건너뛴 것은 뺀다). 늘 실패하는 VM이 다른 VM의 차례를 막지 않게 한다. */
+                last?: {
+                    [key: string]: components["schemas"]["ProofOutcome"];
+                };
+                /** @description 마지막 보고서 본문의 SHA-256. 다음 보고서가 가리킨다. */
+                last_report?: string;
+                /**
+                 * Format: int64
+                 * @description 다음 회차(유닉스 초). 꺼진 일정이면 없다.
+                 */
+                next_run?: number;
+                /** @description VM id → 마지막 증명 */
+                proven?: {
+                    [key: string]: components["schemas"]["Proven"];
+                };
+                /** @description 도는 회차 */
+                run?: components["schemas"]["ProofRun"];
+                /**
+                 * Format: int64
+                 * @description 끝낸 회차 수(마지막 보고서의 번호)
+                 * @default 0
+                 */
+                runs: number;
+                /** @description 다음 회차가 차례와 상관없이 시험할 VM(사람이 청한 것). 비면 차례대로 고른다. */
+                wanted?: string[];
+            };
+        };
+        /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
         Resource_RouterSpec_RouterStatus: {
             /** Format: uuid */
             id: string;
@@ -37445,6 +37997,11 @@ export interface components {
             vm: string;
             vm_name: string;
         };
+        /** @description `POST /recovery-proofs/{key}/actions/run` 본문 */
+        RunRecoveryProof: {
+            /** @description 차례와 상관없이 시험할 VM(이름이나 id). 비면 차례대로 고른다. */
+            vms?: string[];
+        };
         /** @description 도는 QEMU의 하드웨어. CPU 토폴로지·메모리·펌웨어·머신은 켤 때 값이고, 핫플러그로 바뀐 것은 `layout`에 있다. */
         RunningHardware: {
             /** @description 켤 때 Orbivisor 게스트 에이전트 포트를 달았다(계획 96). 거짓이면 쓰지 않는다. */
@@ -38839,6 +39396,17 @@ export interface components {
              */
             node: string;
             witness?: boolean;
+        };
+        /** @description 서명한 보고서(파일로 받는 것) */
+        SignedReport: {
+            /** @description 그 인증서를 낸 클러스터 CA(PEM) */
+            ca_certificate: string;
+            /** @description 서명한 노드의 인증서(PEM) */
+            certificate: string;
+            /** @description 본문([`ReportBody`] JSON)의 base64 */
+            payload: string;
+            /** @description 노드 키의 서명 */
+            signature: string;
         };
         SignedTokenCreated: {
             /**
@@ -40240,7 +40808,7 @@ export interface components {
          * @description 경보 대상의 종류
          * @enum {string}
          */
-        SubjectKind: "node" | "vm" | "pool" | "task" | "backup_job" | "sdn" | "router" | "load_balancer" | "backup" | "backup_store" | "certificate" | "apply_set" | "recovery_plan" | "cluster" | "api_token" | "gpu_pool" | "recovery_check" | "remote" | "realm" | "shared_folder" | "s3_bucket";
+        SubjectKind: "node" | "vm" | "pool" | "task" | "backup_job" | "sdn" | "router" | "load_balancer" | "backup" | "backup_store" | "certificate" | "apply_set" | "recovery_plan" | "cluster" | "api_token" | "gpu_pool" | "recovery_check" | "recovery_proof" | "remote" | "realm" | "shared_folder" | "s3_bucket";
         /** @description SDN 네트워크의 서브넷: 주소를 Orbivisor IPAM(`NicSpec.ips`)이 정하고 OVN 내장 DHCP가 준다. */
         Subnet: {
             /**
@@ -42502,6 +43070,57 @@ export interface components {
                 test_networks?: {
                     [key: string]: string;
                 };
+            };
+        };
+        UpdateRequest_RecoveryProofSpec: {
+            /**
+             * @description 바꾼 뒤의 레이블 전체. 없거나 `null`이면 레이블이 없다(GET은 빈 레이블을 빼므로 읽어 다시 쓰는 클라이언트가
+             *     `null`을 보낼 수 있다).
+             */
+            labels?: {
+                [key: string]: string;
+            };
+            /** @description 복구 증명 일정(Raft 리소스, 폴더 없음). 만들고 고치기는 루트 `cluster.admin`이다. */
+            spec: {
+                /** @default true */
+                enabled: boolean;
+                level?: components["schemas"]["ProofLevel"];
+                /**
+                 * Format: int32
+                 * @description 이 날수 안에 증명하지 못한 VM은 기한이 지난 것이다(1~365).
+                 * @default 30
+                 */
+                max_age_days: number;
+                /** @description 원본 네트워크 → 격리 네트워크. 맵에 없는 것은 회차가 거품 네트워크를 만든다. */
+                networks?: {
+                    [key: string]: string;
+                };
+                /**
+                 * Format: int32
+                 * @description 회차마다 시험할 VM 수(1~100)
+                 * @default 10
+                 */
+                per_run: number;
+                /** @description 시험 VM 디스크를 둘 풀 */
+                pool: string;
+                schedule: components["schemas"]["JobSchedule"];
+                /**
+                 * Format: int64
+                 * @default 60
+                 */
+                settle_secs: number;
+                /**
+                 * Format: int64
+                 * @description 복원을 시작해 판정까지 걸려도 되는 시간(초). 넘으면 `slow`로 적는다.
+                 */
+                target_rto_secs?: number;
+                /**
+                 * Format: int64
+                 * @default 900
+                 */
+                timeout_secs: number;
+                /** @description 증명할 VM */
+                vms: components["schemas"]["VmSelector"];
             };
         };
         UpdateRequest_VmSpec: {
@@ -61645,6 +62264,286 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_RecoveryCheckSpec_RecoveryCheckStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_proofs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_Resource_RecoveryProofSpec_RecoveryProofStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_proof: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRequest_RecoveryProofSpec"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_RecoveryProofSpec_RecoveryProofStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_proof: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_RecoveryProofSpec_RecoveryProofStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_proof: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRequest_RecoveryProofSpec"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_RecoveryProofSpec_RecoveryProofStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_proof: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    run_proof: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RunRecoveryProof"] | null;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_RecoveryProofSpec_RecoveryProofStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    proof_coverage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProofCoverage"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_proof_reports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportSummary"][];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_proof_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignedReport"];
                 };
             };
             "4XX": {

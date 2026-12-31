@@ -24,7 +24,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
 
-const WAITS: readonly CheckWait[] = ["running", "agent", "ip"];
+const WAITS: readonly CheckWait[] = ["running", "agent", "ip", "app"];
 
 /**
  * 복구 시험(부팅 검증·격리 복원) 만들기(계획 108 §7): 후보(차례대로)·디스크 풀·노드·기다릴 것·기다림 한도·격리 네트워크 맵

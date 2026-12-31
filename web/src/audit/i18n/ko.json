@@ -70,6 +70,10 @@
       "POST /recovery-checks/{key}/actions/cancel": "복구 테스트 {{key}} 취소",
       "POST /recovery-checks/{key}/actions/cleanup": "복구 테스트 {{key}} 정리",
       "POST /recovery-checks/{key}/actions/promote": "복구 테스트 {{key}}의 VM을 운영으로 전환",
+      "POST /recovery-proofs": "정기 복구 테스트 일정 추가",
+      "PUT /recovery-proofs/{key}": "정기 복구 테스트 {{key}} 변경",
+      "DELETE /recovery-proofs/{key}": "정기 복구 테스트 {{key}} 삭제",
+      "POST /recovery-proofs/{key}/actions/run": "정기 복구 테스트 {{key}} 지금 실행",
       "POST /cluster-upgrades": "클러스터 업그레이드 시작",
       "POST /cluster-upgrades/preview": "클러스터 업그레이드 계획 미리 보기",
       "DELETE /cluster-upgrades/{key}": "클러스터 업그레이드 {{key}} 기록 삭제",
@@ -464,6 +468,9 @@
       "bucket": {
         "put-back": "버킷 {{key}}의 설정을 저장된 값으로 되돌림(외부에서 변경됨)",
         "key-removed": "버킷 {{key}}에서 사용이 끝난 접근 키 자동 삭제"
+      },
+      "recovery-proof": {
+        "report": "정기 복구 테스트 {{key}}의 보고서 생성"
       },
       "alert-rule": {
         "fold": "중복 경보 규칙 {{key}} 제거 — 기본 규칙에 포함됨"

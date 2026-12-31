@@ -340,6 +340,8 @@ const ALERT_KINDS: Record<Exclude<AlertCondition["kind"], "all" | "any" | "not">
   pool_path_down: true,
   pool_usage: true,
   recovery_check_failed: true,
+  recovery_proof_failed: true,
+  recovery_proof_overdue: true,
   sdn_auto_failed: true,
   sdn_central_down: true,
   sdn_chassis_down: true,

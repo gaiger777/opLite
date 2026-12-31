@@ -64,6 +64,7 @@ export const PAGE_PRIVILEGES: Readonly<Record<string, readonly Privilege[]>> = {
   ],
   backupJobs: ["backup.job"],
   backupStores: ["storage.config"],
+  recoveryProofs: ["cluster.admin"],
   remotes: ["cluster.admin"],
   dr: ["cluster.admin"],
 };

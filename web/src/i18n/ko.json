@@ -415,6 +415,8 @@
     "topology": "네트워크 구성도",
     "dr": "DR",
     "backupStores": "백업 저장소",
+    "recoveryProofs": "정기 복구 테스트",
+    "recoveryProofsKeywords": "복구 테스트 복구 검증 복구 증명 재해 복구 훈련 감사 보고서 서명 RTO SureBackup",
     "clusterMap": "인프라 맵",
     "clusterMapKeywords": "인프라 맵, 인프라 지도, 지도, 맵, 그림, 시각화, 클러스터 보기, 3d, map",
     "migrationSources": "원본 연결",
@@ -2174,11 +2176,12 @@
       "anyNode": "모든 노드",
       "wait": "대기 조건",
       "waitDefault": "기본(후보 모두에 게스트 에이전트가 있으면 에이전트)",
-      "waitHelp": "부팅 완료로 판단할 조건입니다. 게스트 에이전트와 주소는 VM에 게스트 에이전트 채널이 있어야 합니다.",
+      "waitHelp": "부팅 완료로 판단할 조건입니다. 게스트 에이전트, 주소, 앱 상태 검사는 VM에 게스트 에이전트 채널이 있어야 합니다. 앱 상태 검사를 설정하지 않은 VM은 게스트 에이전트 응답까지 확인합니다.",
       "waitKind": {
         "running": "VM이 계속 실행됨",
         "agent": "게스트 에이전트 응답",
-        "ip": "게스트가 주소를 보고함"
+        "ip": "게스트가 주소를 보고함",
+        "app": "앱 상태 검사 통과"
       },
       "timeout": "대기 제한 시간(분)",
       "timeoutHelp": "후보마다 대기할 시간, 1~60분.",
@@ -5052,6 +5055,8 @@
       "backup_store_unavailable": "백업 저장소 연결 불가",
       "backup_suspicious": "의심 백업(랜섬웨어 징후)",
       "recovery_check_failed": "복구 테스트 실패",
+      "recovery_proof_failed": "정기 복구 테스트 실패",
+      "recovery_proof_overdue": "복구 확인 기한 초과",
       "node_link_down": "업링크·서비스 포트 링크 끊김",
       "node_link_down_any": "LAN 포트 링크 끊김",
       "bond_degraded": "본딩 저하",
@@ -5147,6 +5152,8 @@
       "backup_store_unavailable": "백업 저장소 연결 불가",
       "backup_suspicious": "의심 백업(랜섬웨어 징후)",
       "recovery_check_failed": "복구 테스트 실패",
+      "recovery_proof_failed": "정기 복구 테스트 실패",
+      "recovery_proof_overdue": "복구 확인 기한 초과",
       "node_link_down": "LAN 포트 링크 끊김",
       "bond_degraded": "본딩 저하",
       "dr_rpo_exceeded": "DR 복구 지점의 RPO 초과",
@@ -7485,6 +7492,9 @@
       "replicateRemote": "사본을 수신할 다른 Orbivisor 클러스터입니다. 이 사이트가 손실되어도 해당 클러스터에서 복원할 수 있습니다.",
       "remotePool": "원격 클러스터에서 사본을 저장할 백업 풀입니다.",
       "remoteStore": "원격 클러스터에서 사본을 저장할 백업 저장소입니다. 해당 저장소에 없는 청크만 전송합니다."
+    },
+    "recoveryProofs": {
+      "intro": "지정한 시각마다 백업을 격리된 네트워크에서 시작해 실제로 복구되는지 확인하고, 결과를 서명된 보고서로 남깁니다."
     },
     "backupJobs": {
       "intro": "지정한 요일·시각에 선택한 VM을 자동으로 백업하고, 이 일정이 생성한 백업 중 보존 규칙(최근 n개·일별·주별·월별)에 해당하지 않는 백업을 삭제합니다. 시각은 이 브라우저의 시간대로 입력·표시되며(서버는 UTC로 저장), 노드마다 백업은 동시에 2개까지 실행됩니다.",

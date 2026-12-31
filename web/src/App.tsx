@@ -291,6 +291,18 @@ export const appRoutes: RouteObject[] = [
                 path: "backup-stores",
                 lazy: page(() => import("@/backupStores/BackupStoresPage"), "BackupStoresPage"),
               },
+              // 정기 복구 테스트(계획 202) — 요일 표의 문구(`protectCreate`)도 함께 받는다
+              {
+                path: "recovery-proofs",
+                lazy: async () => {
+                  const [m] = await Promise.all([
+                    import("@/recoveryProofs/RecoveryProofsPage"),
+                    import("@/recoveryProofs/strings").then((s) => s.loadRecoveryProofStrings()),
+                    import("@/backups/create/strings").then((s) => s.loadProtectStrings()),
+                  ]);
+                  return { Component: m.RecoveryProofsPage };
+                },
+              },
               // DR 복구 계획·실행(계획 76): 데이터 보호 영역의 DR 탭(사이드바 항목이 아니다)
               { path: "dr-plans", lazy: drPage("PlansPage") },
               { path: "dr-plans/-new", lazy: drPage("NewPlanPage") },

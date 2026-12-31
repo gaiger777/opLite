@@ -93,6 +93,16 @@ export type FlowBox = readonly [id: string, icon: LucideIcon, tone?: FlowTone];
 export type Flow = readonly (readonly FlowBox[] | string)[];
 
 export const FLOWS = {
+  recoveryProof: [
+    [["backup", Vault]],
+    "schedule",
+    [["isolated", FlaskConical, "brand"]],
+    [
+      ["passed", CircleCheck, "ok"],
+      ["failed", Bell, "warn"],
+    ],
+    [["report", ClipboardCheck]],
+  ],
   drReplication: [
     [["vm", Monitor]],
     "changed",

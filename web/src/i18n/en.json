@@ -415,6 +415,8 @@
     "topology": "Network diagram",
     "dr": "DR",
     "backupStores": "Backup stores",
+    "recoveryProofs": "Scheduled recovery checks",
+    "recoveryProofsKeywords": "recovery test verification proof disaster drill audit report signed RTO SureBackup",
     "clusterMap": "Infrastructure map",
     "clusterMapKeywords": "infrastructure map, map, picture, visualize, topology, 3d, cluster view",
     "migrationSources": "Source connections",
@@ -2174,11 +2176,12 @@
       "anyNode": "Any node",
       "wait": "Wait for",
       "waitDefault": "Default (the guest agent when every candidate has one)",
-      "waitHelp": "What counts as booted. The guest agent and an address need the guest agent channel in the VM.",
+      "waitHelp": "What counts as booted. The guest agent, an address, and app health checks need the guest agent channel in the VM. A VM without app health checks is checked up to the guest agent answering.",
       "waitKind": {
         "running": "The VM keeps running",
         "agent": "The guest agent answers",
-        "ip": "The guest reports an address"
+        "ip": "The guest reports an address",
+        "app": "The app health checks pass"
       },
       "timeout": "Time limit (minutes)",
       "timeoutHelp": "How long to wait for each candidate, 1 to 60 minutes.",
@@ -5052,6 +5055,8 @@
       "backup_store_unavailable": "Backup store unreachable",
       "backup_suspicious": "Suspicious backup (possible ransomware)",
       "recovery_check_failed": "Recovery check failed",
+      "recovery_proof_failed": "Scheduled recovery check failed",
+      "recovery_proof_overdue": "Recovery not checked in time",
       "node_link_down": "Uplink or service port link down",
       "node_link_down_any": "LAN port link down",
       "bond_degraded": "Bond degraded",
@@ -5147,6 +5152,8 @@
       "backup_store_unavailable": "Backup store unreachable",
       "backup_suspicious": "Suspicious backup (possible ransomware)",
       "recovery_check_failed": "Recovery check failed",
+      "recovery_proof_failed": "Scheduled recovery check failed",
+      "recovery_proof_overdue": "Recovery not checked in time",
       "node_link_down": "LAN port link down",
       "bond_degraded": "Bond degraded",
       "dr_rpo_exceeded": "DR recovery point over RPO",
@@ -7485,6 +7492,9 @@
       "replicateRemote": "Another Orbivisor cluster that receives the copy, so you can restore there if this site is lost.",
       "remotePool": "The backup pool on the remote cluster that holds the copy.",
       "remoteStore": "The backup store on the remote cluster that holds the copy. Only pieces it does not have are sent."
+    },
+    "recoveryProofs": {
+      "intro": "Starts backups on an isolated network at set times to confirm that they really recover, and keeps the results in signed reports."
     },
     "backupJobs": {
       "intro": "Backs up the chosen VMs automatically on the chosen days and time, and deletes this schedule's backups that the retention rules (last n, daily, weekly, monthly) do not keep. Times are entered and shown in this browser's time zone (the server stores UTC); each node runs at most 2 backups at once.",

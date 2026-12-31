@@ -120,6 +120,8 @@ import mirrorsEn from "@/sdn/mirrors/i18n/en.json";
 import mirrorsKo from "@/sdn/mirrors/i18n/ko.json";
 import patchesEn from "@/patches/i18n/en.json";
 import patchesKo from "@/patches/i18n/ko.json";
+import recoveryProofsEn from "@/recoveryProofs/i18n/en.json";
+import recoveryProofsKo from "@/recoveryProofs/i18n/ko.json";
 import sharesEn from "@/shares/i18n/en.json";
 import sharesKo from "@/shares/i18n/ko.json";
 import bucketsEn from "@/buckets/i18n/en.json";
@@ -192,6 +194,7 @@ for (const [en, ko] of [
   [lbTlsEn, lbTlsKo],
   [mirrorsEn, mirrorsKo],
   [patchesEn, patchesKo],
+  [recoveryProofsEn, recoveryProofsKo],
   [sharesEn, sharesKo],
   [bucketsEn, bucketsKo],
   [routerBgpEn, routerBgpKo],

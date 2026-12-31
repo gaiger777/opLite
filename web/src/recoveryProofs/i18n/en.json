@@ -1,0 +1,136 @@
+{
+  "recoveryProofs": {
+    "add": "Add schedule",
+    "vms": "VMs",
+    "empty": "No scheduled recovery checks.",
+    "emptyHint": "Add a schedule to start backups on an isolated network at set times, confirm that they really recover, and keep the results in signed reports.",
+    "oldNodes": "Some nodes run an older version, so scheduled recovery checks are not available. Upgrade every node and try again.",
+    "openNamed": "Open {{name}}",
+    "summary": "{{proven}} of {{all}} VMs were confirmed to start from a backup in the last {{days}} days. {{overdue}} overdue.",
+    "progress": "Run {{number}} in progress: {{done}} of {{total}} done, now checking {{vm}}",
+    "nextAt": "Next run: {{time}}",
+    "missing": "Named VMs that do not exist: {{names}}. Edit the schedule to remove them.",
+    "noVms": "This schedule covers no VMs. Edit it to choose some.",
+    "runNow": "Check now",
+    "runningReason": "A run is already in progress. Try again when it finishes.",
+    "offReason": "This schedule is off. Turn it on first.",
+    "started": "Starting the checks of {{name}}.",
+    "turnOn": "Turn on",
+    "turnOff": "Turn off",
+    "turnedOn": "Turned on {{name}}.",
+    "turnedOff": "Turned off {{name}}.",
+    "deleteTitle": "Delete schedule {{name}}?",
+    "deleteDescription": "All reports of this schedule are deleted too. Download the ones you need to keep first. A check in progress runs to its end.",
+    "deleted": "Deleted {{name}}.",
+    "overdue": "Overdue",
+    "overdueCount": "{{count}} overdue",
+    "slow": "over target",
+    "state": {
+      "on": "On",
+      "off": "Off",
+      "running": "Running {{done}}/{{total}}"
+    },
+    "result": {
+      "proven": "Confirmed",
+      "failed": "Failed",
+      "no-point": "No usable backup",
+      "skipped": "Skipped",
+      "waiting": "Not checked yet"
+    },
+    "level": {
+      "running": "Kept running",
+      "agent": "Guest agent answered",
+      "ip": "Got an IP",
+      "app": "App checks passed"
+    },
+    "col": {
+      "vm": "VM",
+      "result": "Result",
+      "coverage": "Confirmed VMs",
+      "proven": "Last confirmed",
+      "level": "Checked up to",
+      "secs": "Recovery time",
+      "point": "Backup taken",
+      "detail": "Reason"
+    },
+    "hint": {
+      "failed": "The VM started from its backup but did not pass the check. Read the reason, back up the VM again and choose Check now.",
+      "no-point": "There is no usable backup: none exists, it failed verification, or it is marked as possible ransomware. Back up the VM and check again.",
+      "skipped": "Not checked because time or pool space ran out or the schedule was turned off. It goes first in the next run.",
+      "waiting": "Its turn has not come yet. Choose Check now to check it right away.",
+      "overdue": "Not confirmed to start from a backup within the time you set. Fix the reason, or check more VMs per run if its turn comes too late.",
+      "off": "Nothing is checked while the schedule is off, and no overdue alert fires. Choose Turn on in the menu to run again from the next time."
+    },
+    "form": {
+      "edit": "Edit {{name}}",
+      "submit": "Add",
+      "description": "At the set times, VMs that were not confirmed for the longest time are started from their backups. Production VMs and networks are not affected.",
+      "what": "Scope",
+      "target": "VMs to check",
+      "targets": {
+        "all": "All VMs",
+        "names": "Choose VMs",
+        "labels": "By label"
+      },
+      "labels": "Labels",
+      "labelsHelp": "KEY=VALUE, separated by commas. VMs that match all of them are checked, including VMs labeled later.",
+      "when": "Schedule ({{zone}})",
+      "whenHint": "Choose a quiet time after your backups finish.",
+      "perRun": "VMs per run",
+      "perRunHelp": "1–100. VMs are checked one at a time; after 6 hours the rest wait for the next run.",
+      "maxAgeDays": "Confirm within (days)",
+      "maxAgeDaysHelp": "VMs not confirmed within this time are marked overdue and raise an alert.",
+      "cycle": "Checking all {{vms}} VMs once takes about {{days}} days.",
+      "cycleLate": "Checking all {{vms}} VMs once takes about {{days}} days, longer than the {{limit}} days you set. Check more VMs per run or add days.",
+      "how": "How to check",
+      "poolHelp": "The pool that holds the restored disks during a check. They are deleted afterwards. VMs that would leave less than 10% free are skipped.",
+      "level": "Check up to",
+      "levels": {
+        "auto": "Automatic (recommended)",
+        "app": "App checks",
+        "agent": "Guest agent answers",
+        "running": "Keeps running"
+      },
+      "levelHelp": {
+        "auto": "Checks each VM as far as possible. If the guest has no app checks, it stops at the guest agent and the report says so.",
+        "app": "Every app check in the guest (health.d) must pass. VMs without checks or a guest agent fail.",
+        "agent": "The OS must boot and the guest agent must answer. VMs without a guest agent fail.",
+        "running": "Only checks that the VM starts and keeps running, not that the OS boots."
+      },
+      "timeoutMin": "Wait per VM (minutes)",
+      "timeoutMinHelp": "2–60. A VM that does not pass in this time fails.",
+      "targetMin": "Target recovery time (minutes)",
+      "targetMinHelp": "Optional. If restoring and checking takes longer, the report marks it as over target."
+    },
+    "errors": {
+      "exists": "This name is already in use.",
+      "names": "Choose at least one VM.",
+      "labels": "Enter at least one label as KEY=VALUE.",
+      "perRun": "Enter a whole number from 1 to 100.",
+      "maxAgeDays": "Enter a whole number from 1 to 365.",
+      "timeoutMin": "Enter a whole number from 2 to 60.",
+      "targetMin": "Enter a whole number from 1 to 1440."
+    },
+    "report": {
+      "tab": "Reports",
+      "number": "Run",
+      "finished": "Finished",
+      "openNamed": "Open the report of run {{number}}",
+      "empty": "No reports yet. The first one is created when a run finishes.",
+      "hint": "Each report is signed with a node's key and contains the hash of the one before it. Checking downloaded files with the command below shows, without a connection to the cluster, whether anything was changed or a run is missing. Also compare the CA fingerprint it prints with the one of this cluster. The latest 36 are kept per schedule.",
+      "title": "Recovery check report of {{name}}, run {{number}}",
+      "description": "Every VM that was chosen is listed, whatever its result.",
+      "download": "Download signed file",
+      "print": "Print",
+      "cluster": "Cluster",
+      "period": "Time of the run",
+      "scope": "VMs checked",
+      "scopeText": "{{tested}} of {{all}} covered",
+      "overdue": "VMs not confirmed in {{days}} days",
+      "none": "None",
+      "previous": "Hash of the previous report",
+      "first": "None (first report)",
+      "items": "Results by VM"
+    }
+  }
+}
