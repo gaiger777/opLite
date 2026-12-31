@@ -269,7 +269,10 @@ fn one_vm_cannot_use_up_the_limit() {
 fn points_from_before_the_suspicion_are_held() {
     let i = incident(Uuid::now_v7(), Uuid::now_v7(), writes(400), NOW);
     let vm = i.spec.vm;
-    assert_eq!(held(&[i.clone()]), BTreeMap::from([(vm, i.spec.since)]));
+    assert_eq!(
+        held(std::slice::from_ref(&i)),
+        BTreeMap::from([(vm, i.spec.since)])
+    );
     let mut closed = i;
     closed.status.closed = Some(Closed {
         at: NOW,

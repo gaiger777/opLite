@@ -42,7 +42,7 @@ pub(crate) struct PolicyOpts {
     /// 격리와 쓰기 제한을 시작할 단계(기본 attack)
     #[arg(long, value_enum)]
     contain_at: Option<ContainAt>,
-    /// 한 시간에 격리하거나 제한할 최대 VM 수(1~100, 기본 3). 넘으면 확인을 기다린다.
+    /// 폴더마다 한 시간에 자동으로 격리하거나 제한할 최대 VM 수(1~100, 기본 3). 넘으면 확인을 기다린다.
     #[arg(long, value_name = "N")]
     max_contained: Option<u32>,
     /// 정책을 활성화하거나 비활성화한다.

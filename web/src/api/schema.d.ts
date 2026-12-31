@@ -16080,6 +16080,8 @@ export interface components {
             applied_at?: number;
             /** Format: int64 */
             at: number;
+            /** @description 막은 사람. 정책이 막았거나 한도를 넘어 기다리면 없다. */
+            by?: string;
             /** @description 노드가 막지 못한 까닭 */
             error?: string;
             /** @description NIC의 링크를 내림 */
@@ -16973,7 +16975,7 @@ export interface components {
                 limit_writes?: boolean;
                 /**
                  * Format: int32
-                 * @description 한 시간에 막는 VM 수(1~100). 넘으면 막지 않고 사람의 확인을 기다린다.
+                 * @description 한 시간에 폴더마다 스스로 막는 VM 수(1~100). 넘으면 막지 않고 사람의 확인을 기다린다.
                  * @default 3
                  */
                 max_contained: number;
@@ -18843,12 +18845,24 @@ export interface components {
             /** @description 데이터스토어 안의 `.vmx` 경로(`web01/web01.vmx`) */
             vmx: string;
         };
-        /** @description 노드가 본 신호 */
+        /** @description 근거 흐름 한 줄 */
         Evidence: {
-            /** @description 의심되는 쓰기 가운데 게스트 에이전트가 포트를 닫음(늦은 답은 부하일 수 있어 치지 않는다) */
-            agent_stopped?: boolean;
-            canary?: components["schemas"]["CanarySignal"];
-            writes?: components["schemas"]["WriteSignal"];
+            /** Format: int64 */
+            count: number;
+            /** Format: int64 */
+            first_ms: number;
+            /** Format: int64 */
+            last_ms: number;
+            /** Format: int32 */
+            nic: number;
+            peer?: string;
+            peer_ref?: components["schemas"]["PeerRef"];
+            /** Format: int32 */
+            port: number;
+            /** Format: int32 */
+            proto: number;
+            /** Format: uuid */
+            vm: string;
         };
         /** @description EVPN 영역이 물리망과 이야기하는 방법 */
         EvpnFabric: {
@@ -26009,7 +26023,7 @@ export interface components {
                     /** @description 시간 순서의 기록(가장 오래된 것부터 100개까지) */
                     events?: components["schemas"]["IncidentEvent"][];
                     /** @default {} */
-                    evidence: components["schemas"]["Evidence"];
+                    evidence: components["schemas"]["RansomwareEvidence"];
                     /** @default suspected */
                     level: components["schemas"]["ThreatLevel"];
                     /** @description 마지막 깨끗한 백업 잠그기 */
@@ -26057,7 +26071,7 @@ export interface components {
                     limit_writes?: boolean;
                     /**
                      * Format: int32
-                     * @description 한 시간에 막는 VM 수(1~100). 넘으면 막지 않고 사람의 확인을 기다린다.
+                     * @description 한 시간에 폴더마다 스스로 막는 VM 수(1~100). 넘으면 막지 않고 사람의 확인을 기다린다.
                      * @default 3
                      */
                     max_contained: number;
@@ -33255,6 +33269,13 @@ export interface components {
          * @enum {string}
          */
         RailState: "up" | "degraded" | "down" | "absent" | "unknown";
+        /** @description 노드가 본 신호 */
+        RansomwareEvidence: {
+            /** @description 의심되는 쓰기 가운데 게스트 에이전트가 포트를 닫음(늦은 답은 부하일 수 있어 치지 않는다) */
+            agent_stopped?: boolean;
+            canary?: components["schemas"]["CanarySignal"];
+            writes?: components["schemas"]["WriteSignal"];
+        };
         /** @description VM 하나의 사건. VM마다 열린 것은 하나다. */
         RansomwareIncidentSpec: {
             /**
@@ -33283,7 +33304,7 @@ export interface components {
             /** @description 시간 순서의 기록(가장 오래된 것부터 100개까지) */
             events?: components["schemas"]["IncidentEvent"][];
             /** @default {} */
-            evidence: components["schemas"]["Evidence"];
+            evidence: components["schemas"]["RansomwareEvidence"];
             /** @default suspected */
             level: components["schemas"]["ThreatLevel"];
             /** @description 마지막 깨끗한 백업 잠그기 */
@@ -33313,7 +33334,7 @@ export interface components {
             limit_writes?: boolean;
             /**
              * Format: int32
-             * @description 한 시간에 막는 VM 수(1~100). 넘으면 막지 않고 사람의 확인을 기다린다.
+             * @description 한 시간에 폴더마다 스스로 막는 VM 수(1~100). 넘으면 막지 않고 사람의 확인을 기다린다.
              * @default 3
              */
             max_contained: number;
@@ -36467,7 +36488,7 @@ export interface components {
                 /** @description 시간 순서의 기록(가장 오래된 것부터 100개까지) */
                 events?: components["schemas"]["IncidentEvent"][];
                 /** @default {} */
-                evidence: components["schemas"]["Evidence"];
+                evidence: components["schemas"]["RansomwareEvidence"];
                 /** @default suspected */
                 level: components["schemas"]["ThreatLevel"];
                 /** @description 마지막 깨끗한 백업 잠그기 */
@@ -36511,7 +36532,7 @@ export interface components {
                 limit_writes?: boolean;
                 /**
                  * Format: int32
-                 * @description 한 시간에 막는 VM 수(1~100). 넘으면 막지 않고 사람의 확인을 기다린다.
+                 * @description 한 시간에 폴더마다 스스로 막는 VM 수(1~100). 넘으면 막지 않고 사람의 확인을 기다린다.
                  * @default 3
                  */
                 max_contained: number;
@@ -43597,7 +43618,7 @@ export interface components {
                 limit_writes?: boolean;
                 /**
                  * Format: int32
-                 * @description 한 시간에 막는 VM 수(1~100). 넘으면 막지 않고 사람의 확인을 기다린다.
+                 * @description 한 시간에 폴더마다 스스로 막는 VM 수(1~100). 넘으면 막지 않고 사람의 확인을 기다린다.
                  * @default 3
                  */
                 max_contained: number;

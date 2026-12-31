@@ -1633,6 +1633,7 @@ pub(crate) mod tests {
                 "s3-buckets",
                 "dr-replication",
                 "recovery-proof",
+                "ransomware-guard",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1824,6 +1825,7 @@ pub(crate) mod tests {
                 "s3-buckets",
                 "dr-replication",
                 "recovery-proof",
+                "ransomware-guard",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2034,6 +2036,7 @@ pub(crate) mod tests {
                 "s3-buckets",
                 "dr-replication",
                 "recovery-proof",
+                "ransomware-guard",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2464,6 +2467,7 @@ pub(crate) mod tests {
                     "s3-buckets",
                     "dr-replication",
                     "recovery-proof",
+                    "ransomware-guard",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),
