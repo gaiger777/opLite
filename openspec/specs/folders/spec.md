@@ -1,6 +1,6 @@
 # folders
 
-> 기준 main `439f0bb0` (2026-12-31) · 도메인 access · 계보 계획 62, 83, 101, 102, 194 · 안내서 `docs/guide/folders.md#폴더`
+> 기준 main `1100a375` (2026-12-31) · 도메인 access · 계보 계획 62, 83, 101, 102, 194 · 안내서 `docs/guide/folders.md#폴더`
 
 ## Purpose
 
@@ -29,6 +29,13 @@ API는 기능 `folders`를 알리지 않은 노드가 하나라도 있으면 `PO
 ### Requirement: 폴더는 id로 가리키고 화면 이름은 스펙에 둔다
 
 API는 폴더를 만들 때 새 id를 리소스의 `name`으로 쓰고 받은 이름은 `spec.name`에만 두어, 부모가 다른 폴더끼리는 같은 화면 이름을 받아야 한다(SHALL).
+
+#### Scenario: 공용 이름과 경로를 구분한다
+
+- **WHEN** 웹이 VM 목록과 상세에서 폴더 이름을 구한다
+- **THEN** 경로가 `/`이면 한국어로 공용을 표시한다. id가 없거나 트리에 없는 경우도 같다. 목록의 열과 상세 머리의 이름은 트리에 폴더가 있을 때만 보인다
+- **AND** 보이는 하위 폴더는 `/team/app`처럼 경로를 쓰고 서버와 CLI의 루트 경로 `/`는 바꾸지 않는다
+- **AND** 네트워크 만들기의 폴더 선택과 라우터·유동 IP·부하 분산기·TLS 인증서의 목록에서도 폴더 값이 없으면 공용으로 보인다
 
 #### Scenario: 만든 폴더의 답
 
@@ -584,6 +591,11 @@ CLI는 `folder rename`은 `name`만, `folder move`는 `parent`만 담은 `PATCH 
 
 웹의 폴더 옮기기 대화상자는 그 폴더 자신과 그 아래, 지금 부모, 그 종류를 담지 못하는 폴더, `inventory.move`가 없는 폴더를 뺀 나머지만 새 부모로 보여야 한다(SHALL).
 
+#### Scenario: 폴더 자체를 부모에서 분리한다
+
+- **WHEN** 맨 위로 옮길 수 있는 폴더에서 다른 공간에 속하지 않는 선택지를 고른다
+- **THEN** `If-Match`에 해당 폴더의 리비전을 넣고 `parent: null`을 보낸다. 성공 안내는 이동 경로 대신 분리한 폴더 이름을 쓴다
+
 #### Scenario: 고를 수 있는 부모
 
 - **GIVEN** 관리자가 공간 `team-a`를 옮기려 하고 `team-a/prod`, 공간 `team-b`, VM 폴더 `vms`가 있다
@@ -678,7 +690,7 @@ Terraform 데이터 소스 `data.orbivisor_folder`는 `path`와 `kind`(기본 `v
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 폴더 쓰기는 모든 노드가 `folders`를 알 때만 받는다 | `crates/orbivisor-api/src/folders.rs::create_folder` `crates/orbivisor-api/src/folders.rs::patch_folder` `crates/orbivisor-api/src/folders.rs::delete_folder` `crates/orbivisor-api/src/cluster.rs::require_feature` | `crates/orbivisor-api/tests/permissions.rs::folder_writes_wait_for_every_node` | 시험 |
-| 폴더는 id로 가리키고 화면 이름은 스펙에 둔다 | `crates/orbivisor-api/src/folders.rs::create_folder` `crates/orbivisor-api/src/folders.rs::get_folder` `crates/orbivisor-api/src/resources.rs::lookup` | — | 코드 |
+| 폴더는 id로 가리키고 화면 이름은 스펙에 둔다 | `crates/orbivisor-api/src/folders.rs::create_folder` `crates/orbivisor-api/src/folders.rs::get_folder` `crates/orbivisor-api/src/resources.rs::lookup` `web/src/folders/folders.ts::folderLabel` `web/src/folders/folders.ts::folderPath` `web/src/vms/VmListPage.tsx` `web/src/vms/detail/VmHeader.tsx` `web/src/networks/create/common.tsx::folderPanel` `web/src/networks/create/NetworkCreate.tsx` `web/src/lb/LoadBalancersPage.tsx` `web/src/lb/create/LbCreate.tsx` `web/src/lb/tls/TlsCertificatesPage.tsx` `web/src/routing/FloatingIpsPage.tsx` `web/src/routing/RoutersPage.tsx` `web/src/routing/create/RouterCreate.tsx` | `web/src/folders/folders.test.ts` | 시험 |
 | 폴더 이름은 1~64자다 | `crates/orbivisor-types/src/folder.rs::validate_folder_name` `crates/orbivisor-types/src/folder.rs::FolderSpec` | `crates/orbivisor-types/src/folder.rs::validates_folder_specs` | 시험 |
 | 같은 부모 아래의 이름은 대소문자를 무시하고 하나다 | `crates/orbivisor-types/src/folder.rs::sibling_key` `crates/orbivisor-cluster/src/exclusive.rs::exclusive_values` `crates/orbivisor-api/src/error.rs::from` | `crates/orbivisor-cluster/src/folders.rs::sibling_names_are_unique_ignoring_case` `crates/orbivisor-api/tests/permissions.rs::folder_api_checks_names_cycles_and_parent_privileges` | 시험 |
 | 맨 위에서 공간과 종류 폴더는 이름을 나눠 쓰지 않는다 | `crates/orbivisor-api/src/folders.rs::check_root_name` | `crates/orbivisor-api/tests/workspaces.rs::top_level_workspaces_and_folders_do_not_share_names` | 시험 |
@@ -707,6 +719,8 @@ Terraform 데이터 소스 `data.orbivisor_folder`는 `path`와 `kind`(기본 `v
 | Terraform 데이터 소스는 경로로 폴더를 읽는다 | `terraform/internal/datasources/datasources.go::folderID` `terraform/internal/datasources/datasources.go::folderModel` | `terraform/internal/provider/acc_test.go::TestAccDataSources` | 시험 |
 
 ## 확인 메모
+
+- **1100a375 대조** — 공용의 표시 이름과 실제 경로, 폴더의 부모를 없애는 요청을 확인했다. 경로 변환은 함수 시험으로, 화면별 표시 위치는 코드로 확인했다.
 
 - **계보**(계획 62·83은 폴더와 남은 것이 나오는 곳만 읽었고, 계획 101·102는 설계와 코드의 주석을 따랐다):
   - 설계 `docs/superpowers/specs/2026-11-18-folders-permissions-quotas-2fa-design.md`와 계획 62가 VM·네트워크·스토리지의 트리와 폴더 API를 만들었다.

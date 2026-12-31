@@ -1,6 +1,6 @@
 # folder-members
 
-> 기준 main `439f0bb0` (2026-12-31) · 도메인 access · 계보 계획 62, 66, 67, 83, 101, 102, 194 · 안내서 `docs/guide/folders.md#폴더`
+> 기준 main `1100a375` (2026-12-31) · 도메인 access · 계보 계획 62, 66, 67, 83, 101, 102, 194 · 안내서 `docs/guide/folders.md#폴더`
 
 ## Purpose
 
@@ -448,6 +448,11 @@ CLI의 `network list`와 `pool list`는 `--folder`를 받으면 그 폴더에 �
 
 웹 화면의 확인 창은 고른 자원을 모두 받고 사용자에게 `inventory.move`가 있는 자리만 대상으로 내놓고, 이미 그 자리에 있는 자원과 미리 보기가 거절한 자원을 뺀 나머지만 옮긴 뒤 성공과 실패의 수를 알려야 한다(SHALL).
 
+#### Scenario: 옮기기에서 공용을 고른다
+
+- **WHEN** 웹에서 맨 위로 옮길 대상이나 공용에 있는 자원의 현재 폴더를 확인한다
+- **THEN** 공용이라는 표시 이름을 쓴다. 폴더가 있는 자원은 그 경로를 보이고 맨 위로 옮길 때는 `root`를 쓴다. 공용 내용 조회에 쓰는 `root-shared`와 구분한다
+
 #### Scenario: 일부만 옮길 수 있다
 
 - **GIVEN** 고른 VM 셋 가운데 하나는 이미 대상 폴더에 있고 하나는 미리 보기에서 `forbidden`이다
@@ -524,11 +529,13 @@ CLI의 `network list`와 `pool list`는 `--folder`를 받으면 그 폴더에 �
 | 웹은 끌어 놓아도 확인 창을 거친다 | `web/src/folders/MoveDialog.tsx::MoveDialog` `web/src/folders/MoveDialog.tsx::MovePreviewBox` `web/src/inventory/InventoryPage.tsx::InventoryPage` `web/src/inventory/ContentsPane.tsx::ContentsPane` `web/src/folders/MoveButton.tsx::MoveButton` `web/src/vms/VmListPage.tsx::VmListPage` | `web/src/inventory/InventoryPage.test.tsx` | 시험 |
 | 웹은 놓을 수 없는 자리를 까닭과 함께 거절한다 | `web/src/inventory/model.ts::dropRefusal` `web/src/inventory/model.ts::alreadyThere` `web/src/inventory/InventoryPage.tsx::TreePane` `web/src/inventory/InventoryTree.tsx::InventoryTree` | `web/src/inventory/model.test.ts` | 시험 |
 | 웹은 할당량을 넘는 옮기기를 막는다 | `web/src/folders/MoveDialog.tsx::quotaOver` `web/src/inventory/AddResourcesDialog.tsx::AddResourcesDialog` | `web/src/inventory/InventoryPage.test.tsx` | 시험 |
-| 웹의 확인 창은 옮길 수 있는 것만 보낸다 | `web/src/folders/MoveDialog.tsx::moveTargets` `web/src/folders/MoveDialog.tsx::MoveDialog` `web/src/folders/MoveDialog.tsx::announceMove` | — | 코드 |
+| 웹의 확인 창은 옮길 수 있는 것만 보낸다 | `web/src/folders/MoveDialog.tsx::moveTargets` `web/src/folders/MoveDialog.tsx::MoveDialog` `web/src/folders/MoveDialog.tsx::announceMove` `web/src/folders/MoveDialog.tsx::nodeLabel` `web/src/inventory/AddResourcesDialog.tsx` | — | 코드 |
 | 웹의 자원 추가는 서버가 옮길 수 있다고 한 자원만 고르게 한다 | `web/src/inventory/AddResourcesDialog.tsx::AddResourcesDialog` | `web/src/inventory/AddResources.test.tsx` | 시험 (실기 미확인) |
 | 웹은 새 자원을 둘 폴더를 만들 권한이 있는 자리로 정한다 | `web/src/folders/FolderSelect.tsx::useNewFolder` `web/src/folders/FolderSelect.tsx::FolderSelect` `web/src/networks/create/common.tsx::folderPanel` `web/src/routing/create/FipQuick.tsx::FipQuick` | — | 코드 |
 
 ## 확인 메모
+
+- **1100a375 대조** — 자원을 공용으로 옮기는 값과 공용 내용을 조회하는 값을 구분했다. 표시 변경이며 옮기기 요청의 계약은 같다.
 
 - **계보**:
   - 계획 62(설계 `docs/superpowers/specs/2026-11-18-folders-permissions-quotas-2fa-design.md` §5·§13)가 종류별 트리와 `POST /folders/{id}/members`, 항목마다의

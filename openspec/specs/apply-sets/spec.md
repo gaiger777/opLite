@@ -1,6 +1,6 @@
 # apply-sets
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 automation · 계보 계획 73, 77 · 안내서 `docs/guide/declarative.md#적용-묶음과-가지치기` `docs/guide/declarative.md#드리프트`
+> 기준 main `1100a375` (2026-12-31) · 도메인 automation · 계보 계획 73, 77, 194, 200 · 안내서 `docs/guide/declarative.md#화면에서-적용하기` `docs/guide/declarative.md#적용-묶음과-가지치기` `docs/guide/declarative.md#드리프트`
 
 ## Purpose
 
@@ -185,7 +185,7 @@ API는 `prune`이 참이면 묶음의 `status.objects`에 있고 묶음 레이�
 
 ### Requirement: 데이터를 든 리소스는 따로 허락해야 가지친다
 
-API는 묶음의 `spec.protect_data`가 참(기본)이고 요청의 `prune_data`가 참이 아니면 VM·볼륨·백업 저장소의 가지치기 단계를 `protected`로 막아야
+API는 묶음의 `spec.protect_data`가 참(기본)이고 요청의 `prune_data`가 참이 아니면 VM·볼륨·공유 폴더·백업 저장소의 가지치기 단계를 `protected`로 막아야
 한다(SHALL).
 
 #### Scenario: 허락하지 않은 가지치기
@@ -198,6 +198,12 @@ API는 묶음의 `spec.protect_data`가 참(기본)이고 요청의 `prune_data`
 
 - **WHEN** 백업 저장소를 기억하는 묶음을 빈 문서와 `"prune": true`로 계획한다
 - **THEN** 저장소 단계의 `problems[0].code`는 `protected`다
+
+#### Scenario: 공유 폴더를 뺀다
+
+- **GIVEN** `protect_data`가 참이고 다른 가지치기 조건을 충족하는 `SharedFolder`가 있다
+- **WHEN** 그 문서를 빼고 `prune: true`로 미리 본다
+- **THEN** `prune_data`를 따로 켜지 않으면 이 단계는 `protected`다. 함께 켜면 데이터 보호로 인한 차단이 풀린다
 
 #### Scenario: 허락한 가지치기
 
@@ -574,6 +580,22 @@ CLI `set`은 `set list`·`set get`·`set adopt`·`set delete`로 묶음 API를 �
 - **WHEN** 묶음이 하나도 없거나, 루트의 `system.read`가 없는 사용자가 화면을 연다
 - **THEN** 앞은 `아직 YAML로 관리하는 설정이 없습니다.`와 시작하는 법을, 뒤는 `이 화면을 볼 권한이 없습니다.`를 보인다
 
+#### Scenario: 묶음 관리 방법을 안내한다
+
+- **WHEN** 관리자가 묶음 목록을 연다
+- **THEN** 그림이 있는 화면 안내는 하나이고 머리의 “YAML 적용”과 “YAML로 내보내기” 두 버튼을 쓸 수 있다. CLI 사용 예는 보이지 않는다
+
+#### Scenario: 목록의 동작과 권한
+
+- **WHEN** 읽기만 할 수 있는 사용자가 목록을 연다
+- **THEN** “YAML로 내보내기”는 열 수 있고 “YAML 적용”은 비활성 상태로 이유를 알린다
+- **AND** 화면은 `MANIFEST_KINDS` 26종 가운데 하나라도 어딘가에 쓰기 권한이 있으면 적용을 열어 준다. 각 단계의 권한은 서버가 다시 확인한다
+
+#### Scenario: 적용 중인 작업이 있다
+
+- **WHEN** 목록이나 상세에서 조회되는 Task 중 `apply`가 하나라도 `pending` 또는 `running` 상태다
+- **THEN** 3초마다 묶음 질의를 새로 읽고, 활성 적용 작업이 없어지면 한 번 더 갱신하고 멈춘다. 특정 묶음의 작업으로 한정하지 않는다
+
 #### Scenario: 초로 적힌 마지막 적용
 
 - **GIVEN** 옛 서버가 `applied_at`을 초로 적었다(1조보다 작은 값)
@@ -589,7 +611,7 @@ CLI `set`은 `set list`·`set get`·`set adopt`·`set delete`로 묶음 API를 �
 
 - **GIVEN** `status.drift`가 없다
 - **WHEN** 상세를 연다
-- **THEN** 모든 줄이 `아직 비교 전(다음 검사 때)`이고, 화면이 견준 차이는 참고라고 적는다
+- **THEN** 모든 줄이 `아직 비교 안 함(다음 검사 시)`이고, 화면이 견준 차이는 참고라고 적는다
 
 #### Scenario: 서버가 칸 하나를 알렸다
 
@@ -600,28 +622,29 @@ CLI `set`은 `set list`·`set get`·`set adopt`·`set delete`로 묶음 API를 �
 #### Scenario: 서버가 다르다고 한 칸의 두 값이 같게 보인다
 
 - **WHEN** 서버가 알린 칸의 파일 값과 실제 값이 가려져 화면에서 같다
-- **THEN** 그 칸을 다름으로 강조하고 `가린 값이라 무엇이 다른지는 보이지 않습니다(서버는 다르다고만 알립니다).`를 붙인다
+- **THEN** 그 칸을 다름으로 강조하고 `마스킹된 값이므로 차이점이 표시되지 않습니다(서버는 다르다는 사실만 알립니다).`를 붙인다
 
 #### Scenario: 밖에서 이름을 바꿨다
 
 - **GIVEN** VM `a`와 `b`가 밖에서 이름을 맞바꿨다
 - **WHEN** 상세를 연다
-- **THEN** 묶음이 기록한 id로 짝지어 같은 리소스의 값과 견주고, `이름이 바뀜(파일: a → 지금: b)`을 보인다
+- **THEN** 묶음이 기록한 id로 짝지어 같은 리소스의 값과 견주고, `이름 변경됨(파일: a → 현재: b)`을 보인다
 
 #### Scenario: 리소스가 50개를 넘는다
 
 - **WHEN** 묶음의 리소스가 51개다
-- **THEN** 드리프트가 있는 것부터 50개만 칸을 견주어 보이고, 나머지는 `orbivisorctl drift`로 보라고 알린다
+- **THEN** 드리프트가 있는 것부터 50개만 칸을 견주어 보이고, 나머지는 위 리소스 표에서 상태를 확인하라고 알린다
 
 ### Requirement: 웹 상세는 파일과 다를 때의 두 길과 적용 기록을 보인다
 
-웹 화면 `/apply-sets/:name`은 드리프트가 있으면 다시 적용할 명령과 지금 값 받아들이기를 함께 보이고, 이 묶음을 적용한 Task를 새것부터 20개까지 보여야
+웹 화면 `/apply-sets/:name`은 드리프트가 있으면 파일 값으로 복원하는 방법과 현재 값을 채택하는 방법을 함께 안내하고, 이 묶음을 적용한 Task를 새것부터 20개까지 보여야
 한다(SHALL).
 
 #### Scenario: 드리프트가 있다
 
 - **WHEN** 드리프트가 있는 묶음 `web-prod`의 상세를 연다
-- **THEN** 복사할 수 있는 명령 `orbivisorctl apply --set web-prod -f <파일 폴더>`와 지금 값을 파일 값으로 삼는 단추가 보인다
+- **THEN** “파일 값으로 복원”은 쓰기 권한이 있고 기억한 객체가 있을 때, “현재 값을 모두 파일 값으로 채택”은 쓰기 권한과 채택할 대상이 있을 때 사용할 수 있다
+- **AND** 복원은 묶음에 저장한 선언을 다시 적용한다. 채택은 리소스를 그대로 두고 묶음이 기억하는 값을 고친다
 
 #### Scenario: 적용한 작업
 
@@ -633,6 +656,12 @@ CLI `set`은 `set list`·`set get`·`set adopt`·`set delete`로 묶음 API를 �
 
 - **WHEN** 상세의 머리를 본다
 - **THEN** 이 묶음으로 거른 변경 기록(`/history?apply_set=web-prod&period=all`)으로 가는 링크와 YAML 내보내기 단추가 있다
+
+#### Scenario: 상세에서 세트만 삭제한다
+
+- **WHEN** “세트 삭제”를 선택하고 리소스가 남는다는 안내를 확인한다
+- **THEN** `DELETE /apply-sets/{key}`에 세트 id를 보낸다. 성공하면 목록 `/apply-sets`로 돌아가 묶음을 다시 읽는다
+- **AND** 화면에서 쓰기 권한이 없으면 세트 삭제와 YAML 수정에 비활성 이유를 표시한다
 
 ### Requirement: 웹의 받아들이기는 확인한 객체만 보낸다
 
@@ -654,6 +683,62 @@ CLI `set`은 `set list`·`set get`·`set adopt`·`set delete`로 묶음 API를 �
 
 - **WHEN** 매니페스트 종류의 쓰기 권한이 어디에도 없는 사용자가 상세를 연다
 - **THEN** 고르는 칸과 받아들이기 단추가 없다
+
+### Requirement: 웹의 YAML 적용은 지정한 세트에 문서를 연결한다
+
+웹 화면은 목록에서 세트 이름을 지정하도록 하고, 상세의 수정과 복원에는 선택한 세트의 이름과 창을 열 때의 저장된 선언을 사용해야 한다(SHALL).
+
+#### Scenario: 목록에서 새 적용을 시작한다
+
+- **WHEN** `/apply-sets`의 “YAML 적용”에서 빈 이름, 양 끝에 `-`가 있는 이름, UUID 형식의 이름 또는 64자 이름으로 다음을 누른다
+- **THEN** 계획을 요청하지 않는다. 이름은 소문자·숫자·`-`로 이룬 1~63자이고, 작성 경로에서는 유효한 문서가 하나 이상 있어야 한다
+- **AND** 이름이 조회된 묶음과 같으면 그 세트에 적용한다고 알린다. 계획 본문은 `apply_set`에 그 이름을 담는다
+
+#### Scenario: 저장했던 선언을 고친다
+
+- **WHEN** `/apply-sets/web-prod`에서 “YAML 수정”을 누른다
+- **THEN** 이름 입력 없이 `status.objects` 순서로 `orbivisor.io/v1` 문서를 복원한다. 저장된 종류를 매니페스트 표기로 바꾸고 객체 이름·선언한 메타데이터·설정·상태를 넣는다
+- **AND** 저장한 비밀 표시 `$secret`는 `secretRef: Vm/web/cloud_init/password` 같은 참조로 변환한다. 창이 열린 동안 세트를 다시 읽어도 작성 중인 YAML은 바뀌지 않는다
+
+#### Scenario: 드리프트를 파일 값으로 복원한다
+
+- **WHEN** 일부 리소스에만 드리프트가 있는 세트에서 “파일 값으로 복원”을 누른다
+- **THEN** 작성 단계를 건너뛰고 조회된 `status.objects` 전체의 선언으로 바로 미리 본다. 채택할 때 고른 체크 상자는 복원 범위를 좁히지 않는다
+- **AND** 아직 적용하지 않는다. 이전 단계로 돌아가 내용을 바꿀 수 있다
+
+#### Scenario: 작성하던 내용을 닫는다
+
+- **WHEN** 처음과 다른 YAML이 있는 상태에서 Escape로 창을 닫으려 한다
+- **THEN** 내용을 버릴지 묻는다. 작성 단계의 “취소” 단추는 바로 닫는다
+
+### Requirement: 웹은 확인한 계획과 선택한 옵션을 함께 관리한다
+
+웹 화면은 문서나 적용 옵션에 맞는 미리 보기만 표시하고, 계획이 없거나 가져오는 중이거나 차단된 단계가 있으면 적용 단추를 비활성화해야 한다(SHALL).
+
+#### Scenario: 파일에서 뺀 리소스를 선택적으로 지운다
+
+- **GIVEN** 묶음이 기억하는 네트워크 하나를 문서에서 빼고 다른 리소스 하나를 남겼다
+- **WHEN** 작성 단계에서 변경 내용 확인으로 넘어간다
+- **THEN** 첫 미리 보기에는 `prune`·`prune_data`·`force_conflicts`가 없다. 빠진 리소스 수와 최대 다섯 개의 종류·이름을 안내한다
+- **AND** 삭제를 선택하면 `prune: true`, 데이터 삭제까지 선택하면 추가로 `prune_data: true`를 적용한다. 일반 삭제를 해제하면 데이터 삭제도 해제한다
+- **AND** 서버의 `summary.delete`가 1 이상이면 “삭제 포함 적용”으로 표시한다. 작성 단계로 돌아갔다가 다시 확인하면 세 옵션이 모두 초기화된다
+
+#### Scenario: 다른 관리자가 있는 리소스
+
+- **WHEN** 차단된 단계의 오류가 하나 이상이고 모두 `managed_elsewhere`다
+- **THEN** 다른 세트나 Terraform에서 관리를 넘겨받는 선택지를 보인다. 선택하면 `force_conflicts: true`로 다시 비교하고 선택을 해제할 수 있다
+
+#### Scenario: 차단됐거나 변경할 것이 없다
+
+- **WHEN** 미리 보기의 `summary.blocked`가 1 이상이다
+- **THEN** 차단 사유를 보이고 적용을 막는다. 경고만으로는 막지 않는다
+- **AND** 생성·변경·삭제·차단이 모두 0이면 세트에 YAML을 저장할 수 있다고 안내하고 적용을 허용한다. 파일로 직접 실행하는 CLI `apply`는 이 경우 적용 요청을 생략한다
+
+#### Scenario: 계획을 다시 확인한다
+
+- **WHEN** 적용이 412 `plan_stale` 또는 404 `plan_not_found`로 거절된다
+- **THEN** 같은 입력으로 미리 보기를 다시 요청하고 사용자의 재확인을 기다린다. 다른 적용 오류는 그대로 알리고 자동으로 다시 적용하지 않는다
+- **AND** 다른 창에서 미리 보기를 시작하면 이전 창의 늦은 응답을 쓰지 않는다. 계획 질의는 창·작성 회차·세 옵션으로 구분한다
 
 ## 구현 근거 (코드 앵커)
 
@@ -683,12 +768,20 @@ CLI `set`은 `set list`·`set get`·`set adopt`·`set delete`로 묶음 API를 �
 | 경보 조건 apply_set_drift는 드리프트가 하나라도 있는 묶음마다 선다 | `crates/orbivisor-api/src/alerts/engine.rs::drift_findings` `crates/orbivisor-api/src/alerts/engine.rs::subject_rule` `crates/orbivisor-types/src/alert.rs::AlertCondition::ApplySetDrift` | `crates/orbivisor-api/tests/alerts.rs::apply_set_drift_alerts_name_the_set` | 시험 |
 | CLI drift는 드리프트가 있으면 끝 코드 1로 끝난다 | `crates/orbivisorctl/src/history.rs::drift` `crates/orbivisorctl/src/history.rs::drift_rows` | `crates/orbivisorctl/src/history.rs::drift_exits_one_and_names_who_changed_it` `crates/orbivisord/tests/declarative.rs::manifests_apply_drift_restore_export_and_prune_on_two_nodes` | 시험 |
 | CLI set은 묶음을 보고 받아들이고 지운다 | `crates/orbivisorctl/src/declarative.rs::set` `crates/orbivisorctl/src/declarative.rs::adopt_body` `crates/orbivisorctl/src/declarative.rs::SetCmd` | — | 코드 |
-| 웹 목록은 묶음마다 마지막 적용과 비교 결과를 보인다 | `web/src/declarative/ApplySetsPage.tsx::ApplySetsPage` `web/src/declarative/ApplySetsPage.tsx::DriftChip` `web/src/declarative/ApplySetsPage.tsx::LastApplied` `web/src/declarative/api.ts::appliedAtMs` | `web/src/declarative/ApplySetPage.test.tsx` | 시험 |
+| 웹 목록은 묶음마다 마지막 적용과 비교 결과를 보인다 | `web/src/declarative/ApplySetsPage.tsx::ApplySetsPage` `web/src/declarative/ApplySetsPage.tsx::DriftChip` `web/src/declarative/ApplySetsPage.tsx::LastApplied` `web/src/declarative/api.ts::appliedAtMs` `web/src/declarative/api.ts::useRefreshWhileApplying` `web/src/tasks/center.ts::isActive` `web/src/history/api.ts::canRestoreAnything` | `web/src/declarative/ApplySetPage.test.tsx` `web/src/declarative/ApplyYamlDialog.test.tsx` | 시험 |
 | 웹 상세는 서버의 판단으로만 같음과 다름을 말한다 | `web/src/declarative/ApplySetPage.tsx::ApplySetPage` `web/src/declarative/ApplySetPage.tsx::ObjectCompare` `web/src/declarative/ApplySetPage.tsx::rowState` `web/src/declarative/ApplySetPage.tsx::renamedTo` `web/src/declarative/compare.ts::liveOf` | `web/src/declarative/ApplySetPage.test.tsx` | 시험 |
-| 웹 상세는 파일과 다를 때의 두 길과 적용 기록을 보인다 | `web/src/declarative/ApplySetPage.tsx::ApplySetPage` `web/src/declarative/ApplySetPage.tsx::Applies` | `web/src/declarative/ApplySetPage.test.tsx` | 시험 |
+| 웹 상세는 파일과 다를 때의 두 길과 적용 기록을 보인다 | `web/src/declarative/ApplySetPage.tsx::ApplySetPage` `web/src/declarative/ApplySetPage.tsx::Applies` `web/src/history/api.ts::canRestoreAnything` | `web/src/declarative/ApplySetPage.test.tsx` `web/src/declarative/ApplyYamlDialog.test.tsx` | 시험 |
 | 웹의 받아들이기는 확인한 객체만 보낸다 | `web/src/declarative/ApplySetPage.tsx::ApplySetPage` `web/src/declarative/ApplySetPage.tsx::isAdoptable` `web/src/history/api.ts::canRestoreAnything` | `web/src/declarative/ApplySetPage.test.tsx` | 시험 |
+| 웹의 YAML 적용은 지정한 세트에 문서를 연결한다 | `web/src/declarative/ApplySetsPage.tsx::ApplySetsPage` `web/src/declarative/ApplySetPage.tsx::ApplySetPage` `web/src/declarative/ApplyYamlDialog.tsx::ApplyYamlDialog` `web/src/declarative/documents.ts::declaredDocuments` `web/src/declarative/documents.ts::keepSecrets` `web/src/lib/validName.ts::validName` `web/src/components/FormDialog.tsx::useFormSubmit` | `web/src/declarative/ApplyYamlDialog.test.tsx` | 시험 |
+| 웹은 확인한 계획과 선택한 옵션을 함께 관리한다 | `web/src/declarative/ApplyYamlDialog.tsx::ApplyYamlDialog` `web/src/declarative/api.ts::planApply` `web/src/declarative/api.ts::applyPlan` `web/src/declarative/api.ts::replanNeeded` `web/src/declarative/api.ts::blocked` `web/src/declarative/api.ts::noop` `web/src/history/RestoreDialog.tsx::onlyManagedElsewhere` `crates/orbivisorctl/src/declarative.rs::apply` | `web/src/declarative/ApplyYamlDialog.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **1100a375 대조** — 계획 200의 `docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md`와 목록·상세·적용 창을 대조했다.
+  화면 이름은 `web/src/history/describe.test.ts`에서 32종 모두 한국어로 표시되는지 검증했다. 목록의 쓰기 권한 검사는 별개다.
+  `web/src/history/api.ts::MANIFEST_KINDS`는 서버의 32종 중 `NodeHardware`·`NodePower`·`GpuPool`·`NodeGroup`·`NetworkZone`·`SharedFolder`를 제외한 26종이다. 쓰기 권한을 공유하는 종류도 있어 이 차이가 곧 적용할 수 없는 종류를 뜻하지는 않는다.
+  세트가 기억한 파일 값은 선언한 필드의 자료다. 원본 파일이나 주석·서식은 보존하지 않는다. “YAML로 내보내기”의 현재 설정과 “YAML 수정”의 마지막 선언은 다를 수 있다.
+  `web/src/declarative/ApplyYamlDialog.test.tsx`는 모의 응답으로 요청 순서·본문·선택지를 확인한다. 실제 서버의 가지치기나 작업 완료를 검증하는 시험은 별도다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-11-25-declarative-design.md` §6·§8.2·§12.5·§13과 계획 73이 묶음·가지치기·드리프트·받아들이기·경보 조건을 만들었다. §18의
@@ -697,6 +790,9 @@ CLI `set`은 `set list`·`set get`·`set adopt`·`set delete`로 묶음 API를 �
 - **실기 확인**: 계획 73의 배포 기록은 네트워크 하나로 묶음 만들기·가지치기·묶음 지우기를 실험실에서 확인했다. 드리프트와 받아들이기를
   실험실에서 보았다는 기록은 찾지 못했다(문서가 미확인이라고 밝히지는 않아 `(실기 미확인)`은 붙이지 않았다). `crates/orbivisord/tests/declarative.rs`가 노드 둘에서 드리프트와 가지치기를 본다.
 - **문서와 코드의 차이**:
+  - `docs/guide/declarative.md`의 “화면에서 적용하기”와 “적용 묶음과 가지치기”, `web/src/declarative/i18n/ko.json`·`web/src/declarative/i18n/en.json`의 `pruneData` 안내에는
+    VM·볼륨·백업 저장소만 나온다. `crates/orbivisor-types/src/manifest.rs::ManifestKind::holds_data`에는 공유 폴더도 든다. 데이터 삭제 허용은 네 종류에 함께 적용된다.
+  - `docs/guide/web-ui.md`의 한계에 적힌 편집기 부재는 계획 200 이전 설명이다. 목록에서 바로 적용할 수 있고 상세에서 저장한 파일 값을 고쳐 적용할 수 있다.
   - `docs/guide/declarative.md` 적용·비교·계획·내보내기 — 묶음 status는 단계마다 쓴다 — 50단계마다 또는 5초가 지난 단계 뒤와 끝에 쓴다.
   - 같은 문서 적용 묶음과 가지치기 — 한도를 넘으면 400 `apply_set_too_large` — 400은 받아들이기뿐이다. 적용은 202로 받고 단계를 다 한 뒤 Task가
     `cannot record apply set`으로 실패한다(아래 결함 의심).
@@ -728,22 +824,30 @@ CLI `set`은 `set list`·`set get`·`set adopt`·`set delete`로 묶음 API를 �
   - 묶음을 지워도 리소스는 남는다: "바꿀 수 없는 VM이 들어 있다", "읽기 권한이 어디에도 없는 사용자의 지우기"와 감사 설명.
   - 경보 조건 apply_set_drift는 드리프트가 하나라도 있는 묶음마다 선다: "풀린다", "묶음을 지웠다", "묶음 목록을 읽지 못한다".
   - CLI drift는 드리프트가 있으면 끝 코드 1로 끝난다: "JSON 출력"의 끝 코드(출력 꼴은 `crates/orbivisord/tests/declarative.rs`가 읽는다).
-  - 웹 목록은 묶음마다 마지막 적용과 비교 결과를 보인다: "비교 칩의 우선순위", "묶음이 없거나 볼 권한이 없다"의 권한 쪽.
+  - 데이터를 든 리소스는 따로 허락해야 가지친다 — 공유 폴더의 보호 여부는 코드로 확인했다.
+  - 웹의 YAML 적용 — 빈 이름 외 이름 규칙, 기존 이름 안내, 선언이 바뀌지 않는 시점, 채택 선택과 복원 범위의 독립성, 취소 단추는 코드로 확인했다.
+  - 웹의 계획 확인 — 다섯 개 표시 한도와 옵션 초기화, 강제 이전, 차단·경고·변경 없음의 처리, 404·412 재요청, 그 외 오류 처리는 코드로 확인했다.
+    창 구분 시험은 다른 창에서 별도 요청이 생기는 것을 본다.
+  - 웹 목록은 묶음마다 마지막 적용과 비교 결과를 보인다: "비교 칩의 우선순위", "묶음이 없거나 볼 권한이 없다"의 권한 쪽, 3초 간격 갱신과 종료 직후의 갱신.
   - 웹 상세는 서버의 판단으로만 같음과 다름을 말한다: "서버가 다르다고 한 칸의 두 값이 같게 보인다", "리소스가 50개를 넘는다".
-  - 웹 상세는 파일과 다를 때의 두 길과 적용 기록을 보인다: 20개까지만 보이는 것.
+  - 웹 상세는 파일과 다를 때의 두 길과 적용 기록을 보인다: 20개까지만 보이는 것, 세트 삭제 뒤 이동·재조회, 삭제와 수정의 권한 안내.
   - 근거가 `코드`인 요구사항에도 일부만 보는 시험이 있다: `crates/orbivisor-types/src/apply_set.rs::limits`(한도 오류의 종류와 수),
     `crates/orbivisorctl/src/declarative.rs::adopting_everything_leaves_objects_out`(받아들이기의 본문),
     `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip`(묶음이 기억하는 영역을 가지치기로 지우는 것).
 - **다루지 않는 것**:
   - `POST /apply`의 문서 검사·계획·권한·낡은 계획, 묶음을 적지 않은 가지치기의 거절, CLI `apply` — `declarative-apply`
-  - 앞 선언에서 빠진 칸을 기본값으로 돌리는 비교, `managed_elsewhere`와 `force_conflicts`, 비밀 참조, CLI `plan`·`diff` — `declarative-compare`
+  - 웹의 파일 읽기와 비밀 입력, 앞 선언에서 빠진 칸을 기본값으로 돌리는 비교, `managed_elsewhere`와 `force_conflicts`, 비밀 참조, CLI `plan`·`diff` — `declarative-compare`
   - `GET /manifests?apply_set=`, CLI `export`, 웹의 YAML 내보내기 창 — `manifest-export`
   - 묶음으로 거른 설정 이력과 되돌리기, 지운 것 살리기 — `config-history`. 종류 `NetworkZone`의 적용 차례와 검사 — `network-zones`
   - `apply_set_drift`의 평가 주기·지속 시간·규칙 만들기 — `alert-rules`, 경보의 수명과 확인 — `alerts`, 알림 — `notification-targets`,
     웹 규칙 폼 — `alert-rule-builder`
   - `apply-set`의 변경 구독 — `watch-stream`, 409 `cluster_upgrading`의 공통 판정 — `version-compat`, 권한 계산 — `permissions`·`effective-permissions`,
     감사의 공통 규칙 — `audit-recording`, Task `apply`의 조회와 진행 — `tasks`
-- **남은 의문**(모두 코드로만 확인, 재현하지 않음):
+- **남은 의문**(웹 모의 확인을 따로 적은 경우 외에는 코드로만 확인):
+  - 결함 의심 — `web/src/declarative/ApplyYamlDialog.tsx::ApplyYamlDialog`는 빠진 문서를 종류와 이름으로만 찾는다. 격리한 웹 모의 시험에서 `/a/web`을 남기고
+    `/b/web`을 빼면 삭제 선택지가 없었고, 대조군으로 `/b/api`를 빼면 선택지가 나타났다. 두 경우 모두 첫 미리 보기에 문서 한 개만 들어갔고 실제 적용은 보내지 않았다.
+    `crates/orbivisor-api/src/declarative/kinds/mod.rs::key_of_doc`가 폴더를 트리·경로로 구분하고 `crates/orbivisor-api/src/declarative/plan.rs::make_plan`이
+    객체 id로 가지치기 후보를 정하는 것과 어긋난다.
   - 차이 대장에 이미 있는 것: `Q-640`(변경 구독이 볼 수 없는 객체를 가리지 않는다), `Q-720`(웹에서 그룹을 고칠 때 기존 레이블을 함께 보내도록 수정됨), `Q-899`(실패한 적용의 오류 글이 `status.last_error`에도 남는다), `Q-1218`(영역의 레이블만 바꾸는 적용에는 `cluster.admin`이 들지 않는다),
     `Q-1695`(매니페스트 파일이 없는 디렉터리를 `--set`·`--prune`과 함께 주면 묶음의 모든 것이 빠진 것으로 계획된다 — `declarative-compare`).
   - 결함 의심: 밖에서 지운 리소스를 다시 적용해 만들면 `missing` 드리프트가 풀리지 않는다. 지금 동작 — 새 리소스는 새 id로 묶음에 들고, 옛 id의 기억은 이번에 지운 것도
@@ -752,8 +856,8 @@ CLI `set`은 `set list`·`set get`·`set adopt`·`set delete`로 묶음 API를 �
     `crates/orbivisor-api/src/declarative/apply.rs::record_set`, `crates/orbivisor-api/src/drift.rs::drift_items`, `crates/orbivisorctl/src/history.rs::drift`.
   - 결함 의심: 묶음의 기억은 리소스를 바꿀 권한이 없어도 바뀐다. 지금 동작 — 그대로인 단계에는 쓰기 권한을 보지 않는데, 그 단계의 선언도 묶음에 덮어쓴다. 그래서 어딘가의
     `system.read`와 그 리소스를 볼 권한만 있어도 지금 값과 같은 문서로 드리프트를 받아들인 것과 같은 결과가 나고, 가지치기를 막는 주석도 기억에서 빠질 수 있으며,
-    `applied_by`·`applied_at`·`last_error`도 바뀐다. 문서가 비어 있어도 그 셋은 바뀌고, 없는 이름이면 빈 묶음이 생긴다. 리소스 자체는 바뀌지 않는다. CLI는 모두 그대로면 적용을
-    보내지 않으므로 API로 보낼 때 그렇다. 의심하는 까닭 — 그대로인 단계에 읽기만 드는 것은 설계 §18 스테이지 2의 결정이지만 묶음 기록의 권한은 정하지 않았고, 받아들이기는
+    `applied_by`·`applied_at`·`last_error`도 바뀐다. 문서가 비어 있어도 그 셋은 바뀌고, 없는 이름이면 빈 묶음이 생긴다. 리소스 자체는 바뀌지 않는다. 파일을 직접 읽는 CLI는 모두 그대로이면 적용 요청을 생략한다.
+    웹의 확인 창과 `apply --plan`은 계획 id로 적용할 수 있다. 의심하는 까닭 — 그대로인 단계에 읽기만 드는 것은 설계 §18 스테이지 2의 결정이지만 묶음 기록의 권한은 정하지 않았고, 받아들이기는
     같은 변화에 객체마다 바꾸기 권한을 요구한다. 앵커 — `crates/orbivisor-api/src/declarative/mod.rs::ensure_set`, `crates/orbivisor-api/src/declarative/plan.rs::plan_doc`, `crates/orbivisor-api/src/declarative/apply.rs::execute`, `crates/orbivisor-api/src/drift.rs::adopt`.
   - 결함 의심: 묶음 지우기와 받아들이기가 폴더·유동 IP·grant·네트워크 영역의 바꾸기 권한을 보지 않는다. 지금 동작 — 두 길은 경로표의 규칙만 보는데 폴더의 바꾸기 경로는
     읽기 규칙이라 볼 수 있으면 지나가고, 나머지 셋은 처리기 규칙이라 읽기 권한도 보지 않고 지나간다. 밖에서 지운 폴더도 부모를 읽을 수만 있으면 받아들인다(지운 나머지 셋은

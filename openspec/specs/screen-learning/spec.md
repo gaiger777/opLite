@@ -1,6 +1,6 @@
 # screen-learning
 
-> 기준 main `f07d1b9c` (2026-12-31) · 도메인 web · 계보 계획 116, 161, 198, 200 · 안내서 `docs/guide/web-ui.md`
+> 기준 main `1100a375` (2026-12-31) · 도메인 web · 계보 계획 116, 161, 198, 200 · 안내서 `docs/guide/web-ui.md`
 
 ## Purpose
 
@@ -19,12 +19,18 @@
 
 #### Scenario: 이전 학습 주소로 들어온다
 
-- **WHEN** `/learn`을 직접 연다
-- **THEN** `/`로 넘긴다. 매뉴얼은 별도 단원 주소나 읽음 진행률을 사용하지 않는다
+- **WHEN** `/learn?unit=networks#x`를 직접 연다
+- **THEN** 기록을 `/?unit=networks#x`로 교체하고 매뉴얼을 열지 않는다. 매뉴얼은 별도 단원 주소나 읽음 진행률을 사용하지 않는다
 
 ### Requirement: 매뉴얼은 열 수 있는 화면만 목차에 싣는다
 
 웹은 여덟 장에서 메뉴 화면을 찾고 `pageVisible`이 허용한 단원만 목차에 표시해야 한다(SHALL).
+
+#### Scenario: 역할별 메뉴에서만 숨긴 화면
+
+- **WHEN** 관리자가 조회자에게 네트워크 메뉴를 숨긴 뒤 조회자가 `/networks`를 열고 도움말을 누른다
+- **THEN** 사이드바에는 네트워크가 없어도 목차에서 해당 단원을 선택하고 본문의 바로 가기 주소도 유지한다
+- **AND** 매뉴얼은 여덟 장 56개 단원에서 접근할 수 있는 화면을 추린다. 메뉴 숨김 목록으로 다시 거르지 않는다
 
 #### Scenario: 조회자에게 보이는 단원
 
@@ -102,14 +108,16 @@
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 도움말은 현재 화면의 단원에서 열린다 | `web/src/guide/manualEntry.tsx::ManualButton` `web/src/guide/manualEntry.tsx::ManualHost` `web/src/guide/manualEntry.tsx::openManual` `web/src/layout/nav.ts::LEGACY_REDIRECTS` | `web/src/guide/Manual.test.tsx` | 시험 |
-| 매뉴얼은 열 수 있는 화면만 목차에 싣는다 | `web/src/guide/Manual.tsx::Manual` `web/src/guide/path.ts::CHAPTERS` `web/src/layout/nav.ts::pageVisible` | `web/src/guide/Manual.test.tsx` | 시험 |
+| 도움말은 현재 화면의 단원에서 열린다 | `web/src/guide/manualEntry.tsx::ManualButton` `web/src/guide/manualEntry.tsx::ManualHost` `web/src/guide/manualEntry.tsx::openManual` `web/src/layout/nav.ts::LEGACY_REDIRECTS` `web/src/layout/Redirect.tsx` `web/src/guide/path.ts` `web/src/palette/CommandPalette.tsx::usePaletteItems` | `web/src/guide/Manual.test.tsx` | 시험 |
+| 매뉴얼은 열 수 있는 화면만 목차에 싣는다 | `web/src/guide/Manual.tsx::Manual` `web/src/guide/path.ts::CHAPTERS` `web/src/layout/nav.ts::pageVisible` `web/src/guide/Manual.tsx` `web/src/layout/menuGate.ts` | `web/src/guide/Manual.test.tsx` | 시험 |
 | 검색은 장 제목과 단원 이름과 본문을 함께 살핀다 | `web/src/guide/Manual.tsx::Manual` | `web/src/guide/Manual.test.tsx` | 시험 |
 | 매뉴얼은 화면 안내의 그림과 설명을 함께 쓴다 | `web/src/guide/Manual.tsx::Lesson` `web/src/guide/PageGuide.tsx::GuideSteps` `web/src/guide/PageGuide.tsx::TopicPart` `web/src/guide/manualEntry.tsx::closeManual` | `web/src/guide/Manual.test.tsx` | 시험 |
 | 단원을 바꿀 때는 권한을 적용한 전체 순서를 따른다 | `web/src/guide/Manual.tsx::Manual` `web/src/guide/Manual.tsx::Lesson` `web/src/guide/manualEntry.tsx::openManual` | `web/src/guide/Manual.test.tsx` | 시험 |
 | 상태에 설명이 있으면 포인터와 키보드로 읽을 수 있다 | `web/src/components/Hint.tsx::Hint` `web/src/components/Hint.tsx::skipOpeningFocus` `web/src/components/StatusChip.tsx::StatusChip` `web/src/stateHints/stateHint.tsx::stateHint` `web/src/remotes/unreachableHint.tsx::unreachableHint` `web/src/backups/recovery/checkHint.tsx::checkHint` | `web/src/components/base.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **1100a375 대조** — 옛 주소의 질의와 해시 보존, 접근 권한과 메뉴 숨김의 차이를 대조했다. 조회자의 메뉴와 목차는 모의 웹 시험으로 확인했다. 이전 읽음 기록은 사용하지 않는다.
 
 - **계보** — 계획 198에서 만든 학습 경로는 `439f0bb0` 검토 이후 계획 200에서 매뉴얼로 바뀌었다. 옛 주소는 홈으로 연결한다. 과거 학습 진행률과 읽음 표시에 대한 검증 기록은 [이전 검토](../../revision-439f0bb0.md)에 남겼다.
 - **문서와 코드의 차이** — `docs/guide/web-ui.md`의 현재 화면 선택과 검색, 권한 조건을 대조했다. 장 번호와 이전·다음 단원의 선택 기준은 코드에서 추가로 확인했다.

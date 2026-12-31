@@ -781,5 +781,6 @@ CLI는 `gpu pool set`에서 `gpu pool get`과 같은 조회로 읽은 풀에 준
     `ready`는 거짓으로 남는다(`Q-1742`). `select.model_contains`로 고르는 풀은 모델 표에 없는 GPU의 이름이 NVML이 답하지 않는 동안 비어 그 장치가 들고 나며, 노드가 묶은 장치면 쓰는 VM이 없을 때
     되돌려진다(`Q-1727`, `gpu-inventory`).
   - 이미 대장에 있는 것: 지운 폴더가 `allowed_folders`에 남아 풀을 저장하지 못한다(`Q-768`, 합쳐진 폴더는 `Q-808`), 노드가 꺼지기만 해도 `gpu_missing`이 지웠다는 글로 풀린다(`Q-1479`),
-    `gpu_pool_exhausted` 규칙의 `nodes`를 받지만 쓰지 않는다(`Q-1502`), 최소로 내보내면 `enabled: false`가 빠진다(`Q-1655`), 선언형 계획이 권한을 보기 전에 `allowed_folders`의 이름을 푼다(`Q-1665`),
+    `gpu_pool_exhausted` 규칙의 `nodes`를 받지만 쓰지 않는다(`Q-1502`), 선언형 계획이 권한을 보기 전에 `allowed_folders`의 이름을 푼다(`Q-1665`),
     선언형의 기능 거절(`D-1205`).
+  - 최소 내보내기에서 `enabled: false`를 생략하던 문제(`Q-1655`)는 `1100a375`에서 저장 값 비교로 보완했다. [재검토 범위](../../revision-1100a375.md)는 VM과 라우터이며 GPU 풀에서는 다시 실행하지 않았다.

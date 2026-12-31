@@ -1,0 +1,35 @@
+계약	변경	소유	내용
+feature:role-menus	추가	web-shell	역할별 메뉴: 설정 `hidden_menus`. 옛 노드는 이 칸을 버리므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+setting:hidden_menus	추가	web-shell	역할마다 웹 화면의 메뉴에서 숨길 항목. 없으면 권한이 있는 메뉴를 모두 보이고, 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `role-menus`가 모두 있을 때만 받는다).
+web:/activity	변경	home-attention	source web/src/App.tsx:425 → web/src/App.tsx:412
+web:/alerts	변경	alerts	source web/src/App.tsx:436 → web/src/App.tsx:423
+web:/diagnose	변경	diagnose	source web/src/App.tsx:439 → web/src/App.tsx:426
+web:/alerts/rules/-new	변경	alert-rule-builder	source web/src/App.tsx:451 → web/src/App.tsx:438
+web:/audit	변경	audit-log	source web/src/App.tsx:455 → web/src/App.tsx:442
+web:/history	변경	config-history	source web/src/App.tsx:467 → web/src/App.tsx:454
+web:/apply-sets	변경	apply-sets	source web/src/App.tsx:468 → web/src/App.tsx:455
+web:/apply-sets/:name	변경	apply-sets	source web/src/App.tsx:469 → web/src/App.tsx:456
+web:/remotes	변경	remotes	source web/src/App.tsx:470 → web/src/App.tsx:457
+web:/fleet	변경	fleet-view	source web/src/App.tsx:473 → web/src/App.tsx:460
+web:/fleet/search	변경	fleet-view	source web/src/App.tsx:474 → web/src/App.tsx:461
+web:/fleet/moves	변경	fleet-move	source web/src/App.tsx:475 → web/src/App.tsx:462
+web:/fleet/connections	변경	remotes	source web/src/App.tsx:477 → web/src/App.tsx:464
+web:/remotes/:name	변경	remote-proxy	source web/src/App.tsx:481 → web/src/App.tsx:468
+web:/settings	변경	settings-ui	source web/src/App.tsx:495 → web/src/App.tsx:482
+web:/settings/notifications	변경	notification-targets	source web/src/App.tsx:510 → web/src/App.tsx:497
+web:/settings/ai	변경	ai-settings	source web/src/App.tsx:518 → web/src/App.tsx:505
+web:/settings/security	변경	two-factor	source web/src/App.tsx:522 → web/src/App.tsx:509
+web:/settings/certificates	변경	acme-certificates	source web/src/App.tsx:526 → web/src/App.tsx:513
+web:/settings/key-providers	변경	key-providers	source web/src/App.tsx:529 → web/src/App.tsx:516
+web:/security	변경	security-baseline	source web/src/App.tsx:540 → web/src/App.tsx:527
+web:/settings/license	변경	license	source web/src/App.tsx:551 → web/src/App.tsx:538
+web:/settings/users	변경	users	source web/src/App.tsx:557 → web/src/App.tsx:544
+web:/settings/realms	변경	auth-realms	source web/src/App.tsx:561 → web/src/App.tsx:548
+web:/settings/permissions	변경	permission-screens	source web/src/App.tsx:565 → web/src/App.tsx:552
+web:/settings/roles	변경	permission-screens	source web/src/App.tsx:569 → web/src/App.tsx:556
+web:/settings/menus	추가	web-shell	web/src/App.tsx:560
+web:/settings/groups	변경	user-groups	source web/src/App.tsx:573 → web/src/App.tsx:564
+web:/settings/account	변경	two-factor	source web/src/App.tsx:577 → web/src/App.tsx:568
+web:/settings/tokens	변경	api-tokens	source web/src/App.tsx:581 → web/src/App.tsx:572
+web:/learn	변경	screen-learning	LearnPage → Redirect · /로 이동 · web/src/App.tsx:412 → web/src/layout/nav.ts
+web:/*	변경	web-shell	source web/src/App.tsx:588 → web/src/App.tsx:579

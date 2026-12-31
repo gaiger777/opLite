@@ -1,6 +1,6 @@
 # inventory-view
 
-> 기준 main `439f0bb0` (2026-12-31) · 도메인 access · 계보 계획 83, 101, 102, 194 · 안내서 `docs/guide/folders.md#웹-화면`
+> 기준 main `1100a375` (2026-12-31) · 도메인 access · 계보 계획 83, 101, 102, 194 · 안내서 `docs/guide/folders.md#웹-화면`
 
 ## Purpose
 
@@ -422,6 +422,11 @@ CLI는 `folder contents`의 인자가 `/`면 접두사로 적은 트리의 맨 �
 웹의 `/inventory` 화면은 폴더 트리의 맨 위에 공용을, 그 아래에 공간을 두고, VM·네트워크·스토리지·호스트 묶음은 그 종류의 맨 위 폴더가 남아 있을 때만
 보여야 한다(SHALL).
 
+#### Scenario: 공용 자리의 표시 이름을 맞춘다
+
+- **WHEN** 공용을 트리에서 골라 내용과 옆 칸을 확인한다
+- **THEN** 트리와 내용 머리, 옆 칸에서 같은 번역 키 `folders.root`로 공용을 보인다. 서버에서 쓰는 `root-shared` 식별자는 유지한다
+
 #### Scenario: 종류 폴더가 남아 있다
 
 - **GIVEN** 공간 `team-a`와 VM 폴더 `infra`, 네트워크 폴더 `dmz`, 스토리지 폴더 `ceph`가 맨 위에 있다
@@ -741,7 +746,7 @@ CLI는 `folder contents`의 인자가 `/`면 접두사로 적은 트리의 맨 �
 | CLI는 폴더 내용을 끝까지 이어 한 표로 보인다 | `crates/orbivisorctl/src/access.rs::folder` `crates/orbivisorctl/src/access.rs::summary_text` | `crates/orbivisorctl/src/access.rs::folder_commands_send_ids` | 시험 |
 | CLI의 맨 위는 접두사가 정한 트리의 맨 위다 | `crates/orbivisorctl/src/access.rs::folder` `crates/orbivisorctl/src/access.rs::split_tree` `crates/orbivisorctl/src/access.rs::Folders` | — | 코드 |
 | 폴더 화면은 볼 수 있는 폴더나 루트의 `system.read`가 있을 때만 열린다 | `web/src/layout/nav.ts::pageVisible` `web/src/layout/AppLayout.tsx::AppLayout` | — | 코드 |
-| 웹의 트리는 공용과 공간을 먼저 보인다 | `web/src/inventory/InventoryTree.tsx::InventoryTree` `web/src/inventory/model.ts::buildInventory` `web/src/inventory/InventoryPage.tsx::InventoryPage` | `web/src/inventory/InventoryPage.test.tsx` | 시험 |
+| 웹의 트리는 공용과 공간을 먼저 보인다 | `web/src/inventory/InventoryTree.tsx::InventoryTree` `web/src/inventory/model.ts::buildInventory` `web/src/inventory/InventoryPage.tsx::InventoryPage` `web/src/inventory/ContentsPane.tsx` `web/src/inventory/InventoryTree.tsx` `web/src/inventory/SidePanel.tsx` `web/src/inventory/model.ts` | `web/src/inventory/InventoryPage.test.tsx` | 시험 |
 | 트리의 줄은 하위까지 든 자원의 수를 보인다 | `web/src/inventory/InventoryTree.tsx::InventoryTree` `web/src/inventory/model.ts::countOf` `web/src/inventory/InventoryPage.tsx::useShields` `web/src/inventory/api.ts::useFolderGrantCounts` | `web/src/inventory/InventoryPage.test.tsx` | 시험 |
 | 트리의 찾기는 폴더와 자원을 함께 찾는다 | `web/src/inventory/InventoryPage.tsx::TreePane` `web/src/inventory/InventoryTree.tsx::InventoryTree` `web/src/inventory/api.ts::useInventorySearch` | `web/src/inventory/InventoryPage.test.tsx` | 시험 |
 | 줄이 많은 트리는 보이는 줄만 그린다 | `web/src/inventory/InventoryTree.tsx::VIRTUAL_MIN` `web/src/inventory/InventoryTree.tsx::InventoryTree` | `web/src/inventory/InventoryPage.test.tsx` | 시험 |
@@ -756,6 +761,8 @@ CLI는 `folder contents`의 인자가 `/`면 접두사로 적은 트리의 맨 �
 | 옛 폴더 상세 주소는 폴더 화면으로 넘어간다 | `web/src/layout/Redirect.tsx::FolderRedirect` `web/src/layout/nav.ts::LEGACY_FOLDER_PATHS` | `web/src/inventory/InventoryPage.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **1100a375 대조** — 인벤토리 트리와 내용, 옆 칸의 공용 표시를 대조했다. 공용의 서버 식별자와 웹의 선택 키를 코드로 확인했다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-12-01-folder-workspace-design.md`와 계획 83이 조회 API 셋, CLI `folder contents`, 통합 폴더 화면과 옛 주소의

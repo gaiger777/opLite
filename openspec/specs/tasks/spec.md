@@ -1,6 +1,6 @@
 # tasks
 
-> 기준 main `439f0bb0` (2026-12-31) · 도메인 cluster · 계보 계획 5, 12, 45, 152, 157, 175, 177, 179, 181, 186, 192, 194, 199 · 안내서 `docs/guide/web-ui.md#알림-센터`
+> 기준 main `1100a375` (2026-12-31) · 도메인 cluster · 계보 계획 5, 12, 45, 152, 157, 175, 177, 179, 181, 186, 192, 194, 199 · 안내서 `docs/guide/web-ui.md#알림-센터`
 
 ## Purpose
 
@@ -665,6 +665,17 @@ Task를 만들고 기다리는 CLI 명령은 0.2초마다 Task를 다시 읽어 
 웹의 알림 센터는 알림, 진행 중인 Task, 지난 24시간의 실패(5줄까지), 최근에 끝난 Task(같은 작업을 묶어 5줄까지), 경보를 이 차례로 보이고,
 지난 24시간의 실패를 최근 칸에 다시 보이지 않아야 한다(SHALL).
 
+#### Scenario: 경보의 표시 이름
+
+- **WHEN** 알림 목록에서 울리는 경보를 본다
+- **THEN** 기본 규칙은 조건의 번역 이름과 대상을 함께 표시한다. SDN 기본 항목과 이름만 같고 조건이 다른 사용자 규칙은 그 이름을 유지한다
+
+#### Scenario: 알림 센터와 작업 상세의 폭을 따로 기억한다
+
+- **WHEN** 알림 센터와 작업 상세의 왼쪽 가장자리를 끌어 폭을 바꾼다
+- **THEN** 각각 `sheet.center`와 `sheet.task`에 마지막 폭을 저장한다. 움직인 뒤 포인터를 놓거나 끌기가 취소되어도 저장하며 움직이지 않으면 쓰지 않는다
+- **AND** 두 번 누르면 해당 서랍의 폭만 지운다. 손잡이가 보일 때는 창 폭의 96% 이내로 제한한다. 작은 화면에서는 손잡이 없이 전체 폭으로 연다
+
 #### Scenario: 실패와 반복된 성공
 
 - **GIVEN** 도는 Task 하나, 방금 실패한 `vm-start` 하나, 1초 간격으로 이어진 켜기와 강제 정지의 성공이 15개씩, 그 앞에 한 시간
@@ -751,11 +762,13 @@ Task는 `sdn-central-rebuild`를 SDN 구성 작업으로 분류하고 대상 노
 | 서랍은 취소할 수 있는 종류에만 취소 단추를 둔다 | `web/src/tasks/TaskDrawer.tsx::CancelButton` `web/src/tasks/TaskDrawer.tsx::CANCELLABLE` `crates/orbivisor-api/src/disk_move.rs::cancel_task` | — | 코드 |
 | 웹은 그대로 다시 보낼 수 있는 실패에만 다시 하기를 둔다 | `web/src/tasks/retry.ts::retryOf` `web/src/tasks/retry.ts::retryGroup` `web/src/tasks/retry.ts::latestTasks` `web/src/tasks/useRetry.ts::useRetry` `web/src/tasks/failures/FailureExplain.tsx::FailureExplain` | `web/src/tasks/retry.test.ts` | 시험 |
 | 종의 숫자는 읽지 않은 눈여겨볼 일의 수다 | `web/src/tasks/unread.ts::noticesOf` `web/src/tasks/unread.ts::firstRead` `web/src/tasks/unread.ts::isUnread` `web/src/tasks/unread.ts::markAllRead` `web/src/tasks/unread.ts::markRead` `web/src/tasks/unread.ts::useLongRunning` `web/src/layout/NotificationBell.tsx::NotificationBell` | `web/src/tasks/NotificationCenter.test.tsx` | 시험 |
-| 알림 센터는 진행 중·실패·최근을 나눠 보인다 | `web/src/tasks/NotificationCenter.tsx::NotificationCenter` `web/src/tasks/NotificationCenter.tsx::RECENT_LIMIT` `web/src/tasks/NotificationCenter.tsx::FAILED_LIMIT` `web/src/tasks/NotificationCenter.tsx::FAILED_WINDOW_MS` `web/src/tasks/NotificationCenter.tsx::NOTICE_LIMIT` | `web/src/tasks/NotificationCenter.test.tsx` | 시험 |
+| 알림 센터는 진행 중·실패·최근을 나눠 보인다 | `web/src/tasks/NotificationCenter.tsx::NotificationCenter` `web/src/tasks/NotificationCenter.tsx::RECENT_LIMIT` `web/src/tasks/NotificationCenter.tsx::FAILED_LIMIT` `web/src/tasks/NotificationCenter.tsx::FAILED_WINDOW_MS` `web/src/tasks/NotificationCenter.tsx::NOTICE_LIMIT` `web/src/components/ResizableSheet.tsx::ResizableSheetContent` `web/src/components/ResizableSheet.tsx::Edge` `web/src/layout/NotificationBell.tsx` `web/src/tasks/TaskDrawer.tsx` `web/src/tasks/NotificationCenter.tsx` `web/src/dashboard/attentionItems.ts::alertRuleTitle` | `web/src/tasks/NotificationCenter.test.tsx` `web/src/components/ResizableSheet.test.tsx` | 시험 |
 | 화면 알림은 요청한 Task의 결과를 알린다 | `web/src/tasks/tasks.ts::trackTask` `web/src/tasks/tasks.ts::settleTasks` `web/src/tasks/TaskToasts.tsx::TaskToasts` | `web/src/tasks/tasks.test.tsx` | 시험 |
 | 단일 중앙 재구성은 SDN 작업으로 실행한다 | `crates/orbivisor-types/src/task.rs::is_sdn` `crates/orbivisor-api/src/tasks/sdn.rs::perform` `crates/orbivisor-api/src/tasks/sdn.rs::rebuild_central` | `crates/orbivisor-api/tests/sdn_tasks.rs::central_rebuild_replaces_the_dead_one` | 시험 |
 
 ## 확인 메모
+
+- **1100a375 대조** — 알림 센터와 작업 상세의 독립적인 폭 저장, 기본 경보의 표시 이름을 확인했다. 취소 경로는 코드로 대조했다.
 
 - **439f0bb0 대조** — 공유 폴더 작업 5가지와 패치 작업 5가지의 공통 기능 검사를 분리했다. 작업 실행 시험과 생성 전 기능 분기를 대조했다. 모든 종류에서 구버전 거절을 각각 실행한 범위는 아니다.
 

@@ -1,12 +1,12 @@
 # declarative-compare
 
-> 기준 main `419a61f6` (2026-12-30) · 도메인 automation · 계보 계획 73, 82, 88, 177, 181, 178, 184, 185, 192, 193, 194 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
+> 기준 main `1100a375` (2026-12-31) · 도메인 automation · 계보 계획 73, 82, 88, 177, 178, 181, 184, 185, 188, 192, 193, 194, 200 · 안내서 `docs/guide/declarative.md#화면에서-적용하기` `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
 
 ## Purpose
 
 선언 비교는 매니페스트 문서와 클러스터의 지금 값을 견주어 무엇이 달라질지를 계획의 단계와 칸으로 보인다. 사람이 웹에서 고친 칸과 서버가 채운 칸은
-건드리지 않고, 비밀은 값을 보이지 않은 채 같은지 다른지만 가린다. 매니페스트를 Git에 두는 운영자와 CI가 CLI `diff`·`plan`으로 쓰며, CLI는 파일을
-읽어 크기 문자열과 비밀을 푼 뒤 서버에 보낸다.
+건드리지 않고, 비밀은 값을 보이지 않은 채 같은지 다른지만 가린다. 매니페스트를 Git에 두는 운영자와 CI가 CLI `diff`·`plan`과 웹의 YAML 적용으로 쓴다. CLI와 웹은 파일을
+읽어 크기 문자열과 비밀을 푼 뒤 서버에 JSON 문서를 보낸다.
 
 ## Requirements
 
@@ -36,6 +36,29 @@ API는 있는 리소스의 문서를 받으면 지금 값에 선언을 얹어(�
 - **GIVEN** 지금 값의 `nics`가 원소 하나이고 문서의 `nics`는 다른 네트워크의 원소 하나다
 - **WHEN** 둘을 견준다
 - **THEN** 바뀐 칸의 `path`는 원소의 자리가 아니라 `nics`이고, 목록 전체가 선언한 목록으로 바뀐다
+
+### Requirement: 역할별 메뉴는 저장할 형태로 비교한다
+
+API는 `Settings` 문서의 `hidden_menus`를 현재 설정에 얹고 이전 선언에서 빠진 칸을 처리한 뒤, 역할별 목록을 정렬하고 중복과 빈 목록을 제거한 값으로 변경 여부를 판단해야 한다(SHALL).
+
+#### Scenario: 차례와 중복만 바뀌었다
+
+- **GIVEN** `cluster`의 `viewer` 목록이 `[network, storage]`이고 다른 변경은 없다
+- **WHEN** `hidden_menus: {viewer: [storage, network, storage]}`를 미리 본다
+- **THEN** `unchanged`다. 역할별 한도인 64개도 중복을 제거한 뒤 센다
+
+#### Scenario: 묶음 없이 일부 역할만 선언한다
+
+- **GIVEN** `operator`와 `viewer`에 각각 숨긴 메뉴가 있다
+- **WHEN** `hidden_menus: {viewer: []}`만 선언한다
+- **THEN** `viewer` 목록만 사라지고 `operator`는 그대로다. `hidden_menus: {}`만 얹으면 기존 두 목록이 모두 남는다
+- **AND** `hidden_menus: null`을 선언하면 두 목록이 모두 없어지고 `hidden_menus` 자체가 없는 설정과 같아진다
+
+#### Scenario: 같은 묶음의 이전 선언에서 역할을 뺀다
+
+- **GIVEN** 묶음이 `hidden_menus.viewer`만 선언했고 그 밖의 숨긴 메뉴는 없다
+- **WHEN** 같은 설정을 다시 선언하면서 그 역할을 뺀다
+- **THEN** 앞서 선언한 목록이 사라지고 빈 메뉴 객체가 남아도 비교할 때 `hidden_menus`가 없는 것으로 본다
 
 ### Requirement: null로 적은 칸은 기본값으로 돌린다
 
@@ -369,6 +392,21 @@ API는 계획의 `diff`에서 비밀 칸이 바뀌면 앞뒤 값을 `(changed)`�
   백업 저장소의 `encryption.key`·`backend.s3.secret_access_key`가 계획에 든다
 - **THEN** 모두 가린다(스토리지 풀의 CHAP 비밀과 NVMe의 양쪽 인증 키, `bmc.password`, `eab.hmac_key`, ACME DNS 공급자의 비밀, 올린 TLS 인증서의 개인 키와 BGP 이웃 암호도 같다)
 
+### Requirement: 웹훅의 주소와 헤더는 조회 화면에 보이는 값으로 계획에 표시한다
+
+API는 웹훅 생성·변경을 저장할 값으로 비교한 뒤 `diff`의 앞뒤 값에 조회용 주소와 빈 헤더 값을 사용하고, 가려서 같아진 두 값은 변경 사실을 표시해야 한다(SHALL).
+
+#### Scenario: 새 알림 대상의 설정 전체가 보인다
+
+- **WHEN** 경로가 있는 웹훅 주소와 헤더, 토큰이 있는 `NotificationTarget`을 새로 만드는 계획을 세운다
+- **THEN** `target` 안의 주소는 `https://hooks.example/…`처럼 줄이고 헤더 이름은 남긴 채 각 값을 빈 문자열로 바꾼다. 토큰은 `(secret)`로 보인다
+
+#### Scenario: 호스트가 같고 경로나 헤더 값만 달라졌다
+
+- **WHEN** 같은 호스트의 경로나 기존 헤더 값을 바꾸어 미리 본다
+- **THEN** 단계는 `update`다. 가린 뒤 `old`와 `new`가 같으면 `new`에 `(changed)`를 표시한다
+- **AND** 점을 포함하는 헤더 이름처럼 가린 객체에서 경로로 값을 찾을 수 없으면 그쪽 값도 `(changed)`로 대체한다
+
 ### Requirement: 켜진 VM의 하드웨어 바꿈은 알리기만 한다
 
 API는 멈추지 않은 VM의 하드웨어를 바꾸는 단계에 `"restart": true`를 달 뿐 그 VM을 껐다 켜지 않아야 한다(SHALL).
@@ -463,6 +501,59 @@ CLI는 별칭을 펼치다 파서의 한도를 넘는 YAML과, 파일 하나나 
 
 - **WHEN** 파일마다는 8 MiB 아래지만 푼 문서의 합이 8388608바이트를 넘는다
 - **THEN** 요청을 보내지 않고 문서를 나누라는 오류로 끝난다
+
+### Requirement: 웹에서 연 파일은 편집 중인 문서 뒤에 이어 붙인다
+
+웹 화면은 한 번에 고르거나 편집기로 끌어 놓은 파일을 브라우저에서 이름순으로 읽고, 읽기에 성공한 묶음 전체를 문서 구분선 `---`로 이어 기존 글 뒤에 붙여야 한다(SHALL).
+
+#### Scenario: YAML과 JSON 파일을 함께 연다
+
+- **GIVEN** 편집기에 문서 하나가 있고 파일 선택 창은 `.yaml`·`.yml`·`.json`을 제안한다
+- **WHEN** 두 객체의 배열이 든 `b.json`과 문서 하나가 든 `a.yaml`을 한 번에 연다
+- **THEN** 기존 문서, `a.yaml`, YAML로 바꾼 `b.json`의 두 문서 순으로 편집기에 나타난다. 아직 `POST /apply`는 보내지 않는다
+
+#### Scenario: 한 번에 여는 파일의 총 크기나 읽기에 문제가 있다
+
+- **WHEN** 선택한 파일의 합이 8 MiB를 넘거나 파일 읽기 또는 `.json` 구문 분석이 실패한다
+- **THEN** 기존 편집 내용은 유지하고 오류를 표시한다. 글을 고치거나 다음 파일을 성공적으로 열면 그 오류가 사라진다
+- **AND** 8 MiB 검사는 그때 연 파일만 합산한다. 직접 쓴 글과 앞서 연 문서를 모두 합친 JSON 요청에는 서버의 별도 한도가 적용된다
+
+### Requirement: 웹은 작성 중인 YAML을 검사하고 변경 확인 직전에 다시 읽는다
+
+웹 화면은 작성 중에 문서 수나 읽기 오류를 보이고, 변경 내용 확인을 누르면 그 순간의 글을 다시 읽어 오류가 있거나 문서가 없으면 계획 요청을 보내지 않아야 한다(SHALL).
+
+#### Scenario: 여러 문서와 참거짓 값
+
+- **WHEN** `---`로 이어 쓴 문서와 최상위 배열을 읽는다
+- **THEN** 배열을 한 단계 펼치고 빈 문서와 `null`은 건너뛴다. 값으로 쓴 `yes`·`on`·`y`는 참, `no`·`off`·`n`은 거짓으로 읽으며 대소문자를 가리지 않는다
+- **AND** 따옴표로 감싼 글과 `on:` 같은 필드 이름은 글자로 남는다. 별칭과 병합 키를 처리하며 지원하지 않는 사용자 정의 태그는 구문 오류다
+
+#### Scenario: 편집기에서 고칠 곳을 찾는다
+
+- **WHEN** YAML 구문 오류가 발생해 파서가 줄 위치를 알려 준다
+- **THEN** 1부터 센 줄 번호와 원인을 보이고 편집기의 해당 줄 번호를 표시한다
+- **AND** 객체가 아닌 문서(`notDocument`)와 `metadata.name`이 문자열이 아닌 문서(`noName`)는 1부터 센 문서 번호로 알린다. `apiVersion`이나 종류별 필드의 유효성은 서버에서 확인한다
+
+#### Scenario: 브라우저가 검사하는 크기와 깊이
+
+- **WHEN** `size_bytes: 40Gi`와 `memory_mib: 4Gi`, 단위 없는 `reserve_mib: "512"`를 읽는다
+- **THEN** 각각 42949672960, 4096, 512로 변환한다. 소수 크기 문자열, MiB로 나누어떨어지지 않는 단위 포함 `_mib` 값, 변환 결과가 9007199254740991을 넘는 크기 문자열은 `size` 오류다
+- **AND** 문서 전체에서 별칭을 펼치며 방문한 값이 500000개를 넘거나 문서 루트를 0으로 센 깊이가 100을 넘으면 `tooLarge` 오류다
+
+### Requirement: 웹은 secretFrom 값을 편집기와 분리해 묻는다
+
+웹 화면은 허용한 `spec` 경로에서 `secretFrom` 값이 객체인 단일 필드 표현을 만나면 별도 비밀번호 칸으로 값을 받고, 편집기의 원문은 유지한 채 입력값이 모두 채워졌을 때만 변환된 문서로 계획을 요청해야 한다(SHALL).
+
+#### Scenario: 환경 변수나 파일 이름이 적힌 문서
+
+- **WHEN** VM의 `cloud_init.password`에 `{secretFrom: {env: DB_PW}}`가 있고 다른 문서는 `file`을 지정한다
+- **THEN** 웹은 출처 이름을 안내하고 직접 입력을 기다린다. 입력값은 편집기 YAML이나 계획 질의 열쇠에 덧붙이지 않으며, 작성 단계로 돌아와도 원래 표현이 남는다
+- **AND** 입력값을 종류·폴더·이름·필드 경로·출처 글로 구분하므로 앞 문서를 빼도 남은 리소스의 입력값은 유지된다. `secretRef`는 별도 입력 없이 보낸다
+
+#### Scenario: 허용된 비밀 칸과 다른 칸
+
+- **WHEN** `spec.cloud_init.user_data`를 포함한 종류별 비밀 칸이나 웹훅의 `target.url`·`target.headers.X-Key`에 `secretFrom`을 쓴다
+- **THEN** 비밀번호 칸이 생긴다. 설명이나 레이블에 같은 표현을 쓰면 `secretPlace` 오류로 종류·이름·경로를 알리고 미리 보기를 막는다
 
 ### Requirement: CLI plan은 적용하지 않고 계획을 보인다
 
@@ -568,6 +659,7 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 계획은 선언한 칸만 지금 값과 견준다 | `crates/orbivisor-api/src/declarative/plan.rs::compare` `crates/orbivisor-api/src/declarative/diff.rs::overlay` `crates/orbivisor-api/src/declarative/kinds/settings.rs::patch_body` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/declarative.rs::undeclared_fields_stay_and_dropped_fields_go_back_to_defaults` `crates/orbivisor-api/src/declarative/diff.rs::overlay_merges_objects_and_replaces_lists` | 시험 |
+| 역할별 메뉴는 저장할 형태로 비교한다 | `crates/orbivisor-api/src/declarative/plan.rs::compare` `crates/orbivisor-api/src/declarative/diff.rs::overlay` `crates/orbivisor-api/src/declarative/diff.rs::forget_dropped` `crates/orbivisor-api/src/declarative/kinds/settings.rs::SettingsAdapter` `crates/orbivisor-types/src/settings.rs::HiddenMenus::checked` | — | 코드 |
 | null로 적은 칸은 기본값으로 돌린다 | `crates/orbivisor-api/src/declarative/diff.rs::overlay` `crates/orbivisor-api/src/declarative/diff.rs::absent` | `crates/orbivisor-api/src/declarative/diff.rs::overlay_merges_objects_and_replaces_lists` `crates/orbivisor-api/src/declarative/diff.rs::diff_walks_objects_and_compares_lists_whole` | 시험 |
 | 적용 묶음의 앞 선언에서 뺀 칸은 기본값으로 돌아간다 | `crates/orbivisor-api/src/declarative/diff.rs::forget_dropped` `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` | `crates/orbivisor-api/tests/declarative.rs::undeclared_fields_stay_and_dropped_fields_go_back_to_defaults` `crates/orbivisor-api/src/declarative/diff.rs::dropped_fields_go_back_to_defaults` | 시험 |
 | 갈래가 바뀐 객체는 통째로 바꾼다 | `crates/orbivisor-api/src/declarative/diff.rs::same_tag` `crates/orbivisor-api/src/declarative/kinds/backup_job.rs::JobAdapter` | `crates/orbivisor-api/src/declarative/diff.rs::a_changed_tag_replaces_the_object` | 시험 |
@@ -582,11 +674,15 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
 | webhook의 줄인 URL과 빈 헤더 값은 저장한 값을 뜻한다 | `crates/orbivisor-api/src/declarative/kinds/notification_target.rs::keep` `crates/orbivisor-api/src/declarative/kinds/notification_target.rs::unresolved` | `crates/orbivisor-api/src/declarative/kinds/notification_target.rs::exported_webhooks_keep_the_stored_url_headers_and_token` `crates/orbivisor-api/src/declarative/kinds/notification_target.rs::a_new_url_does_not_get_the_stored_token_or_headers` | 시험 |
 | 평문 비밀은 저장한 값과 같은지만 견준다 | `crates/orbivisor-api/src/declarative/kinds/vm.rs::password_matches` `crates/orbivisor-api/src/declarative/plan.rs::compare` | `crates/orbivisor-api/tests/declarative.rs::secrets_are_compared_without_being_shown_or_exported` | 시험 |
 | 계획은 비밀 칸의 값을 보이지 않는다 | `crates/orbivisor-api/src/declarative/plan.rs::mask` `crates/orbivisor-types/src/manifest.rs::secret_fields` | `crates/orbivisor-api/tests/declarative.rs::secrets_are_compared_without_being_shown_or_exported` `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` `crates/orbivisor-api/src/declarative/kinds/mod.rs::cli_secret_fields_match_the_adapters` | 시험 |
+| 웹훅의 주소와 헤더는 조회 화면에 보이는 값으로 계획에 표시한다 | `crates/orbivisor-api/src/declarative/plan.rs::mask` `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/kinds/notification_target.rs::export` `crates/orbivisor-types/src/alert.rs::redact_url` | `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` | 시험 |
 | 켜진 VM의 하드웨어 바꿈은 알리기만 한다 | `crates/orbivisor-api/src/declarative/kinds/vm.rs::needs_restart` `crates/orbivisorctl/src/declarative.rs::print_plan` | `crates/orbivisord/tests/declarative.rs::manifests_apply_drift_restore_export_and_prune_on_two_nodes` | 시험 |
 | CLI는 매니페스트 파일을 이름 차례로 읽는다 | `crates/orbivisorctl/src/declarative.rs::read_documents` `crates/orbivisorctl/src/declarative.rs::files_in` `crates/orbivisorctl/src/declarative.rs::parse_text` | `crates/orbivisorctl/src/declarative.rs::sizes_and_secrets_are_resolved_before_sending` | 시험 |
 | CLI는 크기 문자열을 숫자로 바꿔 보낸다 | `crates/orbivisorctl/src/declarative.rs::parse_size` `crates/orbivisorctl/src/declarative.rs::resolve` | `crates/orbivisorctl/src/declarative.rs::sizes_and_secrets_are_resolved_before_sending` | 시험 |
 | CLI는 비밀 칸의 secretFrom만 평문으로 푼다 | `crates/orbivisorctl/src/declarative.rs::resolve_doc` `crates/orbivisorctl/src/declarative.rs::read_secret` `crates/orbivisor-types/src/manifest.rs::secret_from_allowed` | `crates/orbivisorctl/src/declarative.rs::sizes_and_secrets_are_resolved_before_sending` `crates/orbivisor-types/src/manifest.rs::secret_from_is_only_for_secret_fields` | 시험 |
 | CLI는 지나치게 커지는 매니페스트를 보내지 않는다 | `crates/orbivisorctl/src/declarative.rs::parse_text` `crates/orbivisorctl/src/declarative.rs::read_documents` `crates/orbivisorctl/src/declarative.rs::MAX_BYTES` | `crates/orbivisorctl/src/declarative.rs::alias_bombs_are_refused_and_small_anchors_work` | 시험 |
+| 웹에서 연 파일은 편집 중인 문서 뒤에 이어 붙인다 | `web/src/declarative/ApplyYamlDialog.tsx::ApplyYamlDialog` `web/src/declarative/YamlEditor.tsx::YamlEditor` `web/src/declarative/documents.ts::filesText` `web/src/declarative/documents.ts::appendText` `web/src/declarative/toYaml.ts::toYaml` | `web/src/declarative/ApplyYamlDialog.test.tsx` | 시험 |
+| 웹은 작성 중인 YAML을 검사하고 변경 확인 직전에 다시 읽는다 | `web/src/declarative/readYaml.ts::readYaml` `web/src/declarative/readYaml.ts::sizeValue` `web/src/declarative/ApplyYamlDialog.tsx::ApplyYamlDialog` `web/src/declarative/YamlEditor.tsx::YamlEditor` | `web/src/declarative/readYaml.test.ts` `web/src/declarative/ApplyYamlDialog.test.tsx` `crates/orbivisorctl/src/web_cross.rs::the_web_yaml_editor_reads_manifests_like_apply` | 시험 |
+| 웹은 secretFrom 값을 편집기와 분리해 묻는다 | `web/src/declarative/readYaml.ts::readYaml` `web/src/declarative/readYaml.ts::secretSource` `web/src/declarative/readYaml.ts::isSecretField` `web/src/declarative/ApplyYamlDialog.tsx::ApplyYamlDialog` `crates/orbivisor-types/src/manifest.rs::secret_from_allowed` | `web/src/declarative/readYaml.test.ts` `web/src/declarative/ApplyYamlDialog.test.tsx` `crates/orbivisorctl/src/web_cross.rs::the_web_asks_for_the_same_secret_fields` | 시험 |
 | CLI plan은 적용하지 않고 계획을 보인다 | `crates/orbivisorctl/src/declarative.rs::plan` `crates/orbivisorctl/src/declarative.rs::print_plan` `crates/orbivisorctl/src/declarative.rs::short` `crates/orbivisorctl/src/declarative.rs::Files` | `crates/orbivisorctl/src/declarative.rs::plans_are_printed_with_marks` | 시험 |
 | CLI plan --out은 서버 주소와 계획 id만 저장한다 | `crates/orbivisorctl/src/declarative.rs::plan` `crates/orbivisorctl/src/declarative.rs::write_private` | `crates/orbivisorctl/src/declarative.rs::apply_plans_then_applies_the_shown_plan_and_diff_sets_the_exit_code` | 시험 |
 | CLI diff의 끝 코드는 같음과 다름과 오류를 가른다 | `crates/orbivisorctl/src/declarative.rs::diff` `crates/orbivisorctl/src/declarative.rs::Exit` `crates/orbivisorctl/src/main.rs::run` | `crates/orbivisorctl/src/declarative.rs::apply_plans_then_applies_the_shown_plan_and_diff_sets_the_exit_code` `crates/orbivisord/tests/declarative.rs::manifests_apply_drift_restore_export_and_prune_on_two_nodes` | 시험 |
@@ -594,6 +690,12 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
 | 영역 선언은 서버의 SCIM 상태를 보존하고 SAML 인증서를 정규화한다 | `crates/orbivisor-api/src/declarative/kinds/realm.rs::to_store` `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/plan.rs::compare` `crates/orbivisor-api/src/declarative/plan.rs::summarize` `crates/orbivisor-api/src/declarative/kinds/realm.rs::keep_server_fields` `crates/orbivisor-api/src/declarative/kinds/realm.rs::normalize` | `crates/orbivisor-api/tests/declarative_kinds_a.rs::saml_realms_keep_their_scim_tokens` | 시험 |
 
 ## 확인 메모
+
+- `Q-2049`~`Q-2051`은 웹 읽개와 CLI의 모의 서버 수신 본문 및 거절 결과로 확인했다. `Q-1692`는 `metadata.labels.note_bytes`에 `example`을 준 CLI 요청이 전송 전에 거절됐다. [재현 기록](../../reviews/1100a375/reproduction.md)
+
+- **1100a375 대조** — 계획 200 설계 `docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md`, 웹과 CLI가 함께 읽는 `web/src/declarative/__fixtures__/read.json`, 웹 입력 목록 `web/src/declarative/secretFields.json`을 대조했다.
+  공통 예시는 변환 성공 4개와 거절 9개다. CLI 시험은 YAML로 읽고 값을 풀어 비교하므로 파일 선택·JSON 분기·실제 API 수락까지 보장하지 않는다.
+  `D-1225`·`Q-1684`의 웹훅 계획 표시는 수정됐다. 생성과 변경의 응답을 검사하는 시험이 있고, 변경 시험에는 점이 든 헤더 이름도 포함된다.
 
 - **419a61f6 대조** — 조회되는 풀은 `pool_default`를 쓰며 같은 계획의 풀은 선언으로 판단한다. CephFS와 볼륨을 함께 선언한 경우는 코드에서 확인했다.
 
@@ -617,9 +719,11 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
   - `docs/guide/declarative.md` "한계" — `--reason`은 `apply`·`plan`·`diff`·`restore`가 보낸다 — `plan`과 `diff`에는 그 인자가 없다. 바로 아래 줄도 `plan`에는 `--reason`이 없다고 적었다(`D-1228`).
   - 같은 곳 — 견줄 때 URL·CA의 앞뒤 공백과 CRLF를 처리기처럼 다듬는다 — 비밀을 채울지 정할 때만 그렇고(원격은 그때도 글자대로 견준다), 바뀐 칸을 찾는 비교는
     영역·원격·알림 대상·백업 저장소에서 다듬지 않는다(남은 의문). `NodeHardware`의 `bmc`는 다듬는다.
-  - 같은 문서 적용 "선언한 칸만 견준다" — 계획의 비밀은 `(changed)`·`(secret)`로만 보인다, "권한" — webhook URL과 헤더 값도 계획에 평문으로 남지 않는다 — 이 둘은 계획에
-    그대로 보인다(남은 의문).
-  - 같은 문서 관리자 충돌 — `--force-conflicts`는 넘겨받고 다른 관리자의 레이블을 뗀다 — 묶음도 `manager`도 없는 적용은 객체를 바꾸지만 앞 관리자의 레이블을 그대로 둔다.
+  - `docs/guide/declarative.md`의 “화면에서 적용하기”는 크기와 `secretFrom` 규칙이 CLI와 같다고 설명한다. 웹은 크기 문자열을 변환한 결과가 안전한 정수 범위 안이어야 하며 CLI는 `u64`로 계산한다.
+    출처가 빈 `{secretFrom: {}}`은 웹에서 출처 안내 없이 값을 묻고 CLI에서는 오류다. 웹의 정수 경계와 빈 출처는 격리한 웹 모의 시험으로 확인했고 CLI 차이는
+    `crates/orbivisorctl/src/declarative.rs::parse_size`와 `crates/orbivisorctl/src/declarative.rs::read_secret`에서 확인했다.
+  - `docs/guide/web-ui.md`의 한계에 남은 YAML 편집기 부재 설명은 계획 200 전 동작이다. 웹의 묶음 목록과 상세에서 직접 작성·편집할 수 있다.
+  - `docs/guide/declarative.md` 관리자 충돌 — `--force-conflicts`는 넘겨받고 다른 관리자의 레이블을 뗀다 — 묶음도 `manager`도 없는 적용은 객체를 바꾸지만 앞 관리자의 레이블을 그대로 둔다.
   - 설계 §9 — `plan --out`은 계획 id·문서 해시·서버 주소를 쓴다 — 코드는 서버 주소와 계획 id만 쓴다. 안내서는 코드와 같다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
   - null로 적은 칸은 기본값으로 돌린다: "서버가 정하는 칸을 null로 적었다". 나머지도 시험은 얹기와 비교 함수만 따로 보고 API로 보내 보지 않는다.
@@ -634,9 +738,13 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
   - secretRef는 저장한 비밀을 그대로 둔다: 다른 객체를 가리킨 참조(빈 참조는 시험이 있다).
   - 저장한 비밀이 없는 참조는 막는다: `user_data`의 `secret_unresolved`.
   - 보낼 곳이 바뀐 비밀 참조는 채우지 않고 막는다: "DNS 공급자의 종류가 다르다", "종류마다의 대상"에서 영역의 `url`, webhook의 `url`, SMTP의 `host`, S3의 `endpoint`, 늘 채우는 `encryption.key` 말고 나머지 칸.
+  - 웹훅 주소와 헤더 — 시험은 경로와 값이 보이지 않는 것, 줄인 주소와 `(changed)`를 확인한다. 각 경로의 `old`·`new`와 토큰의 정확한 표시 위치는 코드로 확인했다.
+  - 웹에서 연 파일 — 끌어 놓기, 기존 문서 뒤에 배열 추가, 8 MiB 경계, 파일 읽기 중단은 코드로 확인했다. 시험은 파일 둘의 순서와 잘못된 JSON 오류를 확인한다.
+  - 웹의 YAML 검사 — 최상위 배열, 병합 키, 지원하지 않는 태그, 정확한 깊이와 방문 개수의 경계는 코드로 확인했다. 시험은 큰 별칭과 순환 참조의 거절을 본다.
+  - 웹의 `secretFrom` — 질의 열쇠와 폴더·출처가 달라진 경우의 구분은 코드로 확인했다. 교차 시험은 경로 목록을 대조하며 모든 종류의 화면 입력을 실행하지는 않는다.
   - 켜진 VM의 하드웨어 바꿈은 알리기만 한다: "꺼진 VM", 껐다 켜지 않는 것(시험은 안내 문구만 본다). 시험은 기능 `qemu-it`에서만 돈다.
   - CLI는 매니페스트 파일을 이름 차례로 읽는다: `-R`, "표준 입력", "파일을 주지 않았다".
-  - CLI는 크기 문자열을 숫자로 바꿔 보낸다: "단위가 없는 MiB", 나누어떨어지지 않는 `1G`.
+  - CLI는 크기 문자열을 숫자로 바꿔 보낸다 — `1G`의 거절은 코드로 확인했다. 공통 읽기 시험은 `reserve_mib: "512"`와 `memory_mib: 1K`의 처리를 본다.
   - CLI는 비밀 칸의 secretFrom만 평문으로 푼다: "어디서 읽을지 적지 않았다".
   - CLI는 지나치게 커지는 매니페스트를 보내지 않는다: "합이 8 MiB를 넘는다"와 파일 하나의 한도.
   - CLI plan은 적용하지 않고 계획을 보인다: "막힌 단계가 있는 plan"의 끝 코드, 막힌 수가 0일 때, "칸은 바꾸는 단계에만 보인다"의 줄임과 막힌 단계, "묶음 없이 가지치기를 적었다", "JSON으로 본다". 든 `plans_are_printed_with_marks`는 출력 함수만 본다. `plan`이
@@ -645,6 +753,7 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
   - CLI diff의 끝 코드는 같음과 다름과 오류를 가른다: "막힌 단계"와 요청이 실패한 때.
   - “보조 볼륨을 표시하는 레이블”의 관리 방식별 최종 값은 코드로 확인했다.
 - **다루지 않는 것**:
+  - 웹의 편집 시작·복원·계획 확인·재요청 — `apply-sets`. 현재 설정 선택과 내려받기 — `manifest-export`
   - `POST /apply`의 권한·기능 `declarative`·문서 검사·차례·참조·`immutable`·저장한 계획의 수명·Task `apply`와 CLI `apply` — `declarative-apply`
   - 내보내기에서 비밀을 `secretRef`와 줄인 URL로 바꾸는 것, `minimal`, `GET /manifests` — `manifest-export`
   - 묶음이 앞 선언을 기억하고 비밀을 가리는 것, 가지치기, 같은 비교를 쓰는 드리프트 — `apply-sets`
@@ -653,7 +762,7 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
     S3 끝점이 바뀐 참조의 막힘은 `remotes`·`backup-stores`에도 있다. 백업 작업의 바꾸기 본문은 `backup-jobs`에 있다.
   - 메모리 위험 확인의 뜻 — `overcommit`, 하드웨어 바꿈이 곧 적용되는지 다음 재시작인지 — `vm-hotplug`, 별칭 CPU 모델을 고정하는 규칙 — `cpu-models`
   - 알림 대상·영역·원격의 API가 비밀을 다루는 규칙 — `notification-targets`·`auth-realms`·`remotes`
-- **남은 의문**(결함 의심은 모두 코드로만 확인, 재현하지 않음):
+- **남은 의문**(웹 모의 확인을 따로 적은 경우 외에는 코드로만 확인):
   - 차이 대장에 이미 있는 것: `Q-1239`(라우터의 목록 칸을 빼도 비워지지 않는다), `Q-1461`·`Q-1469`(줄인 webhook URL을 가리는 표시), `Q-1218`(네트워크 영역의 레이블만 바꾸는 적용),
     `Q-725`(지운 사용자가 남은 그룹은 다시 계획하면 막힌다), `Q-468`(깨우기 명령의 글은 비밀 칸이 아니다),
     `Q-1630`(레이블만 바뀌는 단계는 무엇이 달라지는지 계획에 보이지 않는다), `Q-1653`(감싼 데이터 키가 비밀 칸 목록에 없다 — 같은 목록을 쓰는 계획의 `diff`도 가리지 않는다).
@@ -672,13 +781,12 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
   - 결함 의심: 묶음의 문서에서 평문 비밀 칸을 빼도 저장한 비밀이 남는다. 지금 동작 — 묶음은 비밀을 `{"$secret": "set"}`으로 기억해 지울 경로가 그 안의 `$secret`이 되고, 저장한
     비밀은 지워지지 않으며 계획은 `unchanged`다. 의심하는 까닭 — 다른 칸은 빼면 기본값으로 돌아가고, 비밀은 예외라고 적은 문서가 없다(되돌리기는 예외라고 밝힌다). 앵커 —
     `crates/orbivisor-api/src/declarative/plan.rs::declared_of`, `crates/orbivisor-api/src/declarative/diff.rs::forget_dropped`.
-  - 결함 의심: 계획이 저장한 webhook URL과 헤더 값을 가리지 않는다. 지금 동작 — 알림 대상의 URL이나 헤더 값을 바꾸는 계획의 `diff`에 저장한 값이 `old`로 실리고 CLI `plan`·`diff`의
-    출력에도 나온다(60자까지, `-o json`은 전부). 그 알림 대상을 바꿀 권한이 있는 사람에게만 보인다. 의심하는 까닭 — 조회·내보내기·묶음·이력은 같은 값을 줄이고, 안내서 "권한"은 계획에도 평문으로 남지
-    않는다고 한다. 설계 §18과 시험의 주석은 둘이 비밀 경로가 아니라고 적어 가리지 않는 것 자체는 알고 둔 것일 수 있다. 앵커 — `crates/orbivisor-api/src/declarative/plan.rs::mask`,
-    `crates/orbivisor-api/src/declarative/kinds/notification_target.rs::SECRETS`.
+  - 결함 의심 — 점이 든 웹훅 헤더 이름의 `secretFrom`을 웹에서 거절한다. 격리한 웹 모의 시험에서 `X-Key`는 값을 물었고 `X.Dot`은 `secretPlace`였다.
+    `web/src/declarative/readYaml.ts::isSecretField`는 경로를 점으로 나누어 헤더를 두 칸으로 센다. CLI의 `crates/orbivisorctl/src/declarative.rs::resolve`는
+    헤더 이름을 한 칸으로 유지하므로 `crates/orbivisor-types/src/manifest.rs::secret_from_allowed`의 `target.headers.*`와 일치한다. CLI 쪽은 코드로 확인했다.
   - 결함 의심: 막힌 설정 단계의 `diff`에 저장한 라이선스 키가 보인다. 조건 — 있는 설정의 문서가 `subscription`이나 `licenses`를 저장한 값과 다르게 선언한다. 루트 `cluster.admin`이 있는
     사람에게만 보인다(없으면 `forbidden`이고 `diff`가 비어 있다). 지금 동작 — 단계는 `immutable`로 막히지만 저장한 값이 `old`에 가려지지 않고 실린다. API의 답과 `-o json`에 나오고,
-    사람이 읽는 CLI 출력은 막힌 단계의 칸을 보이지 않는다. 의심하는 까닭 — `cluster-settings`는 두 칸을 관리자에게도 응답에서 빼고, 내보내기도 뺀다. 위 의심과 같은 가림 함수다. 앵커 —
+    사람이 읽는 CLI 출력은 막힌 단계의 칸을 보이지 않는다. 의심하는 까닭 — `cluster-settings`는 두 칸을 관리자에게도 응답에서 빼고, 내보내기도 뺀다. 계획의 비밀 표시를 정하는 함수는 웹훅과 공통이지만 설정에는 웹훅용 변환이 적용되지 않는다. 앵커 —
     `crates/orbivisor-api/src/declarative/plan.rs::mask`, `crates/orbivisor-api/src/declarative/plan.rs::plan_doc`, `crates/orbivisor-api/src/declarative/kinds/settings.rs::SettingsAdapter`.
   - 결함 의심: 비밀 칸을 `null`로 적으면 계획은 지운다고 하지만 지워지지 않는다. 지금 동작 — OIDC 영역의 `client_secret`이나 `bmc.password`를 `null`로 적으면 `remove`가 든 `update`로
     나오는데, 처리기는 빠진 비밀을 저장한 값으로 채워 아무것도 바뀌지 않고 다시 계획해도 `update`다. 처리기에서 지우는 값은 빈 글이다. 의심하는 까닭 — 계획이 보인 바뀜과 적용의 결과가
@@ -701,7 +809,7 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
   - 결함 의심(낮음): 서버에 연결할 준비가 실패한 `diff`는 끝 코드 1이다. 지금 동작 — 로그인하지 않은 때, CLI 설정 파일을 읽지 못한 때, 설정의 CA가 틀린 때의 오류는 `diff`에 닿기 전에
     나와 끝 코드 1로 끝난다. 의심하는 까닭 — 1은 "다름"이라 CI가 오류를 차이로 읽는다. CLI `drift`의 비슷한 줄은 `Q-1628`이다. 앵커 — `crates/orbivisorctl/src/main.rs::run`,
     `crates/orbivisorctl/src/cli.rs::run_cli`, `crates/orbivisorctl/src/declarative.rs::diff`.
-  - 결함 의심(낮음): CLI가 `spec` 밖의 이름도 크기로 읽는다. 지금 동작 — 레이블이나 webhook 헤더처럼 사용자가 정한 이름이 `_bytes`나 `_mib`로 끝나고 값이 글이면 크기로 읽어 숫자로
+  - 결함 의심(낮음) — CLI와 웹이 `spec` 밖의 이름도 크기로 읽는다(`Q-1692`, `web/src/declarative/readYaml.ts::readYaml`). 지금 동작 — 레이블이나 webhook 헤더처럼 사용자가 정한 이름이 `_bytes`나 `_mib`로 끝나고 값이 글이면 크기로 읽어 숫자로
     바꾸고, 크기가 아니면 오류로 끝난다. 의심하는 까닭 — 안내서의 규칙은 크기 칸의 이름이고 레이블과 헤더의 값은 글이다. 앵커 — `crates/orbivisorctl/src/declarative.rs::resolve`.
   - 결함 의심(낮음): 추가 포털이 없는 풀의 문서에 빈 `portals`를 적으면 CHAP 비밀의 참조가 막힌다. 지금 동작 — 바뀐 것이 없는데 `secret_target_changed`다. 의심하는 까닭 — 저장할 때 빈
     목록은 칸이 없는 것과 같은데 이 비교만 기본값을 채우기 전의 꼴을 견준다(영역·알림 대상·BMC·S3는 채운 뒤 견준다). 풀의 규칙은 `shared-lvm`에 있다. 앵커 —
