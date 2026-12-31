@@ -26613,52 +26613,31 @@ export interface components {
                     /**
                      * Format: int64
                      * @description 실행을 시작한 때
-                     * @default null
                      */
-                    applied_at: number;
-                    /** @default [] */
-                    approvals: components["schemas"]["RemediationApproval"][];
+                    applied_at?: number;
+                    approvals?: components["schemas"]["RemediationApproval"][];
                     /**
                      * Format: int64
                      * @description 경보가 풀린 때(다시 울리면 없어진다)
-                     * @default null
                      */
-                    clear_since: number;
+                    clear_since?: number;
                     /**
                      * Format: int64
                      * @description 끝난 때
-                     * @default null
                      */
-                    closed_at: number;
-                    /**
-                     * @description 끝난 까닭이나 실패한 까닭(영어 한 줄)
-                     * @default
-                     */
-                    detail: string;
-                    /**
-                     * @description 요약의 `[e1]`이 가리키는 근거(표는 뺀다)
-                     * @default []
-                     */
-                    evidence: components["schemas"]["AiEvidence"][];
-                    /** @default null */
-                    proposal: components["schemas"]["ProposedAction"];
-                    /**
-                     * @description 거절한 사람
-                     * @default null
-                     */
-                    rejected_by: string;
-                    /** @default investigating */
+                    closed_at?: number;
+                    /** @description 끝난 까닭이나 실패한 까닭(영어 한 줄) */
+                    detail?: string;
+                    /** @description 요약의 `[e1]`이 가리키는 근거(표는 뺀다) */
+                    evidence?: components["schemas"]["AiEvidence"][];
+                    proposal?: components["schemas"]["ProposedAction"];
+                    /** @description 거절한 사람 */
+                    rejected_by?: string;
                     state: components["schemas"]["RemediationState"];
-                    /**
-                     * @description AI가 쓴 요약
-                     * @default
-                     */
-                    summary: string;
-                    /**
-                     * Format: uuid
-                     * @default null
-                     */
-                    task: string;
+                    /** @description AI가 쓴 요약 */
+                    summary?: string;
+                    /** Format: uuid */
+                    task?: string;
                 };
             }[];
             /** Format: int64 */
@@ -34419,52 +34398,31 @@ export interface components {
             /**
              * Format: int64
              * @description 실행을 시작한 때
-             * @default null
              */
-            applied_at: number;
-            /** @default [] */
-            approvals: components["schemas"]["RemediationApproval"][];
+            applied_at?: number;
+            approvals?: components["schemas"]["RemediationApproval"][];
             /**
              * Format: int64
              * @description 경보가 풀린 때(다시 울리면 없어진다)
-             * @default null
              */
-            clear_since: number;
+            clear_since?: number;
             /**
              * Format: int64
              * @description 끝난 때
-             * @default null
              */
-            closed_at: number;
-            /**
-             * @description 끝난 까닭이나 실패한 까닭(영어 한 줄)
-             * @default
-             */
-            detail: string;
-            /**
-             * @description 요약의 `[e1]`이 가리키는 근거(표는 뺀다)
-             * @default []
-             */
-            evidence: components["schemas"]["AiEvidence"][];
-            /** @default null */
-            proposal: components["schemas"]["ProposedAction"];
-            /**
-             * @description 거절한 사람
-             * @default null
-             */
-            rejected_by: string;
-            /** @default investigating */
+            closed_at?: number;
+            /** @description 끝난 까닭이나 실패한 까닭(영어 한 줄) */
+            detail?: string;
+            /** @description 요약의 `[e1]`이 가리키는 근거(표는 뺀다) */
+            evidence?: components["schemas"]["AiEvidence"][];
+            proposal?: components["schemas"]["ProposedAction"];
+            /** @description 거절한 사람 */
+            rejected_by?: string;
             state: components["schemas"]["RemediationState"];
-            /**
-             * @description AI가 쓴 요약
-             * @default
-             */
-            summary: string;
-            /**
-             * Format: uuid
-             * @default null
-             */
-            task: string;
+            /** @description AI가 쓴 요약 */
+            summary?: string;
+            /** Format: uuid */
+            task?: string;
         };
         RemoteNodeCounts: {
             /** Format: int64 */
@@ -37392,52 +37350,31 @@ export interface components {
                 /**
                  * Format: int64
                  * @description 실행을 시작한 때
-                 * @default null
                  */
-                applied_at: number;
-                /** @default [] */
-                approvals: components["schemas"]["RemediationApproval"][];
+                applied_at?: number;
+                approvals?: components["schemas"]["RemediationApproval"][];
                 /**
                  * Format: int64
                  * @description 경보가 풀린 때(다시 울리면 없어진다)
-                 * @default null
                  */
-                clear_since: number;
+                clear_since?: number;
                 /**
                  * Format: int64
                  * @description 끝난 때
-                 * @default null
                  */
-                closed_at: number;
-                /**
-                 * @description 끝난 까닭이나 실패한 까닭(영어 한 줄)
-                 * @default
-                 */
-                detail: string;
-                /**
-                 * @description 요약의 `[e1]`이 가리키는 근거(표는 뺀다)
-                 * @default []
-                 */
-                evidence: components["schemas"]["AiEvidence"][];
-                /** @default null */
-                proposal: components["schemas"]["ProposedAction"];
-                /**
-                 * @description 거절한 사람
-                 * @default null
-                 */
-                rejected_by: string;
-                /** @default investigating */
+                closed_at?: number;
+                /** @description 끝난 까닭이나 실패한 까닭(영어 한 줄) */
+                detail?: string;
+                /** @description 요약의 `[e1]`이 가리키는 근거(표는 뺀다) */
+                evidence?: components["schemas"]["AiEvidence"][];
+                proposal?: components["schemas"]["ProposedAction"];
+                /** @description 거절한 사람 */
+                rejected_by?: string;
                 state: components["schemas"]["RemediationState"];
-                /**
-                 * @description AI가 쓴 요약
-                 * @default
-                 */
-                summary: string;
-                /**
-                 * Format: uuid
-                 * @default null
-                 */
-                task: string;
+                /** @description AI가 쓴 요약 */
+                summary?: string;
+                /** Format: uuid */
+                task?: string;
             };
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
