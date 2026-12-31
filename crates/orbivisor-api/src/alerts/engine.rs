@@ -1317,6 +1317,13 @@ impl Engine {
                         None => continue,
                     }
                 }
+                AlertCondition::RansomwareSuspected => match ransomware_findings(self.cluster()) {
+                    Some(mut f) => {
+                        f.retain(|(vm, _, _)| rule.spec.applies_to_vm(&vm.name));
+                        self.subject_rule(now, &rule, f, "The incident was closed.")
+                    }
+                    None => continue,
+                },
                 AlertCondition::BackupStoreUnavailable => {
                     match store_findings(self.cluster(), nodes) {
                         Some(f) => {
@@ -1700,6 +1707,7 @@ impl Engine {
         let buckets = all_have(nodes, orbivisor_types::node::S3_BUCKETS);
         let replication = all_have(nodes, orbivisor_types::node::DR_REPLICATION);
         let proofs = all_have(nodes, orbivisor_types::node::RECOVERY_PROOF);
+        let ransomware = all_have(nodes, orbivisor_types::node::RANSOMWARE_GUARD);
         let reclaim = all_have(nodes, orbivisor_types::node::MEMORY_RECLAIM);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
@@ -1735,6 +1743,7 @@ impl Engine {
                 && (buckets || !spec.condition.is_bucket())
                 && (replication || !spec.condition.is_dr_replication())
                 && (proofs || !spec.condition.is_recovery_proof())
+                && (ransomware || !spec.condition.is_ransomware())
                 && (reclaim || !spec.condition.is_memory_reclaim())
                 && (vm_ft || !spec.condition.is_ft())
         };
@@ -2956,6 +2965,41 @@ pub(super) fn proof_findings(
             .map(finding)
             .collect(),
     )
+}
+
+/// 랜섬웨어 사건이 있는 VM마다(계획 203): 열린 것이 있으면 참(까닭과, 사람이 할 일이 있으면 그것을 자세히).
+pub(super) fn ransomware_findings(
+    c: &Cluster,
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::ransomware::{ContainState, RansomwareIncident, RansomwareIncidentSpec};
+    let incidents = c.list::<RansomwareIncidentSpec>().ok()?.1;
+    let detail = |i: &RansomwareIncident| {
+        let contained = match &i.status.containment {
+            Some(c) if c.state == ContainState::Held => {
+                "\nToo many VMs were contained in the last hour; confirm whether to contain this one."
+            }
+            Some(c) if c.error.is_some() => "\nThe VM could not be contained.",
+            Some(c) if c.state == ContainState::On => "\nThe VM is contained.",
+            _ => "",
+        };
+        format!("VM {}: {}{contained}", i.spec.vm_name, i.status.reason)
+    };
+    let mut vms: BTreeMap<Uuid, (AlertSubject, bool, Option<String>)> = BTreeMap::new();
+    for i in &incidents {
+        let subject = AlertSubject {
+            kind: SubjectKind::Vm,
+            id: i.spec.vm,
+            name: i.spec.vm_name.clone(),
+            node: None,
+            port: None,
+            component: None,
+        };
+        let found = vms.entry(i.spec.vm).or_insert((subject, false, None));
+        if i.status.is_open() {
+            (found.1, found.2) = (true, Some(detail(i)));
+        }
+    }
+    Some(vms.into_values().collect())
 }
 
 /// 의심 판정이 있는 백업마다: 오탐으로 표시하지 않았으면 참(까닭을 자세히). 표시하면 풀린다.

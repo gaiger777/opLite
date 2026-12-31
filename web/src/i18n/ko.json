@@ -417,6 +417,8 @@
     "backupStores": "백업 저장소",
     "recoveryProofs": "정기 복구 테스트",
     "recoveryProofsKeywords": "복구 테스트 복구 검증 복구 증명 재해 복구 훈련 감사 보고서 서명 RTO SureBackup",
+    "ransomware": "랜섬웨어 대응",
+    "ransomwareKeywords": "랜섬웨어 감지 암호화 미끼 파일 격리 인시던트 보안 정책 이상 탐지 ransomware",
     "clusterMap": "인프라 맵",
     "clusterMapKeywords": "인프라 맵, 인프라 지도, 지도, 맵, 그림, 시각화, 클러스터 보기, 3d, map",
     "migrationSources": "원본 연결",
@@ -1829,6 +1831,11 @@
       "syncing": "동기화 중",
       "about": "무중단 이중화의 대기 VM입니다. 활성 노드에 장애가 발생하면 재부팅 없이 실행을 이어받습니다. 관리 작업은 활성 VM에서 수행하세요.",
       "memory": "대기 노드는 VM 메모리의 2배(VM과 체크포인트 사본)를 예약합니다."
+    },
+    "ransomware": {
+      "suspected": "이 VM에서 랜섬웨어가 의심되는 활동이 감지되었습니다.",
+      "contained": "랜섬웨어가 의심되어 이 VM을 격리했습니다. 네트워크 연결이나 디스크 쓰기가 제한됩니다.",
+      "open": "인시던트 열기"
     }
   },
   "consistency": {
@@ -2039,6 +2046,7 @@
         "pool_other": "백업 풀 정책 {{count}}일",
         "auto": "자동 잠금(의심 백업 {{backup}} 이전의 정상 백업)",
         "autoPlain": "자동 잠금(의심 백업 이전의 정상 백업)",
+        "autoIncident": "자동 잠금({{vm}} 랜섬웨어 인시던트 이전의 정상 백업)",
         "manual": "수동 잠금({{user}})",
         "manualPlain": "수동 잠금"
       },
@@ -5056,6 +5064,7 @@
       "backup_verify_failed": "백업 검증 실패",
       "backup_store_unavailable": "백업 저장소 연결 불가",
       "backup_suspicious": "의심 백업(랜섬웨어 징후)",
+      "ransomware_suspected": "랜섬웨어 의심 활동",
       "recovery_check_failed": "복구 테스트 실패",
       "recovery_proof_failed": "정기 복구 테스트 실패",
       "recovery_proof_overdue": "복구 확인 기한 초과",
@@ -5153,6 +5162,7 @@
       "backup_verify_failed": "백업 검증 실패",
       "backup_store_unavailable": "백업 저장소 연결 불가",
       "backup_suspicious": "의심 백업(랜섬웨어 징후)",
+      "ransomware_suspected": "랜섬웨어 의심 활동",
       "recovery_check_failed": "복구 테스트 실패",
       "recovery_proof_failed": "정기 복구 테스트 실패",
       "recovery_proof_overdue": "복구 확인 기한 초과",
@@ -7497,6 +7507,9 @@
     },
     "recoveryProofs": {
       "intro": "지정한 시각마다 백업을 격리된 네트워크에서 시작해 실제로 복구되는지 확인하고, 결과를 서명된 보고서로 남깁니다."
+    },
+    "ransomwareResponse": {
+      "intro": "VM의 디스크 쓰기와 미끼 파일을 감시해 랜섬웨어를 의심되는 즉시 알리고, 마지막 정상 백업을 잠그고, 선택한 VM을 자동으로 격리합니다."
     },
     "backupJobs": {
       "intro": "지정한 요일·시각에 선택한 VM을 자동으로 백업하고, 이 일정이 생성한 백업 중 보존 규칙(최근 n개·일별·주별·월별)에 해당하지 않는 백업을 삭제합니다. 시각은 이 브라우저의 시간대로 입력·표시되며(서버는 UTC로 저장), 노드마다 백업은 동시에 2개까지 실행됩니다.",

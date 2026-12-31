@@ -232,6 +232,9 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_recovery_proof() {
         require_feature(&state.cluster, orbivisor_types::node::RECOVERY_PROOF)?;
     }
+    if spec.condition.is_ransomware() {
+        require_feature(&state.cluster, orbivisor_types::node::RANSOMWARE_GUARD)?;
+    }
     if spec.condition.is_recovery_check() {
         require_feature(&state.cluster, orbivisor_types::node::RECOVERY_CHECK)?;
     }

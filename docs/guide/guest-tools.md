@@ -202,6 +202,10 @@ $D/pre-freeze/50-postgresql freeze; echo $?                                     
   보내는 것은 범위(보안만·모두)와 원본(게스트의 저장소·연결한 패치 디스크)뿐이고, 에이전트는 정해진 dnf·apt 명령만 셸 없이 돈다. 서명은 게스트에 이미 있는
   배포판 키로 확인한다. 막으려면 정책에 `deny = ["orbivisor-patch-apply"]`(확인도 막으려면 `orbivisor-patch-check`)를 적는다. 쓰는 법은
   [패치와 업그레이드](patching.md#os-보안-패치호스트와-게스트-계획-199-기능-os-patching).
+- **미끼 파일**(`orbivisor-canary`, 계획 203): [랜섬웨어 대응](backup.md#랜섬웨어-대응) 정책이 켜면 사용자 폴더(Linux `/home/*`·`/srv`, Windows 사용자의 문서와
+  바탕 화면, 32개까지)에 숨김 파일 `.!accounts.docx`·`.~records.xlsx`를 두고, 호스트가 물을 때마다(10초) 바뀌었는지 답한다. 파일의 첫 줄에 에이전트가
+  두었다고 적혀 있다. 이미 있는 파일은 덮어쓰지 않고, 정책을 끄면 내용이 그대로인 것만 지운다. 백업 프로그램이나 바이러스 검사가 읽는 것은 신호가 아니다. 막으려면
+  정책에 `deny = ["orbivisor-canary"]`를 적는다.
 - **NIC 주소 다시 올리기**(`orbivisor-net-apply`, 계획 128): 켜진 VM의 NIC 주소를 바꾼 뒤 웹의 "에이전트로 적용"·`orbivisorctl vm guest
   net-apply`가 부른다. 호스트가 보내는 것은 MAC·DHCP 여부·주소/접두사·게이트웨이·DNS뿐이고(IPAM이 정한 값, 사용자 글 없음), 에이전트는
   다시 검사한 뒤 **MAC으로만** 인터페이스를 찾아 셸 없이 정해진 프로그램을 돈다(단계마다 30초):

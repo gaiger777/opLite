@@ -131,8 +131,8 @@
           "detail": "Browse and download files in backups, and write them back to a VM."
         },
         "lock": {
-          "name": "Lock backups",
-          "detail": "Lock backups against deletion for a set time. Not even an administrator can unlock them."
+          "name": "Lock backups and respond to ransomware",
+          "detail": "Lock backups against deletion for a set time. Not even an administrator can unlock them. Contain and release the VMs of ransomware incidents, and close the incidents."
         }
       },
       "storage": {

@@ -74,6 +74,12 @@
       "PUT /recovery-proofs/{key}": "Change scheduled recovery check {{key}}",
       "DELETE /recovery-proofs/{key}": "Delete scheduled recovery check {{key}}",
       "POST /recovery-proofs/{key}/actions/run": "Run scheduled recovery check {{key}} now",
+      "POST /ransomware-policies": "Add a ransomware response policy",
+      "PUT /ransomware-policies/{key}": "Change ransomware response policy {{key}}",
+      "DELETE /ransomware-policies/{key}": "Delete ransomware response policy {{key}}",
+      "POST /ransomware-incidents/{key}/actions/contain": "Contain the VM of ransomware incident {{key}}",
+      "POST /ransomware-incidents/{key}/actions/release": "Release the VM of ransomware incident {{key}}",
+      "POST /ransomware-incidents/{key}/actions/close": "Close ransomware incident {{key}}",
       "POST /cluster-upgrades": "Start a cluster upgrade",
       "POST /cluster-upgrades/preview": "Preview a cluster upgrade plan",
       "DELETE /cluster-upgrades/{key}": "Delete cluster upgrade {{key}}",
@@ -471,6 +477,9 @@
       },
       "recovery-proof": {
         "report": "Created a report of scheduled recovery check {{key}}"
+      },
+      "ransomware": {
+        "contain": "VM of ransomware incident {{key}} contained automatically"
       },
       "alert-rule": {
         "fold": "Removed duplicate alert rule {{key}} — a default rule covers it"

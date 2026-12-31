@@ -23,6 +23,7 @@ export const DIAGRAM_IDS = [
   // 흐름 그림(계획 198): 자료는 `help/diagrams/flows.ts`
   "drReplication",
   "recoveryProof",
+  "ransomwareResponse",
   "migrateIn",
   "migrationSource",
   "vmExport",

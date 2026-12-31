@@ -34,6 +34,15 @@ export function autoSuspect(reason: string | undefined): string | undefined {
   return reason?.startsWith(AUTO) ? reason.slice(AUTO.length) : undefined;
 }
 
+const INCIDENT = "last clean backup before ransomware incident ";
+
+/** 자동 잠금을 부른 랜섬웨어 인시던트의 VM(계획 203, `last clean backup before ransomware incident <VM>-<시각>`) */
+export function autoIncident(reason: string | undefined): string | undefined {
+  return reason?.startsWith(INCIDENT)
+    ? reason.slice(INCIDENT.length).replace(/-\d+$/, "")
+    : undefined;
+}
+
 /** 오탐 표시가 없는 의심 판정 */
 export function isSuspicious(backup: Backup): boolean {
   const s = backup.status.suspicion;

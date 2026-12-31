@@ -48,6 +48,7 @@ mod patch;
 mod pdu;
 mod port_mirror;
 mod power;
+mod ransomware;
 mod recovery_check;
 mod recovery_proof;
 mod rehearse;

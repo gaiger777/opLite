@@ -34,9 +34,7 @@ use crate::auth::Principal;
 use crate::backups::now;
 use crate::cluster::require_feature;
 use crate::error::{ApiError, Json};
-use crate::resources::{
-    CreateRequest, List, UpdateRequest, check_name, if_match, lookup, visible,
-};
+use crate::resources::{CreateRequest, List, UpdateRequest, check_name, if_match, lookup, visible};
 use crate::state::AppState;
 
 pub use respond::{RansomwareResponder, RansomwareResponderConfig};
@@ -216,9 +214,7 @@ fn watched(
         name: vm.name.clone(),
         policy: policy.map(|p| p.name.clone()),
         gap,
-        writes: (record.as_ref())
-            .filter(|_| gap.is_none())
-            .map(|r| r.watch),
+        writes: (record.as_ref()).filter(|_| gap.is_none()).map(|r| r.watch),
         seen_at: record.as_ref().map(|r| r.at),
         decoys: record.and_then(|r| r.decoys),
     }
@@ -247,7 +243,9 @@ pub async fn list_ransomware_watch(
         records.extend(found.into_iter().map(|r| ((node, r.vm), r)));
     }
     let of = |vm: &Vm| records.get(&(vm.status.node?, vm.id)).cloned();
-    let items = vms.iter().map(|vm| watched(vm, &policies, of(vm), &answered));
+    let items = vms
+        .iter()
+        .map(|vm| watched(vm, &policies, of(vm), &answered));
     Ok(Json(items.collect()))
 }
 
@@ -411,8 +409,8 @@ pub async fn close_ransomware_incident(
     if req.false_alarm {
         let name = respond::snapshot_name(&incident);
         let (_, snapshots) = state.cluster.list::<SnapshotSpec>()?;
-        let made = (snapshots.iter())
-            .find(|s| s.spec.vm == incident.spec.vm && s.spec.name == name);
+        let made =
+            (snapshots.iter()).find(|s| s.spec.vm == incident.spec.vm && s.spec.name == name);
         if let Some(s) = made
             && let Err(e) =
                 crate::schedule::delete_later(&state.cluster, s.id, FALSE_ALARM_SNAPSHOT_SECS).await

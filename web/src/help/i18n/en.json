@@ -748,6 +748,23 @@
         "reportSub": "every result is kept",
         "note": "Production VMs and networks are not affected."
       },
+      "ransomwareResponse": {
+        "alt": "Ransomware response diagram: disk writes and decoy files of a VM are watched. When they look suspicious an incident is opened, the last clean backup is locked and the VM is contained, and an administrator restores a checked restore point.",
+        "writes": "Disk writes",
+        "writesSub": "checked every minute",
+        "decoys": "Decoy files",
+        "decoysSub": "watched for changes",
+        "suspected": "if suspicious",
+        "incident": "Incident",
+        "incidentSub": "alert and timeline",
+        "lock": "Clean backup locked",
+        "lockSub": "from before the activity",
+        "isolate": "VM contained",
+        "isolateSub": "if you chose it",
+        "restore": "Check and restore",
+        "restoreSub": "by an administrator",
+        "note": "VMs are contained automatically only if the policy says so."
+      },
       "drReplication": {
         "alt": "Continuous replication: changed data of the production VM is sent to this cluster at each interval as recovery points, which are used for tests and failovers.",
         "vm": "Production VM",
@@ -1097,6 +1114,17 @@
         "diagram": "recoveryProof",
         "caution": "A cluster administrator can create new reports, so the signature reveals changes by anyone else and later changes to single reports. Store audit reports outside the cluster as they are created. Deleting a schedule deletes its reports.",
         "view": "Confirmed VMs: VMs whose recovery was confirmed within the limit.\nOverdue: VMs not confirmed within the limit. Select a name to see the reason for each VM."
+      }
+    },
+    "ransomwareResponse": {
+      "page": {
+        "what": "Ransomware encrypts files inside the guest, so when antivirus software misses it you may not notice until the next backup. Ransomware response checks disk writes from outside the VM every minute, watches decoy files placed in the guest, and responds as soon as encryption begins.",
+        "when": "Use it when encryption of a VM would stop your work: file servers, databases, Windows VMs that allow remote access. A safe start is one policy for all VMs without automatic containment. Turn containment on once you have seen that there are no false alarms.",
+        "how": "Suspected: the VM rewrites far more data than usual and most of it does not compress. Encrypted data does not compress.\nAttack: decoy files were changed, or the guest agent was stopped during suspicious writes.\nResponse: the cluster sends an alert and locks the last clean backup from before the activity. If the policy says so, it also creates a protective snapshot and contains the VM.\nIncident: until you close it, retention rules do not delete the restore points of that VM, and only points from before the activity are recommended.",
+        "example": "A file server that usually writes 50 MiB per minute suddenly writes 2 GiB per minute and 97% of it does not compress: that is suspected. When a decoy file is then changed it becomes an attack, and with automatic containment the network is disconnected within seconds.",
+        "diagram": "ransomwareResponse",
+        "caution": "This does not replace antivirus or guest security software. Slow encryption, and VMs that usually write data that does not compress, may escape the disk write check, so use decoy files as well. Automatic containment interrupts the service even when it is a false alarm.",
+        "view": "Incidents: VMs with suspicious activity. Select a name to see the reason, what the cluster did, and the recovery steps.\nVM watch status: VMs that cannot be watched, why, and what to do.\nPolicies: which VMs are protected and what the cluster does."
       }
     },
     "backupStores": {

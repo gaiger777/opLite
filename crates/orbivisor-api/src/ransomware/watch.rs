@@ -459,7 +459,9 @@ impl Watch {
             let watched = vms.entry(vm.id).or_default();
             watched.at = now;
             let signal = watched.guard.observe(minute, look.tolerated);
-            if signal.is_none() && !watched.guard.is_alert() {
+            // 의심되는 쓰기가 이어지는 동안에는 그 앞의 상태를 남긴다(처음 보는 VM이면 지금 것부터).
+            let calm = signal.is_none() && !watched.guard.is_alert();
+            if calm || watched.agent_open.is_none() {
                 watched.agent_open = open;
             }
             let stopped = watched.agent_open == Some(true) && open == Some(false);

@@ -12,6 +12,7 @@ import type { Backup } from "@/api/types";
 import {
   aboutYears,
   activeLock,
+  autoIncident,
   autoSuspect,
   type BackupLock,
   dateInput,
@@ -62,6 +63,10 @@ export function useLockWhy() {
       });
     }
     if (lock.source === "auto") {
+      const incident = autoIncident(lock.reason);
+      if (incident) {
+        return t("backups.lock.why.autoIncident", { vm: incident });
+      }
       const suspect = autoSuspect(lock.reason);
       return suspect
         ? t("backups.lock.why.auto", { backup: suspect })

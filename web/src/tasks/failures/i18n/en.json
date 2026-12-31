@@ -339,6 +339,10 @@
       "cause": "A store backup changed far more than usual and its new data does not compress (possible ransomware in the guest).",
       "fix": "Check the VM and decide whether to restore its last clean backup (locked automatically). If it is a false positive, dismiss it on the backup's page."
     },
+    "ransomware_suspected": {
+      "cause": "The disk writes of a VM look like encryption, or its decoy files were changed. Ransomware may be running inside the guest.",
+      "fix": "Open the incident in Backups › Ransomware response and read the reason. If this is not normal work, contain the VM. Check a backup from before the activity on an isolated network, restore it, and close the incident; the alert then clears."
+    },
     "recovery_check_failed": {
       "cause": "A recovery check failed: no candidate backup booted on the isolated networks.",
       "fix": "Open the check in Backups › Recovery checks and read each attempt's reason. Check older backups, or fix the backups of the VM. Deleting the check clears the alert."

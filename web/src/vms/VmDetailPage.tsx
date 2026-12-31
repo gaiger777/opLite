@@ -35,6 +35,7 @@ import {
   REMOTE_VM_TABS,
   VM_TABS,
 } from "@/vms/detail/tabs";
+import { VmRansomwareNotice } from "@/ransomware/VmNotice";
 import { VmHeader } from "@/vms/detail/VmHeader";
 import { VmGuestCard, VmGuestTab } from "@/vms/VmGuest";
 import { VmLogs } from "@/vms/VmLogs";
@@ -110,6 +111,7 @@ export function VmDetailPage() {
     // 다른 VM으로 가면(뒤로 가기·팔레트) 탭 안의 상태 — 열린 서랍의 값, 콘솔 미리 보기, 고른 ISO — 를 버리고 새로 그린다
     <div key={vm.id} className="flex flex-col gap-4">
       <VmHeader vm={vm} onRaw={() => set(RAW_PARAM, "1")} />
+      <VmRansomwareNotice vm={vm} />
       {vm.status.live_restore && <LiveRestoreStrip vm={vm} />}
       <Tabs value={tab} onValueChange={(value) => set("tab", value)}>
         {/* 휴대폰에서는 앞의 탭 5개까지 + "더 보기"(탭 줄을 옆으로 밀지 않는다 — 계획 85-8) */}

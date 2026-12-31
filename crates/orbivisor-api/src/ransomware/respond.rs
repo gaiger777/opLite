@@ -140,7 +140,11 @@ async fn advance(
         // 앞 사건에서 막은 것도 세도록 다시 읽는다.
         let (_, all) = cluster.list::<RansomwareIncidentSpec>()?;
         let contained = contained_recently(&all, incident.spec.policy, now);
-        let next = respond(&incident.status, policy.as_ref().map(|p| &p.spec), contained);
+        let next = respond(
+            &incident.status,
+            policy.as_ref().map(|p| &p.spec),
+            contained,
+        );
         let Some(next) = next else {
             return Ok(());
         };

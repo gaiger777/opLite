@@ -7458,6 +7458,141 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ransomware-incidents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_ransomware_incidents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ransomware-incidents/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_ransomware_incident"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ransomware-incidents/{key}/actions/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 사건을 닫는다. 막은 것이 풀리고, 붙잡던 복구 지점이 다시 보존 규칙을 따른다. 백업의 자동 잠금은 끝날 때까지 남는다. */
+        post: operations["close_ransomware_incident"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ransomware-incidents/{key}/actions/contain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 사건의 VM을 막는다. 확인을 기다리던 것을 승인하거나, 정책이 막지 않은 VM을 손으로 막거나, 막은 것을 바꾼다. 둘 다 거짓이면 400. */
+        post: operations["contain_ransomware_incident"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ransomware-incidents/{key}/actions/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 막은 VM을 풀거나, 확인을 기다리는 것을 막지 않기로 한다. 이 사건은 다시 스스로 막지 않는다. 막은 것이 없으면 409 `not_contained`. */
+        post: operations["release_ransomware_incident"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ransomware-policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 이름 차례. VM 하나에 여럿이 맞으면 켜진 것 가운데 첫째가 지킨다. */
+        get: operations["list_ransomware_policies"];
+        put?: never;
+        post: operations["create_ransomware_policy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ransomware-policies/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_ransomware_policy"];
+        /** 스펙 전체를 바꾼다. 이미 막은 VM은 그대로다. 사건에서 풀거나 닫는다. */
+        put: operations["update_ransomware_policy"];
+        post?: never;
+        /** 정책을 지운다. 그 정책이 연 사건과 막은 VM은 남는다. */
+        delete: operations["delete_ransomware_policy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ransomware-watch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 볼 수 있는 VM마다 지켜보는 상태(이름 차례). 노드들에 그때 묻는다. */
+        get: operations["list_ransomware_watch"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/realms": {
         parameters: {
             query?: never;
@@ -12581,6 +12716,9 @@ export interface components {
             kind: "recovery_proof_overdue";
         } | {
             /** @enum {string} */
+            kind: "ransomware_suspected";
+        } | {
+            /** @enum {string} */
             kind: "node_unstable";
         } | {
             /**
@@ -14394,6 +14532,13 @@ export interface components {
             /** @description 믿는 CA들의 지문 */
             trusted: string[];
         };
+        /** @description 미끼 파일에서 본 것(게스트가 알린 값이라 자르고 센다) */
+        CanarySignal: {
+            /** @description 내용이 바뀐 미끼 */
+            changed?: string[];
+            /** @description 사라지거나 이름이 바뀐 미끼 */
+            missing?: string[];
+        };
         /** @description 라이브 복원 취소 본문 */
         CancelLiveRestoreRequest: {
             /** @description 게스트가 라이브 복원 뒤 쓴 것을 버린다는 확인(참이어야 한다) */
@@ -15568,6 +15713,21 @@ export interface components {
              */
             vcpus?: number;
         };
+        /** @description `POST /ransomware-incidents/{key}/actions/close` 본문 */
+        CloseRansomwareIncident: {
+            /** @description 오탐. 이 VM의 같은 양의 쓰기를 30일 동안 봐주고, 보호 스냅샷은 하루 뒤에 지운다. */
+            false_alarm: boolean;
+            /** @description 500자까지 */
+            note?: string;
+        };
+        Closed: {
+            /** Format: int64 */
+            at: number;
+            by: string;
+            /** @description 오탐. 이 VM의 같은 양의 쓰기를 30일 동안 봐준다. */
+            false_alarm: boolean;
+            note?: string;
+        };
         /** @description VM의 cloud-init 설정. 비어 있는 칸은 cloud-init·배포판 기본을 따른다. */
         CloudInit: {
             dns?: components["schemas"]["CloudInitDns"];
@@ -15848,6 +16008,15 @@ export interface components {
          * @enum {string}
          */
         ConsoleState: "on" | "off";
+        /** @description `POST /ransomware-incidents/{key}/actions/contain` 본문 */
+        ContainRansomware: {
+            /** @description 모든 NIC의 링크를 내린다. */
+            isolate?: boolean;
+            /** @description 디스크 쓰기를 초당 1 MiB로 늦춘다. */
+            limit_writes?: boolean;
+        };
+        /** @enum {string} */
+        ContainState: "held" | "on" | "released";
         /** @description `POST /containers` */
         ContainerCreateRequest: {
             /** @description 루트에 한 번 적는 값: `hostname`(없으면 이름), root의 `password`와 `ssh_keys`, `networks`, `dns`. 다른 칸은 400이다. */
@@ -15901,6 +16070,23 @@ export interface components {
             isolation?: components["schemas"]["ContainerIsolation"];
             /** @description 컨테이너 안에서 컨테이너를 돌린다(`/proc` 가리기를 푼다). 기본 거짓이면 쓰지 않는다. */
             nesting?: boolean;
+        };
+        /** @description VM 막기. 노드는 `state`가 `on`인 사건의 VM을 켤 때도 옮겨 받을 때도 이대로 맞춘다. */
+        Containment: {
+            /**
+             * Format: int64
+             * @description 노드가 실제로 막은 시각. `on`인데 없으면 아직이다.
+             */
+            applied_at?: number;
+            /** Format: int64 */
+            at: number;
+            /** @description 노드가 막지 못한 까닭 */
+            error?: string;
+            /** @description NIC의 링크를 내림 */
+            isolate: boolean;
+            /** @description 디스크 쓰기를 늦춤 */
+            limit_writes: boolean;
+            state: components["schemas"]["ContainState"];
         };
         ContentsResponse: {
             /** @description 바로 아래 하위 폴더(볼 수 있는 것, 이름순). 첫 페이지(`after` 없음)에만 있다. */
@@ -16765,6 +16951,40 @@ export interface components {
                 vni?: number;
             };
         };
+        CreateRequest_RansomwarePolicySpec: {
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /** @description 정책(Raft 리소스, 폴더 없음). 만들고 고치기는 루트 `cluster.admin`이다. VM 하나에 여럿이 맞으면 이름순 첫째다. */
+            spec: {
+                /** @description 게스트에 미끼 파일을 두고 지켜본다(Orbivisor 게스트 에이전트가 있는 VM). */
+                canary?: boolean;
+                /**
+                 * @description `isolate`·`limit_writes`를 언제 하나
+                 * @default attack
+                 */
+                contain_at: components["schemas"]["ThreatLevel"];
+                /** @default true */
+                enabled: boolean;
+                /** @description 모든 NIC의 링크를 내린다. */
+                isolate?: boolean;
+                /** @description 디스크 쓰기를 초당 1 MiB로 늦춘다. */
+                limit_writes?: boolean;
+                /**
+                 * Format: int32
+                 * @description 한 시간에 막는 VM 수(1~100). 넘으면 막지 않고 사람의 확인을 기다린다.
+                 * @default 3
+                 */
+                max_contained: number;
+                /**
+                 * @description 의심되면 보호 스냅샷을 하나 만든다.
+                 * @default true
+                 */
+                snapshot: boolean;
+                vms: components["schemas"]["VmSelector"];
+            };
+        };
         CreateRequest_RecoveryPlanSpec: {
             labels?: {
                 [key: string]: string;
@@ -17441,6 +17661,17 @@ export interface components {
          * @enum {string}
          */
         Decision: "retry" | "skip";
+        /** @description 게스트의 미끼 파일 상태 */
+        DecoyWatch: {
+            /** Format: int32 */
+            files: number;
+            /** @enum {string} */
+            state: "placed";
+        } | {
+            reason: string;
+            /** @enum {string} */
+            state: "unavailable";
+        };
         /** @description 노드 내장 DHCP의 상태(`NodeStatus.dhcp`, 계획 107 §5.3) */
         DhcpStatus: {
             /** @description 소켓을 열지 못한 tap마다 `<tap>: <까닭>`. 없으면 쓰지 않는다. */
@@ -18612,24 +18843,12 @@ export interface components {
             /** @description 데이터스토어 안의 `.vmx` 경로(`web01/web01.vmx`) */
             vmx: string;
         };
-        /** @description 근거 흐름 한 줄 */
+        /** @description 노드가 본 신호 */
         Evidence: {
-            /** Format: int64 */
-            count: number;
-            /** Format: int64 */
-            first_ms: number;
-            /** Format: int64 */
-            last_ms: number;
-            /** Format: int32 */
-            nic: number;
-            peer?: string;
-            peer_ref?: components["schemas"]["PeerRef"];
-            /** Format: int32 */
-            port: number;
-            /** Format: int32 */
-            proto: number;
-            /** Format: uuid */
-            vm: string;
+            /** @description 의심되는 쓰기 가운데 게스트 에이전트가 포트를 닫음(늦은 답은 부하일 수 있어 치지 않는다) */
+            agent_stopped?: boolean;
+            canary?: components["schemas"]["CanarySignal"];
+            writes?: components["schemas"]["WriteSignal"];
         };
         /** @description EVPN 영역이 물리망과 이야기하는 방법 */
         EvpnFabric: {
@@ -22306,6 +22525,16 @@ export interface components {
             /** @description ESXi·vCenter 데이터스토어의 VM. 비밀번호는 여기에 없다(받은 노드의 메모리에만 둔다). */
             esxi: components["schemas"]["EsxiSource"];
         };
+        IncidentEvent: {
+            /** Format: int64 */
+            at: number;
+            /** @description 한 사람. 클러스터가 했으면 없다. */
+            by?: string;
+            detail: string;
+            kind: components["schemas"]["IncidentEventKind"];
+        };
+        /** @enum {string} */
+        IncidentEventKind: "opened" | "raised" | "locked" | "snapshot" | "held" | "contained" | "released" | "closed";
         /** @description 예약한 디스크 하나 */
         IncomingDisk: {
             mode: components["schemas"]["FleetDiskMode"];
@@ -23023,7 +23252,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "vm-replica" | "recovery-proof" | "recovery-report" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "port-mirror" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup" | "update-bundle" | "user-prefs" | "ca-request" | "tls-certificate" | "scim-group" | "shared-folder" | "s3-bucket";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "vm-replica" | "recovery-proof" | "recovery-report" | "ransomware-policy" | "ransomware-incident" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "port-mirror" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup" | "update-bundle" | "user-prefs" | "ca-request" | "tls-certificate" | "scim-group" | "shared-folder" | "s3-bucket";
         /** @description KMIP 서버 연결 */
         KmipConfig: {
             /** @description `host:port`(앞부터 차례로 시도) */
@@ -25732,6 +25961,112 @@ export interface components {
                      * @description soft 규칙의 벌점 1~100. 없으면 50.
                      */
                     weight?: number;
+                };
+                status: Record<string, never>;
+            }[];
+            /** Format: int64 */
+            revision: number;
+        };
+        /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
+        List_Resource_RansomwareIncidentSpec_RansomwareIncidentStatus: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                name: string;
+                /**
+                 * Format: int64
+                 * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+                 */
+                revision: number;
+                /** @description VM 하나의 사건. VM마다 열린 것은 하나다. */
+                spec: {
+                    /**
+                     * Format: int64
+                     * @description 연 시각(유닉스 초)
+                     */
+                    opened_at: number;
+                    /**
+                     * Format: uuid
+                     * @description 연 정책
+                     */
+                    policy: string;
+                    policy_name: string;
+                    /**
+                     * Format: int64
+                     * @description 의심되는 일이 시작된 시각(유닉스 초)
+                     */
+                    since: number;
+                    /** Format: uuid */
+                    vm: string;
+                    vm_name: string;
+                };
+                status: {
+                    closed?: components["schemas"]["Closed"];
+                    containment?: components["schemas"]["Containment"];
+                    /** @description 시간 순서의 기록(가장 오래된 것부터 100개까지) */
+                    events?: components["schemas"]["IncidentEvent"][];
+                    /** @default {} */
+                    evidence: components["schemas"]["Evidence"];
+                    /** @default suspected */
+                    level: components["schemas"]["ThreatLevel"];
+                    /** @description 마지막 깨끗한 백업 잠그기 */
+                    lock?: components["schemas"]["Taken"];
+                    /**
+                     * @description 까닭(영어 한 줄)
+                     * @default
+                     */
+                    reason: string;
+                    /** @description 보호 스냅샷 */
+                    snapshot?: components["schemas"]["Taken"];
+                };
+            }[];
+            /** Format: int64 */
+            revision: number;
+        };
+        /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
+        List_Resource_RansomwarePolicySpec_RansomwarePolicyStatus: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                name: string;
+                /**
+                 * Format: int64
+                 * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+                 */
+                revision: number;
+                /** @description 정책(Raft 리소스, 폴더 없음). 만들고 고치기는 루트 `cluster.admin`이다. VM 하나에 여럿이 맞으면 이름순 첫째다. */
+                spec: {
+                    /** @description 게스트에 미끼 파일을 두고 지켜본다(Orbivisor 게스트 에이전트가 있는 VM). */
+                    canary?: boolean;
+                    /**
+                     * @description `isolate`·`limit_writes`를 언제 하나
+                     * @default attack
+                     */
+                    contain_at: components["schemas"]["ThreatLevel"];
+                    /** @default true */
+                    enabled: boolean;
+                    /** @description 모든 NIC의 링크를 내린다. */
+                    isolate?: boolean;
+                    /** @description 디스크 쓰기를 초당 1 MiB로 늦춘다. */
+                    limit_writes?: boolean;
+                    /**
+                     * Format: int32
+                     * @description 한 시간에 막는 VM 수(1~100). 넘으면 막지 않고 사람의 확인을 기다린다.
+                     * @default 3
+                     */
+                    max_contained: number;
+                    /**
+                     * @description 의심되면 보호 스냅샷을 하나 만든다.
+                     * @default true
+                     */
+                    snapshot: boolean;
+                    vms: components["schemas"]["VmSelector"];
                 };
                 status: Record<string, never>;
             }[];
@@ -32906,6 +33241,76 @@ export interface components {
          * @enum {string}
          */
         RailState: "up" | "degraded" | "down" | "absent" | "unknown";
+        /** @description VM 하나의 사건. VM마다 열린 것은 하나다. */
+        RansomwareIncidentSpec: {
+            /**
+             * Format: int64
+             * @description 연 시각(유닉스 초)
+             */
+            opened_at: number;
+            /**
+             * Format: uuid
+             * @description 연 정책
+             */
+            policy: string;
+            policy_name: string;
+            /**
+             * Format: int64
+             * @description 의심되는 일이 시작된 시각(유닉스 초)
+             */
+            since: number;
+            /** Format: uuid */
+            vm: string;
+            vm_name: string;
+        };
+        RansomwareIncidentStatus: {
+            closed?: components["schemas"]["Closed"];
+            containment?: components["schemas"]["Containment"];
+            /** @description 시간 순서의 기록(가장 오래된 것부터 100개까지) */
+            events?: components["schemas"]["IncidentEvent"][];
+            /** @default {} */
+            evidence: components["schemas"]["Evidence"];
+            /** @default suspected */
+            level: components["schemas"]["ThreatLevel"];
+            /** @description 마지막 깨끗한 백업 잠그기 */
+            lock?: components["schemas"]["Taken"];
+            /**
+             * @description 까닭(영어 한 줄)
+             * @default
+             */
+            reason: string;
+            /** @description 보호 스냅샷 */
+            snapshot?: components["schemas"]["Taken"];
+        };
+        /** @description 정책(Raft 리소스, 폴더 없음). 만들고 고치기는 루트 `cluster.admin`이다. VM 하나에 여럿이 맞으면 이름순 첫째다. */
+        RansomwarePolicySpec: {
+            /** @description 게스트에 미끼 파일을 두고 지켜본다(Orbivisor 게스트 에이전트가 있는 VM). */
+            canary?: boolean;
+            /**
+             * @description `isolate`·`limit_writes`를 언제 하나
+             * @default attack
+             */
+            contain_at: components["schemas"]["ThreatLevel"];
+            /** @default true */
+            enabled: boolean;
+            /** @description 모든 NIC의 링크를 내린다. */
+            isolate?: boolean;
+            /** @description 디스크 쓰기를 초당 1 MiB로 늦춘다. */
+            limit_writes?: boolean;
+            /**
+             * Format: int32
+             * @description 한 시간에 막는 VM 수(1~100). 넘으면 막지 않고 사람의 확인을 기다린다.
+             * @default 3
+             */
+            max_contained: number;
+            /**
+             * @description 의심되면 보호 스냅샷을 하나 만든다.
+             * @default true
+             */
+            snapshot: boolean;
+            vms: components["schemas"]["VmSelector"];
+        };
+        RansomwarePolicyStatus: Record<string, never>;
         /**
          * @description 예측의 할당 기준 비율이 어디서 왔나(계획 86)
          * @enum {string}
@@ -35991,6 +36396,104 @@ export interface components {
             status: Record<string, never>;
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
+        Resource_RansomwareIncidentSpec_RansomwareIncidentStatus: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int64
+             * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+             */
+            revision: number;
+            /** @description VM 하나의 사건. VM마다 열린 것은 하나다. */
+            spec: {
+                /**
+                 * Format: int64
+                 * @description 연 시각(유닉스 초)
+                 */
+                opened_at: number;
+                /**
+                 * Format: uuid
+                 * @description 연 정책
+                 */
+                policy: string;
+                policy_name: string;
+                /**
+                 * Format: int64
+                 * @description 의심되는 일이 시작된 시각(유닉스 초)
+                 */
+                since: number;
+                /** Format: uuid */
+                vm: string;
+                vm_name: string;
+            };
+            status: {
+                closed?: components["schemas"]["Closed"];
+                containment?: components["schemas"]["Containment"];
+                /** @description 시간 순서의 기록(가장 오래된 것부터 100개까지) */
+                events?: components["schemas"]["IncidentEvent"][];
+                /** @default {} */
+                evidence: components["schemas"]["Evidence"];
+                /** @default suspected */
+                level: components["schemas"]["ThreatLevel"];
+                /** @description 마지막 깨끗한 백업 잠그기 */
+                lock?: components["schemas"]["Taken"];
+                /**
+                 * @description 까닭(영어 한 줄)
+                 * @default
+                 */
+                reason: string;
+                /** @description 보호 스냅샷 */
+                snapshot?: components["schemas"]["Taken"];
+            };
+        };
+        /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
+        Resource_RansomwarePolicySpec_RansomwarePolicyStatus: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int64
+             * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+             */
+            revision: number;
+            /** @description 정책(Raft 리소스, 폴더 없음). 만들고 고치기는 루트 `cluster.admin`이다. VM 하나에 여럿이 맞으면 이름순 첫째다. */
+            spec: {
+                /** @description 게스트에 미끼 파일을 두고 지켜본다(Orbivisor 게스트 에이전트가 있는 VM). */
+                canary?: boolean;
+                /**
+                 * @description `isolate`·`limit_writes`를 언제 하나
+                 * @default attack
+                 */
+                contain_at: components["schemas"]["ThreatLevel"];
+                /** @default true */
+                enabled: boolean;
+                /** @description 모든 NIC의 링크를 내린다. */
+                isolate?: boolean;
+                /** @description 디스크 쓰기를 초당 1 MiB로 늦춘다. */
+                limit_writes?: boolean;
+                /**
+                 * Format: int32
+                 * @description 한 시간에 막는 VM 수(1~100). 넘으면 막지 않고 사람의 확인을 기다린다.
+                 * @default 3
+                 */
+                max_contained: number;
+                /**
+                 * @description 의심되면 보호 스냅샷을 하나 만든다.
+                 * @default true
+                 */
+                snapshot: boolean;
+                vms: components["schemas"]["VmSelector"];
+            };
+            status: Record<string, never>;
+        };
+        /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
         Resource_RecoveryCheckSpec_RecoveryCheckStatus: {
             /** Format: uuid */
             id: string;
@@ -38783,6 +39286,11 @@ export interface components {
         SessionOpened: {
             /** @description 데이터 평면의 주소(`https://<세션 노드>/api/v1/backup-data/<id>`) */
             data_url: string;
+            /**
+             * Format: int64
+             * @description 이 VM에 열린 랜섬웨어 사건이 있으면(계획 203), 이 시각(유닉스 초) 뒤의 복구 지점은 믿지 않는다.
+             */
+            distrust_after?: number;
             /** Format: uuid */
             id: string;
             /** Format: int32 */
@@ -41129,6 +41637,16 @@ export interface components {
             /** @description 주인의 하트비트가 24시간 안이어도 넘겨받는다(옛 주인이 아직 살아 있으면 두 클러스터가 서로의 백업을 지울 수 있다). */
             force?: boolean;
         };
+        /** @description 한 대응과 그 결과 */
+        Taken: {
+            /** Format: int64 */
+            at: number;
+            /** @description 만들거나 잠근 것의 이름, 또는 하지 못한 까닭 */
+            detail: string;
+            result: components["schemas"]["TakenResult"];
+        };
+        /** @enum {string} */
+        TakenResult: "done" | "skipped" | "failed";
         /** @description 보내는 방법 */
         TargetConfig: (components["schemas"]["SmtpTarget"] & {
             /** @enum {string} */
@@ -42074,6 +42592,11 @@ export interface components {
          */
         ThreadPolicy: "prefer" | "isolate" | "require";
         /**
+         * @description 얼마나 확실한가
+         * @enum {string}
+         */
+        ThreatLevel: "suspected" | "attack";
+        /**
          * @description 기록 층. 칸 `b = floor(t / step)`(유닉스 기준)라서 모든 노드의 칸 경계가 같다.
          * @enum {string}
          */
@@ -43016,6 +43539,43 @@ export interface components {
                  * @description 노드 사이로 복사본을 나르는 VXLAN의 식별자. 서버가 정한다(요청의 값은 버린다).
                  */
                 vni?: number;
+            };
+        };
+        UpdateRequest_RansomwarePolicySpec: {
+            /**
+             * @description 바꾼 뒤의 레이블 전체. 없거나 `null`이면 레이블이 없다(GET은 빈 레이블을 빼므로 읽어 다시 쓰는 클라이언트가
+             *     `null`을 보낼 수 있다).
+             */
+            labels?: {
+                [key: string]: string;
+            };
+            /** @description 정책(Raft 리소스, 폴더 없음). 만들고 고치기는 루트 `cluster.admin`이다. VM 하나에 여럿이 맞으면 이름순 첫째다. */
+            spec: {
+                /** @description 게스트에 미끼 파일을 두고 지켜본다(Orbivisor 게스트 에이전트가 있는 VM). */
+                canary?: boolean;
+                /**
+                 * @description `isolate`·`limit_writes`를 언제 하나
+                 * @default attack
+                 */
+                contain_at: components["schemas"]["ThreatLevel"];
+                /** @default true */
+                enabled: boolean;
+                /** @description 모든 NIC의 링크를 내린다. */
+                isolate?: boolean;
+                /** @description 디스크 쓰기를 초당 1 MiB로 늦춘다. */
+                limit_writes?: boolean;
+                /**
+                 * Format: int32
+                 * @description 한 시간에 막는 VM 수(1~100). 넘으면 막지 않고 사람의 확인을 기다린다.
+                 * @default 3
+                 */
+                max_contained: number;
+                /**
+                 * @description 의심되면 보호 스냅샷을 하나 만든다.
+                 * @default true
+                 */
+                snapshot: boolean;
+                vms: components["schemas"]["VmSelector"];
             };
         };
         UpdateRequest_RecoveryPlanSpec: {
@@ -45856,6 +46416,27 @@ export interface components {
              */
             secs: number;
         };
+        /** @enum {string} */
+        WatchGap: "no-policy" | "container" | "fault-tolerant" | "not-running" | "starting" | "node-unreachable";
+        /** @description VM 하나를 지금 어떻게 지켜보는가 */
+        WatchedVm: {
+            /** @description 미끼 파일. 정책이 쓰지 않으면 없다. */
+            decoys?: components["schemas"]["DecoyWatch"];
+            /** @description 지켜보지 않는 까닭. 지켜보고 있으면 없다. */
+            gap?: components["schemas"]["WatchGap"];
+            name: string;
+            /** @description 이 VM을 지키는 정책 */
+            policy?: string;
+            /**
+             * Format: int64
+             * @description 마지막으로 본 시각(유닉스 초)
+             */
+            seen_at?: number;
+            /** Format: uuid */
+            vm: string;
+            /** @description 디스크 쓰기의 판정 */
+            writes?: components["schemas"]["WriteWatch"];
+        };
         /** @description wdmd(sanlock의 watchdog 데몬)의 시간(`wdmd_status`, 계획 109) */
         WdmdTimes: {
             /**
@@ -46104,6 +46685,46 @@ export interface components {
             nonce: string;
             /** @description 감싼 묶음(JSON)과 태그(base64) */
             sealed: string;
+        };
+        /** @description 암호화처럼 보인 쓰기 */
+        WriteSignal: {
+            /**
+             * Format: int32
+             * @description 새로 쓴 조각 가운데 눌리지 않는 몫(%)
+             */
+            incompressible: number;
+            /** Format: int64 */
+            read_bytes: number;
+            /**
+             * Format: int64
+             * @description 평소 1분에 쓰는 바이트(95번째 백분위)
+             */
+            usual_bytes: number;
+            /**
+             * Format: int32
+             * @description 평소의 눌리지 않는 몫(%). 많이 쓴 적이 드물면 없다.
+             */
+            usual_incompressible?: number;
+            /**
+             * Format: int64
+             * @description 1분에 쓴 바이트(이어진 분들의 평균)
+             */
+            written_bytes: number;
+        };
+        /** @description 이 VM을 지금 판정할 수 있는가 */
+        WriteWatch: {
+            /** Format: int32 */
+            minutes: number;
+            /** @enum {string} */
+            state: "learning";
+        } | {
+            /** @enum {string} */
+            state: "watching";
+        } | {
+            /** Format: int32 */
+            incompressible: number;
+            /** @enum {string} */
+            state: "not-assessed";
         };
         /** @description Xid 하나의 누적(계획 94-6) */
         XidCount: {
@@ -61770,6 +62391,346 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PrincipalList"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_ransomware_incidents: {
+        parameters: {
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_Resource_RansomwareIncidentSpec_RansomwareIncidentStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_ransomware_incident: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_RansomwareIncidentSpec_RansomwareIncidentStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    close_ransomware_incident: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloseRansomwareIncident"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_RansomwareIncidentSpec_RansomwareIncidentStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    contain_ransomware_incident: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContainRansomware"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_RansomwareIncidentSpec_RansomwareIncidentStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    release_ransomware_incident: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_RansomwareIncidentSpec_RansomwareIncidentStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_ransomware_policies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_Resource_RansomwarePolicySpec_RansomwarePolicyStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_ransomware_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRequest_RansomwarePolicySpec"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_RansomwarePolicySpec_RansomwarePolicyStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_ransomware_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_RansomwarePolicySpec_RansomwarePolicyStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_ransomware_policy: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRequest_RansomwarePolicySpec"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_RansomwarePolicySpec_RansomwarePolicyStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_ransomware_policy: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_ransomware_watch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchedVm"][];
                 };
             };
             "4XX": {

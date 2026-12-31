@@ -378,7 +378,7 @@ fn leader_leaf(
         bgp_findings, bucket_full_findings, bucket_key_findings, ceph_fs_findings, dhcp_findings,
         drift_findings, evpn_findings, fc_port_findings, ft_findings, joined_findings,
         key_provider_findings, lock_host_findings, lockdown_findings, mirror_findings,
-        os_patch_findings, path_down_findings, proof_findings, realm_findings,
+        os_patch_findings, path_down_findings, proof_findings, ransomware_findings, realm_findings,
         recovery_check_findings, remote_token_findings, renew_findings, replica_findings,
         reuse_findings, rpo_findings, s3_findings, secrets_locked_findings, share_failed_findings,
         share_full_findings, source_returned, store_findings, suspicion_findings, token_findings,
@@ -399,6 +399,11 @@ fn leader_leaf(
         AlertCondition::RecoveryCheckFailed => from_bools(recovery_check_findings(w.cluster)?),
         AlertCondition::RecoveryProofFailed | AlertCondition::RecoveryProofOverdue => {
             from_bools(proof_findings(w.cluster, c, crate::auth::unix_now())?)
+        }
+        AlertCondition::RansomwareSuspected => {
+            let mut f = ransomware_findings(w.cluster)?;
+            f.retain(|(vm, _, _)| spec.applies_to_vm(&vm.name));
+            from_bools(f)
         }
         AlertCondition::BackupStoreUnavailable => from_bools(store_findings(w.cluster, w.nodes)?),
         AlertCondition::CertificateRenewFailed { failures } => {

@@ -1,5 +1,8 @@
 use serde_json::json;
 
+use crate::dr::DR_TEST_LABEL;
+use crate::recovery_check::RECOVERY_CHECK_LABEL;
+
 use super::writes::{Baseline, LEARN_MINUTES, Minute, WriteGuard, WriteWatch};
 use super::*;
 

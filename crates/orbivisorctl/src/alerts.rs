@@ -407,7 +407,7 @@ struct ConditionArgs {
     /// os_security_updates(설치하지 않은 심각·중요 보안 공지가 있는 노드),
     /// 내장 DHCP(계획 107) dhcp_failing(tap에 연결하지 못한 노드),
     /// 복구 테스트(계획 108)
-    /// recovery_check_failed(모든 후보가 부팅 검증에 실패한 테스트), 복구 증명(계획 202) recovery_proof_failed(복구 테스트에 실패한 VM)·recovery_proof_overdue(기한 안에 증명하지 못한 VM), HA 플랩(계획 117) node_unstable(리스가 반복해서 끊기는 노드),
+    /// recovery_check_failed(모든 후보가 부팅 검증에 실패한 테스트), 복구 증명(계획 202) recovery_proof_failed(복구 테스트에 실패한 VM)·recovery_proof_overdue(기한 안에 증명하지 못한 VM), 랜섬웨어 대응(계획 203) ransomware_suspected(랜섬웨어 활동이 의심되는 VM), HA 플랩(계획 117) node_unstable(리스가 반복해서 끊기는 노드),
     /// 감사 체인(계획 127-1) audit_chain_broken(감사 로그 해시 체인이 손상된 노드), 권고(계획 143-5b)
     /// security_advisory(높음 이상 권고에 해당하는 노드), 감사 저장(계획 151) audit_write_failed(감사 로그를 기록하지 못하는 노드)·
     /// audit_retention_short(디스크 용량이 지정한 보존 기간에 부족한 노드), 무중단 이중화(계획 177)
@@ -494,6 +494,7 @@ const SDN_CONDITIONS: &[&str] = &[
     "recovery_check_failed",
     "recovery_proof_failed",
     "recovery_proof_overdue",
+    "ransomware_suspected",
     "node_unstable",
     "audit_chain_broken",
     "security_advisory",
@@ -1993,6 +1994,7 @@ mod tests {
             "recovery_check_failed",
             "recovery_proof_failed",
             "recovery_proof_overdue",
+            "ransomware_suspected",
             "node_unstable",
             "audit_chain_broken",
             "security_advisory",

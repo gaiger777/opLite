@@ -387,6 +387,14 @@ export const GROUPS: NavGroup[] = [
             kind: "recovery-proof",
             keywords: "nav.recoveryProofsKeywords",
           },
+          // 랜섬웨어 대응(계획 203)
+          {
+            to: "/ransomware",
+            help: "ransomwareResponse",
+            key: "nav.ransomware",
+            kind: "ransomware-incident",
+            keywords: "nav.ransomwareKeywords",
+          },
         ],
       },
       // 원격 클러스터의 상태·복제, DR 복구 계획·실행(계획 76). 실행 화면(`/dr-runs/<id>`)도 이 항목이다. 주소·토큰 관리는

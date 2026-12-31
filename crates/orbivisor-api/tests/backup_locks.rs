@@ -16,6 +16,7 @@ use orbivisor_types::backup::{Backup, BackupPhase, BackupSpec, BackupStatus};
 use orbivisor_types::backup_job::{BackupJobSpec, JobRunResult};
 use orbivisor_types::backup_store::BackupStoreSpec;
 use orbivisor_types::node::BACKUP_LOCKS;
+use orbivisor_types::ransomware::{RansomwareIncident, RansomwareIncidentSpec};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::storage::{PoolBackend, StoragePoolSpec};
 use orbivisor_types::task::{TaskOp, TaskSpec};
@@ -682,7 +683,7 @@ async fn a_locked_child_keeps_its_chain() {
 }
 
 /// 백업 작업 보존: 보존 규칙이 고른 백업 가운데 잠긴 것은 지우지 않고(오류 아님) `last_run.kept_locked`에 센다. 잠기지
-/// 않은 것은 지운다.
+/// 않은 것은 지운다. 랜섬웨어 사건이 열린 VM의 백업은 하나도 지우지 않는다(계획 203).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn retention_skips_locked_backups() {
     let env = env().await;
@@ -705,6 +706,21 @@ async fn retention_skips_locked_backups() {
     let b = ready_backup(&env, "web-b", "bk", vm, Some(job), t + DAY).await;
     let c = ready_backup(&env, "web-c", "bk", vm, Some(job), t + 2 * DAY).await;
     let newest = ready_backup(&env, "web-d", "bk", vm, Some(job), t + 3 * DAY).await;
+    let attacked = Uuid::now_v7();
+    ready_backup(&env, "db-a", "bk", attacked, Some(job), t).await;
+    ready_backup(&env, "db-b", "bk", attacked, Some(job), t + DAY).await;
+    let incident: RansomwareIncident = Resource::new(
+        "db-1",
+        RansomwareIncidentSpec {
+            vm: attacked,
+            vm_name: "db".into(),
+            policy: Uuid::now_v7(),
+            policy_name: "all".into(),
+            opened_at: now(),
+            since: now(),
+        },
+    );
+    env.cluster.create(&incident).await.unwrap();
     for id in [a.id, c.id] {
         set_status(&env, id, |s| {
             s.locked_until = Some(now() + DAY);

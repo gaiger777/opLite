@@ -47,6 +47,8 @@ export const CONDITION_KINDS: readonly ConditionKind[] = [
   "backup_store_unavailable",
   // 의심 백업(계획 78 §5.2) — 리더가 백업의 의심 판정으로 평가한다.
   "backup_suspicious",
+  // 랜섬웨어 인시던트(계획 203) — 리더가 VM마다 열린 인시던트로 평가하고, 종료하면 풀린다.
+  "ransomware_suspected",
   // 복구 시험 실패(계획 108) — 리더가 끝난 복구 시험마다 평가하고, 시험을 지우면 풀린다.
   "recovery_check_failed",
   // 정기 복구 테스트(계획 202) — 리더가 일정마다 VM의 마지막 결과와 기한으로 평가한다.
@@ -139,6 +141,7 @@ export function isDr(
 export const SUGGESTED_SEVERITY: Partial<Record<ConditionKind, Severity>> = {
   dr_source_returned: "critical",
   backup_suspicious: "critical",
+  ransomware_suspected: "critical",
 };
 
 /**
@@ -198,6 +201,7 @@ export function takesNodes(kind: ConditionKind): boolean {
     isBackupStore(kind) ||
     isDr(kind) ||
     isFt(kind) ||
+    kind === "ransomware_suspected" ||
     kind === "pool_lock_host_conflict" ||
     kind === "pool_path_down" ||
     kind === "ceph_fs_down" ||
@@ -308,6 +312,7 @@ export function aboutVms(kind: ConditionKind): boolean {
     kind === "vm_failed" ||
     kind === "ha_recovery" ||
     kind === "flow_denied" ||
+    kind === "ransomware_suspected" ||
     isFt(kind)
   );
 }

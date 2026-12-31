@@ -1,0 +1,213 @@
+{
+  "ransomware": {
+    "add": "Add policy",
+    "view": {
+      "incidents": "Incidents",
+      "vms": "VM watch status",
+      "policies": "Policies"
+    },
+    "oldNodes": "Some nodes run an older version, so ransomware response is not available. Upgrade every node and try again.",
+    "noPolicies": "No ransomware response policies.",
+    "noPoliciesHint": "Add a policy to keep watching the disk writes and decoy files of your VMs. When ransomware is suspected, the cluster sends an alert and locks the last clean backup.",
+    "noIncidents": "No ransomware incidents.",
+    "noIncidentsHint": "Suspicious activity appears here and sends an alert. The VM watch status tab shows the VMs that cannot be watched and why.",
+    "noVms": "No VMs.",
+    "openNamed": "Open the incident of {{name}}",
+    "openVm": "Open VM {{name}}",
+    "incidentOf": "Ransomware incident of {{name}}",
+    "since": "Suspicious activity began {{since}}, detected {{opened}}",
+    "events": "Timeline",
+    "on": "Enabled",
+    "off": "Disabled",
+    "offHint": "Disabled, so the VMs of this policy are not watched. Choose Enable in the menu to watch them again.",
+    "turnOn": "Enable",
+    "turnOff": "Disable",
+    "turnedOn": "Policy {{name}} is enabled.",
+    "turnedOff": "Policy {{name}} is disabled.",
+    "deleteTitle": "Delete policy {{name}}?",
+    "deleteDescription": "The VMs of this policy are no longer watched. Existing incidents and contained VMs stay as they are.",
+    "deleted": "Policy {{name}} was deleted.",
+    "decoys_one": "{{count}} in place",
+    "decoys_other": "{{count}} in place",
+    "noDecoys": "Not in place",
+    "col": {
+      "vm": "VM",
+      "level": "Threat level",
+      "reason": "Reason",
+      "opened": "Detected",
+      "policy": "Policy",
+      "writes": "Disk write watch",
+      "decoys": "Decoy files",
+      "seen": "Last checked"
+    },
+    "level": {
+      "suspected": "Suspected",
+      "attack": "Attack"
+    },
+    "levelHint": {
+      "suspected": "Disk writes look like encryption, or one decoy file is missing. It may be normal work, so check the VM.",
+      "attack": "Decoy files were changed, or the guest agent was stopped during suspicious writes. Contain the VM now and check it."
+    },
+    "state": {
+      "open": "Open",
+      "held": "Containment needs approval",
+      "contain-failed": "Containment failed",
+      "containing": "Containing",
+      "contained": "Contained",
+      "closed": "Closed",
+      "false-alarm": "False alarm"
+    },
+    "stateHint": {
+      "open": "The VM is not contained. Select the name to see the reason, and contain the VM if needed.",
+      "held": "The policy's limit of contained VMs per hour was reached, so this VM waits for approval. Select the name to approve or decline.",
+      "contain-failed": "The VM could not be contained. The node keeps trying. Select the name to see the reason, and stop the VM yourself if needed.",
+      "containing": "The node that runs the VM is applying the containment. A stopped VM is contained when it starts next.",
+      "contained": "Network links or disk writes are restricted. After checking the VM, release it or close the incident.",
+      "false-alarm": "Confirmed as normal work. The same amount of writes on this VM does not raise an incident for 30 days."
+    },
+    "watch": {
+      "watching": "Watching",
+      "learning": "Learning {{minutes}}/60 min",
+      "starting": "Starting",
+      "not-assessed": "Cannot assess",
+      "no-policy": "No policy",
+      "container": "Container",
+      "fault-tolerant": "FT in use",
+      "not-running": "Not running",
+      "node-unreachable": "Node unreachable"
+    },
+    "watchHint": {
+      "learning": "Learning how much this VM usually writes. Watching begins after 60 minutes of running time. Decoy files are watched already.",
+      "starting": "The VM just started or the policy was just added. Check again in about a minute.",
+      "not-assessed": "This VM usually writes data that does not compress (about {{incompressible}}%), so its disk writes cannot reveal encryption. Turn on decoy files in the policy.",
+      "no-policy": "No enabled policy covers this VM. Add a policy, or include the VM in an existing one.",
+      "container": "Containers write straight to the node's file system and cannot be watched. Protect them with backup locks.",
+      "fault-tolerant": "Disk writes of VMs that use FT cannot be watched. Turn on decoy files in the policy.",
+      "not-running": "Stopped VMs are not watched. Watching begins when the VM starts.",
+      "node-unreachable": "The node that runs this VM does not answer. Check it on the Nodes page."
+    },
+    "does": {
+      "lock": "Lock the last clean backup",
+      "snapshot": "Create a protective snapshot",
+      "canary": "Watch decoy files",
+      "isolate": "Disconnect the network",
+      "limitWrites": "Slow down disk writes"
+    },
+    "reason": {
+      "decoyChanged": "Decoy file changed: {{path}}",
+      "decoysChanged": "Decoy file changed: {{path}} and {{more}} more",
+      "decoyMissing": "Decoy file missing: {{path}}",
+      "decoysMissing": "Decoy file missing: {{path}} and {{more}} more",
+      "writes": "{{written}} MiB rewritten per minute (usually up to {{usual}} MiB), {{percent}}% of it does not compress",
+      "writesUsual": "{{written}} MiB rewritten per minute (usually up to {{usual}} MiB), {{percent}}% of it does not compress (usually {{usualPercent}}%)",
+      "agentStopped": "The guest agent was stopped during these writes",
+      "both": "Network disconnected, disk writes slowed down",
+      "isolated": "Network disconnected",
+      "limited": "Disk writes slowed down",
+      "held": "{{n}} VMs were contained in the last hour, so this one waits for approval.",
+      "noBackup": "There is no clean backup from before the suspicious activity.",
+      "vmDeleted": "The VM was deleted.",
+      "snapshotDeleted": "The snapshot was deleted.",
+      "noRoom": "Storage pool {{pool}} has only {{free}} MiB free. Rewriting the {{needs}} MiB of this VM could fill it, so no snapshot was created.",
+      "oldAgent": "The guest agent is missing or too old. Install or update the guest tools on the Guest tab of the VM."
+    },
+    "taken": {
+      "lock": "Last clean backup",
+      "snapshot": "Protective snapshot",
+      "done": "Done",
+      "skipped": "Skipped",
+      "failed": "Failed",
+      "waiting": "In progress",
+      "none": "Not used"
+    },
+    "event": {
+      "opened": "Suspicious activity detected",
+      "raised": "Threat level raised to attack",
+      "locked": "Last clean backup locked",
+      "snapshot": "Protective snapshot",
+      "held": "Containment needs approval",
+      "contained": "VM contained",
+      "released": "VM released",
+      "closed": "Incident closed"
+    },
+    "steps": {
+      "title": "Recovery steps",
+      "contain": "Stop the spread",
+      "containText": {
+        "open": "The VM is not contained yet. If you are not sure this is normal work, choose Contain VM above and disconnect the network first. The VM keeps running, so you can check it on the console.",
+        "held": "Several VMs became suspicious in a short time, so this one waits for approval. If you are not sure this is normal work, choose Approve containment above.",
+        "containing": "The containment is being applied. A stopped VM is contained when it starts next.",
+        "contained": "The VM is contained. It keeps running, so you can check it on the console.",
+        "contain-failed": "The VM could not be contained: {{error}}. The node keeps trying. If it is urgent, stop the VM yourself."
+      },
+      "test": "Find a clean restore point",
+      "testText": "The backups from before the suspicious activity are listed with a recommended one. Start it on an isolated network first, with a boot check or an isolated restore. Restore points of this VM are not deleted automatically until you close the incident.",
+      "restore": "Restore and close",
+      "restoreText": "Restore the point you checked, change passwords and keys that may have leaked, and close the incident. If this was normal work, mark it as a false alarm when you close it."
+    },
+    "contain": {
+      "button": "Contain VM",
+      "approve": "Approve containment",
+      "title": "Contain {{name}}",
+      "description": "The VM keeps running. It stays contained after a restart or a migration to another node."
+    },
+    "release": {
+      "button": "Release",
+      "title": "Release {{name}}?",
+      "description": "The network links and the disk write speed go back to normal. This incident does not contain the VM automatically again.",
+      "decline": "Do not contain",
+      "declineTitle": "Leave {{name}} uncontained?",
+      "declineDescription": "This incident does not contain the VM automatically. You can still contain it yourself later."
+    },
+    "close": {
+      "button": "Close incident",
+      "title": "Close this incident?",
+      "description": "Retention rules apply to the restore points of this VM again. Automatically locked backups stay locked until the lock ends.",
+      "descriptionContained": "The VM is released: its network links and disk write speed go back to normal. Retention rules apply to the restore points of this VM again. Automatically locked backups stay locked until the lock ends.",
+      "falseAlarm": "False alarm (normal work)",
+      "falseAlarmHelp": "The same amount of writes on this VM does not raise an incident for 30 days. The protective snapshot is deleted after one day.",
+      "note": "Note (optional)"
+    },
+    "form": {
+      "edit": "Edit {{name}}",
+      "submit": "Add",
+      "description": "When ransomware is suspected, the cluster sends an alert and locks the last clean backup. Choose what else it does.",
+      "what": "VMs",
+      "target": "VMs to protect",
+      "targetHelp": "If several policies cover a VM, the first enabled one in name order applies.",
+      "targets": {
+        "all": "All VMs",
+        "names": "Selected VMs",
+        "labels": "By label"
+      },
+      "labels": "Labels",
+      "labelsHelp": "KEY=VALUE, separated by commas. VMs that match all of them are protected, including VMs you label later.",
+      "how": "Responses",
+      "protect": "Detect and protect",
+      "protectHint": "These do not affect running services.",
+      "canaryHelp": "Puts two hidden files in user folders and notices at once when anything changes or deletes them. Needs the Orbivisor guest agent.",
+      "snapshotHelp": "Keeps the disks as they were when the activity was detected. No snapshot is created if the pool is short of space.",
+      "contain": "Contain automatically",
+      "containHint": "The VM is contained without asking an administrator, and a false alarm can interrupt a normal service. Without this you can still contain a VM from its incident.",
+      "isolateHelp": "Takes down the link of every NIC so that nothing spreads to other servers or leaks out. The console keeps working.",
+      "limitWritesHelp": "Limits writes on every disk to 1 MiB per second so that less data is encrypted. The service becomes very slow.",
+      "containAt": "When to contain",
+      "containAts": {
+        "attack": "When it is an attack (recommended)",
+        "suspected": "When it is suspected"
+      },
+      "containAtHelp": {
+        "attack": "Contains the VM when decoy files are changed, or when the guest agent is stopped during suspicious writes.",
+        "suspected": "Contains the VM as soon as its disk writes look like encryption. Large compression or encryption jobs can also be contained."
+      },
+      "maxContained": "VMs contained per hour",
+      "maxContainedHelp": "1–100. Beyond this the cluster waits for an administrator, so that a false alarm cannot interrupt many services at once."
+    },
+    "errors": {
+      "exists": "This name is already in use.",
+      "names": "Choose at least one VM to protect.",
+      "labels": "Enter at least one label as KEY=VALUE.",
+      "maxContained": "Enter a whole number from 1 to 100."
+    }
+  }
+}

@@ -305,6 +305,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: crate::recovery_proof::RecoveryProofCmd,
     },
+    /// 랜섬웨어 대응(계획 203): 실행 중인 VM의 디스크 쓰기와 미끼 파일을 감시하고, 의심되면 복구 지점을 보호하고 VM을 격리한다.
+    Ransomware {
+        #[command(subcommand)]
+        cmd: crate::ransomware::RansomwareCmd,
+    },
     /// 라이브 마이그레이션 동시 실행 제한(계획 118): 실행·대기 중인 마이그레이션과 노드별 마이그레이션 네트워크,
     /// 설정(동시 수·비율·마이그레이션 네트워크)
     Migrations {
@@ -9984,6 +9989,9 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                 &client, cmd, json_out, out,
             ))
             .await?
+        }
+        Cmd::Ransomware { cmd } => {
+            Box::pin(crate::ransomware::ransomware(&client, cmd, json_out, out)).await?
         }
         Cmd::RecoveryCheck { cmd } => {
             Box::pin(crate::recovery_check::recovery_check(

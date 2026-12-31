@@ -12,9 +12,8 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::backup_job::VmSelector;
-use crate::dr::DR_TEST_LABEL;
 use crate::guest_tools::clip;
-use crate::recovery_check::RECOVERY_CHECK_LABEL;
+use crate::recovery_check::is_test_vm;
 use crate::resource::{Kind, Resource, ResourceSpec};
 use crate::vm::Vm;
 use writes::WriteSignal;
@@ -137,8 +136,7 @@ impl RansomwarePolicySpec {
 
 /// 이 VM을 지키는 정책: 켜진 것 가운데 이름순 첫째. 컨테이너(쓰는 길이 다름)와 복구·DR 시험이 잠깐 만든 VM(이미 격리됨)은 뺀다.
 pub fn policy_for<'a>(policies: &'a [RansomwarePolicy], vm: &Vm) -> Option<&'a RansomwarePolicy> {
-    let test = [RECOVERY_CHECK_LABEL, DR_TEST_LABEL];
-    if vm.spec.container.is_some() || test.iter().any(|l| vm.labels.contains_key(*l)) {
+    if vm.spec.container.is_some() || is_test_vm(&vm.labels) {
         return None;
     }
     policies
@@ -198,7 +196,7 @@ impl CanarySignal {
 
 /// 노드가 본 신호
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema), schema(as = RansomwareEvidence))]
 #[serde(default)]
 pub struct Evidence {
     #[serde(skip_serializing_if = "Option::is_none")]

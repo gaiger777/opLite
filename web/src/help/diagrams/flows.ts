@@ -103,6 +103,19 @@ export const FLOWS = {
     ],
     [["report", ClipboardCheck]],
   ],
+  ransomwareResponse: [
+    [
+      ["writes", HardDrive],
+      ["decoys", FileText],
+    ],
+    "suspected",
+    [["incident", Bell, "warn"]],
+    [
+      ["lock", Lock, "ok"],
+      ["isolate", Shield, "bad"],
+    ],
+    [["restore", RotateCcw, "brand"]],
+  ],
   drReplication: [
     [["vm", Monitor]],
     "changed",

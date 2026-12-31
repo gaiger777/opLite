@@ -61,6 +61,10 @@ export type Kind =
   // 복구 시험(계획 108, 루트 — 읽기 `system.read`, 쓰기·동작 `backup.restore`). watch로는 사건만 받아 목록을 다시 읽는다.
   | "recovery-check"
   | "recovery-proof"
+  // 랜섬웨어 대응(계획 203): 인시던트는 그 VM을 볼 수 있으면 읽고(동작은 루트 `backup.lock`), 정책은 루트
+  // `cluster.read`·`cluster.admin`
+  | "ransomware-incident"
+  | "ransomware-policy"
   // 클러스터 업그레이드(계획 118, 루트 — 읽기 `cluster.read`, 만들기·동작 `cluster.admin`). watch로는 사건만 받아 목록을 다시 읽는다.
   | "cluster-upgrade";
 
@@ -159,6 +163,7 @@ const FOLDER_KINDS: ReadonlySet<Kind> = new Set([
   "task",
   "folder",
   "vm-export",
+  "ransomware-incident",
 ]);
 
 /** 이 종류의 목록·watch를 객체마다 거르는지(루트 권한 없이도 볼 것이 있을 수 있다) */

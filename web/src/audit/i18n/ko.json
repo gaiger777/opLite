@@ -74,6 +74,12 @@
       "PUT /recovery-proofs/{key}": "정기 복구 테스트 {{key}} 변경",
       "DELETE /recovery-proofs/{key}": "정기 복구 테스트 {{key}} 삭제",
       "POST /recovery-proofs/{key}/actions/run": "정기 복구 테스트 {{key}} 지금 실행",
+      "POST /ransomware-policies": "랜섬웨어 대응 정책 추가",
+      "PUT /ransomware-policies/{key}": "랜섬웨어 대응 정책 {{key}} 변경",
+      "DELETE /ransomware-policies/{key}": "랜섬웨어 대응 정책 {{key}} 삭제",
+      "POST /ransomware-incidents/{key}/actions/contain": "랜섬웨어 인시던트 {{key}}의 VM 격리",
+      "POST /ransomware-incidents/{key}/actions/release": "랜섬웨어 인시던트 {{key}}의 VM 격리 해제",
+      "POST /ransomware-incidents/{key}/actions/close": "랜섬웨어 인시던트 {{key}} 종료",
       "POST /cluster-upgrades": "클러스터 업그레이드 시작",
       "POST /cluster-upgrades/preview": "클러스터 업그레이드 계획 미리 보기",
       "DELETE /cluster-upgrades/{key}": "클러스터 업그레이드 {{key}} 기록 삭제",
@@ -471,6 +477,9 @@
       },
       "recovery-proof": {
         "report": "정기 복구 테스트 {{key}}의 보고서 생성"
+      },
+      "ransomware": {
+        "contain": "랜섬웨어 인시던트 {{key}}의 VM 자동 격리"
       },
       "alert-rule": {
         "fold": "중복 경보 규칙 {{key}} 제거 — 기본 규칙에 포함됨"

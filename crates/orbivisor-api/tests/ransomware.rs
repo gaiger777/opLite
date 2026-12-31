@@ -5,17 +5,24 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{Env, vm_request};
-use orbivisor_api::{RansomwareWatch, RansomwareWatchConfig, WriteWatchBook};
+use common::{Env, FakeStorage, vm_request};
+use orbivisor_api::{
+    RansomwareResponder, RansomwareResponderConfig, RansomwareWatch, RansomwareWatchConfig,
+    SnapshotScheduler, SnapshotSchedulerConfig, WriteWatchBook,
+};
 use orbivisor_driver::DiskCounters;
 use orbivisor_qemu::qga::Decoys;
+use orbivisor_types::backup::{Backup, BackupPhase, BackupSpec};
 use orbivisor_types::backup_job::VmSelector;
 use orbivisor_types::ransomware::writes::DecoyWatch;
 use orbivisor_types::ransomware::{
-    Closed, ContainState, Containment, RansomwareIncident, RansomwareIncidentSpec,
-    RansomwarePolicy, RansomwarePolicySpec, Restraint, ThreatLevel,
+    CanarySignal, Closed, ContainState, Containment, Evidence, RansomwareIncident,
+    RansomwareIncidentSpec, RansomwareIncidentStatus, RansomwarePolicy, RansomwarePolicySpec,
+    Restraint, TakenResult, ThreatLevel,
 };
 use orbivisor_types::resource::Resource;
+use orbivisor_types::snapshot::{Snapshot, SnapshotSpec};
+use orbivisor_types::storage::{PoolBackend, StoragePoolSpec};
 use orbivisor_types::vm::{VmPhase, VmSpec};
 use reqwest::StatusCode;
 use serde_json::json;
@@ -90,7 +97,7 @@ async fn an_encrypting_vm_opens_one_incident_and_stays_restrained() {
         let mut bytes = [0; 20];
         bytes[0] = 100;
         json!({ "vm": vm, "at": 1, "watch": { "state": "watching" },
-            "baseline": { "bytes": bytes, "shares": [0; 10] } })
+            "baseline": { "bytes": bytes, "shares": vec![0; 10] } })
     };
     std::fs::write(&path, json!([learned(web), learned(db)]).to_string()).unwrap();
     env.hv.set_write_sample(web, 97);
@@ -268,4 +275,240 @@ async fn touched_decoys_open_an_attack_and_are_placed_again_after_closing() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(env.hv.decoy_calls(web).len(), calls, "removed once");
     watch.shutdown().await;
+}
+
+fn unix_now() -> u64 {
+    let since = std::time::UNIX_EPOCH.elapsed().unwrap();
+    since.as_secs()
+}
+
+/// 디스크가 하나 있는 도는 VM
+async fn vm_with_disk(env: &Env, name: &str) -> Uuid {
+    let admin = env.admin().await;
+    let disk = format!("{name}-root");
+    let spec = json!({ "pool": "local", "size_bytes": 64 * MIB, "format": "qcow2" });
+    let (status, task) = admin
+        .post("/volumes", json!({ "name": disk, "spec": spec }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    admin.wait_task(&task).await;
+    let mut req = vm_request(name);
+    req["spec"]["disks"] = json!([{ "volume": disk, "bus": "virtio-blk" }]);
+    let (status, vm) = admin.post("/vms", req).await;
+    assert_eq!(status, StatusCode::CREATED, "{vm}");
+    admin.act(name, "start").await;
+    vm["id"].as_str().unwrap().parse().unwrap()
+}
+
+async fn open(env: &Env, policy: &RansomwarePolicy, vm: Uuid, name: &str) -> Uuid {
+    let now = unix_now();
+    let spec = RansomwareIncidentSpec {
+        vm,
+        vm_name: name.into(),
+        policy: policy.id,
+        policy_name: policy.name.clone(),
+        opened_at: now,
+        since: now - 180,
+    };
+    let mut incident: RansomwareIncident = Resource::new(format!("{name}-{now}"), spec);
+    let touched = CanarySignal {
+        changed: vec!["/srv/.!accounts.docx".into()],
+        missing: vec![],
+    };
+    let evidence = Evidence {
+        canary: Some(touched),
+        ..Default::default()
+    };
+    incident.status = RansomwareIncidentStatus::open(evidence, now);
+    env.cluster.create(&incident).await.unwrap();
+    incident.id
+}
+
+async fn backup(env: &Env, name: &str, vm: Uuid, at: u64) -> Uuid {
+    let spec = json!({
+        "vm": vm, "vm_name": "web", "pool": "local",
+        "vm_spec": env.cluster.get::<VmSpec>(vm).unwrap().unwrap().spec,
+    });
+    let mut backup: Backup =
+        Resource::new(name, serde_json::from_value::<BackupSpec>(spec).unwrap());
+    backup.status.phase = BackupPhase::Ready;
+    backup.status.created_at = Some(at);
+    env.cluster.create(&backup).await.unwrap();
+    backup.id
+}
+
+/// 리더: 한도까지만 막고, 의심 앞의 백업을 잠그고, 스냅샷을 만든다. 사람이 막기를 승인하고 풀고 닫는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_leader_contains_protects_and_waits_for_people() {
+    let mut env = Env::start().await;
+    env.stop_runner().await;
+    env.start_runner_with(Arc::new(FakeStorage::default()))
+        .await;
+    let admin = env.admin().await;
+    let path = env.dir.path().join("local");
+    std::fs::create_dir_all(&path).unwrap();
+    let spec = StoragePoolSpec {
+        backend: PoolBackend::Dir { path },
+        nodes: vec![],
+        shared: false,
+        backups: false,
+        folder: None,
+        backup_lock_days: None,
+        wipe_on_delete: Default::default(),
+    };
+    env.cluster
+        .create(&Resource::new("local", spec))
+        .await
+        .unwrap();
+    env.pool_ready("local").await;
+    let web = vm_with_disk(&env, "web").await;
+    let db = vm_with_disk(&env, "db").await;
+    for vm in [web, db] {
+        eventually("the VM start", || phase(&env, vm) == VmPhase::Running).await;
+    }
+
+    let viewer = env.user("vera", "viewer").await;
+    let spec = json!({ "vms": { "all": true }, "isolate": true, "max_contained": 1 });
+    let body = json!({ "name": "all", "spec": spec });
+    let (status, _) = viewer.post("/ransomware-policies", body.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, made) = admin.post("/ransomware-policies", body).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let (status, _) = admin
+        .post(
+            "/ransomware-policies",
+            json!({ "name": "none", "spec": { "vms": { "names": [] } } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let policy = env.cluster.get_by_name("all").unwrap().unwrap();
+
+    let old = backup(&env, "web-old", web, unix_now() - 7200).await;
+    let clean = backup(&env, "web-clean", web, unix_now() - 3600).await;
+    // 의심이 시작되기 바로 앞이라 믿지 않는다.
+    let late = backup(&env, "web-late", web, unix_now() - 300).await;
+    let first = open(&env, &policy, web, "web").await;
+    let second = open(&env, &policy, db, "db").await;
+    let tick = Duration::from_millis(30);
+    let responder =
+        RansomwareResponder::spawn(env.state.clone(), RansomwareResponderConfig { tick });
+    let get = |id: Uuid| {
+        let incident = env.cluster.get::<RansomwareIncidentSpec>(id);
+        incident.unwrap().unwrap()
+    };
+    eventually("the responses", || {
+        [first, second].map(get).iter().all(|i| {
+            let s = &i.status;
+            s.containment.is_some() && s.lock.is_some() && s.snapshot.is_some()
+        })
+    })
+    .await;
+    let (a, b) = (get(first).status, get(second).status);
+    let states = [&a, &b].map(|s| s.containment.as_ref().unwrap().state);
+    assert_eq!(states, [ContainState::On, ContainState::Held]);
+    let lock = a.lock.as_ref().unwrap();
+    assert_eq!(
+        (lock.result, lock.detail.as_str()),
+        (TakenResult::Done, "web-clean")
+    );
+    assert_eq!(b.lock.as_ref().unwrap().result, TakenResult::Skipped);
+    let locked = |id: Uuid| {
+        let backup = env.cluster.get::<BackupSpec>(id).unwrap().unwrap();
+        backup.status.locked_until.is_some()
+    };
+    assert_eq!([old, clean, late].map(locked), [false, true, false]);
+    assert_eq!(
+        a.snapshot.as_ref().unwrap().result,
+        TakenResult::Done,
+        "{a:?}"
+    );
+    let snapshots = |vm: Uuid| -> Vec<Snapshot> {
+        let (_, mut all) = env.cluster.list::<SnapshotSpec>().unwrap();
+        all.retain(|s| s.spec.vm == vm);
+        all
+    };
+    assert_eq!(snapshots(web).len(), 1);
+
+    // 복구 지점은 의심 앞의 것부터 권한다.
+    let (_, points) = admin.get("/backups/recovery-points?vm=web").await;
+    assert_eq!(points["recommended"], json!(clean), "{points}");
+
+    // 볼 수 있는 사람은 사건을 보지만 막기·풀기·닫기는 못 한다.
+    let (_, list) = viewer.get("/ransomware-incidents").await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 2, "{list}");
+    let act = |id: Uuid, action: &str| format!("/ransomware-incidents/{id}/actions/{action}");
+    let close = json!({ "false_alarm": true, "note": "a planned re-encryption" });
+    for (action, body) in [
+        ("contain", json!({ "isolate": true })),
+        ("release", json!(null)),
+        ("close", close.clone()),
+    ] {
+        let (status, _) = viewer.post(&act(second, action), body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{action}");
+    }
+    let (status, _) = admin.post(&act(second, "contain"), json!({})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, got) = admin
+        .post(&act(second, "contain"), json!({ "isolate": true }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["status"]["containment"]["state"], "on");
+    let (status, got) = admin.post(&act(second, "release"), json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let (status, got) = admin.post(&act(second, "release"), json!(null)).await;
+    assert_eq!(
+        (status, got["code"].as_str()),
+        (StatusCode::CONFLICT, Some("not_contained"))
+    );
+
+    // 사건이 열려 있는 동안 때가 된 스냅샷도 지우지 않는다. 오탐으로 닫으면 하루 뒤에 지우게 적는다.
+    let label = "orbivisor.io/delete-after";
+    let mut kept = snapshots(web).remove(0);
+    kept.labels.insert(label.into(), "1".into());
+    (env.cluster
+        .update_spec(kept.id, None, kept.labels.clone(), &kept.spec)
+        .await)
+        .unwrap();
+    let config = SnapshotSchedulerConfig {
+        tick,
+        ..Default::default()
+    };
+    let scheduler = SnapshotScheduler::spawn(env.state.clone(), config);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(snapshots(web).len(), 1);
+    scheduler.shutdown().await;
+    let (status, got) = admin.post(&act(first, "close"), close.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["status"]["closed"]["by"], "admin");
+    let after: u64 = snapshots(web)[0].labels[label].parse().unwrap();
+    assert!(after > unix_now() + 80_000, "{after}");
+    let (status, got) = admin.post(&act(first, "close"), close).await;
+    assert_eq!(
+        (status, got["code"].as_str()),
+        (StatusCode::CONFLICT, Some("incident_closed"))
+    );
+    let (_, points) = admin.get("/backups/recovery-points?vm=web").await;
+    assert_eq!(points["recommended"], json!(late), "{points}");
+    responder.shutdown().await;
+}
+
+/// VM마다 지켜보는 상태와, 지켜보지 않는 까닭
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_vm_shows_how_it_is_watched() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let web = running_vm(&env, "web").await;
+    let (status, vm) = admin.post("/vms", vm_request("off")).await;
+    assert_eq!(status, StatusCode::CREATED, "{vm}");
+    let gaps = async || {
+        let (status, list) = admin.get("/ransomware-watch").await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        let list = list.as_array().unwrap().clone();
+        let gap = |v: &serde_json::Value| v["gap"].as_str().unwrap_or("none").to_string();
+        list.iter().map(gap).collect::<Vec<_>>()
+    };
+    assert_eq!(gaps().await, ["no-policy", "no-policy"]);
+    policy(&env, false).await;
+    assert_eq!(gaps().await, ["not-running", "starting"]);
+    let _ = web;
 }

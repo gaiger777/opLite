@@ -303,6 +303,17 @@ export const appRoutes: RouteObject[] = [
                   return { Component: m.RecoveryProofsPage };
                 },
               },
+              // 랜섬웨어 대응(계획 203)
+              {
+                path: "ransomware",
+                lazy: async () => {
+                  const [m] = await Promise.all([
+                    import("@/ransomware/RansomwarePage"),
+                    import("@/ransomware/strings").then((s) => s.loadRansomwareStrings()),
+                  ]);
+                  return { Component: m.RansomwarePage };
+                },
+              },
               // DR 복구 계획·실행(계획 76): 데이터 보호 영역의 DR 탭(사이드바 항목이 아니다)
               { path: "dr-plans", lazy: drPage("PlansPage") },
               { path: "dr-plans/-new", lazy: drPage("NewPlanPage") },

@@ -417,6 +417,8 @@
     "backupStores": "Backup stores",
     "recoveryProofs": "Scheduled recovery checks",
     "recoveryProofsKeywords": "recovery test verification proof disaster drill audit report signed RTO SureBackup",
+    "ransomware": "Ransomware response",
+    "ransomwareKeywords": "ransomware detection encryption decoy canary honeypot isolate contain incident security policy anomaly",
     "clusterMap": "Infrastructure map",
     "clusterMapKeywords": "infrastructure map, map, picture, visualize, topology, 3d, cluster view",
     "migrationSources": "Source connections",
@@ -1829,6 +1831,11 @@
       "syncing": "Syncing",
       "about": "The standby of a fault tolerant VM. It takes over without a reboot if the active node is lost. Manage it through the active VM.",
       "memory": "The standby node sets aside twice the VM's memory: the VM and a checkpoint copy."
+    },
+    "ransomware": {
+      "suspected": "Activity that looks like ransomware was detected on this VM.",
+      "contained": "This VM was contained because ransomware is suspected. Its network links or disk writes are restricted.",
+      "open": "Open incident"
     }
   },
   "consistency": {
@@ -2039,6 +2046,7 @@
         "pool_other": "backup pool policy {{count}} days",
         "auto": "locked automatically (last clean backup before suspicious {{backup}})",
         "autoPlain": "locked automatically (last clean backup before a suspicious one)",
+        "autoIncident": "locked automatically (last clean backup before the ransomware incident of {{vm}})",
         "manual": "locked by hand ({{user}})",
         "manualPlain": "locked by hand"
       },
@@ -5056,6 +5064,7 @@
       "backup_verify_failed": "Backup verification failed",
       "backup_store_unavailable": "Backup store unreachable",
       "backup_suspicious": "Suspicious backup (possible ransomware)",
+      "ransomware_suspected": "Suspected ransomware activity",
       "recovery_check_failed": "Recovery check failed",
       "recovery_proof_failed": "Scheduled recovery check failed",
       "recovery_proof_overdue": "Recovery not checked in time",
@@ -5153,6 +5162,7 @@
       "backup_verify_failed": "Backup verification failed",
       "backup_store_unavailable": "Backup store unreachable",
       "backup_suspicious": "Suspicious backup (possible ransomware)",
+      "ransomware_suspected": "Suspected ransomware activity",
       "recovery_check_failed": "Recovery check failed",
       "recovery_proof_failed": "Scheduled recovery check failed",
       "recovery_proof_overdue": "Recovery not checked in time",
@@ -7497,6 +7507,9 @@
     },
     "recoveryProofs": {
       "intro": "Starts backups on an isolated network at set times to confirm that they really recover, and keeps the results in signed reports."
+    },
+    "ransomwareResponse": {
+      "intro": "Watches the disk writes and decoy files of your VMs, tells you as soon as ransomware is suspected, locks the last clean backup, and contains the VMs you choose."
     },
     "backupJobs": {
       "intro": "Backs up the chosen VMs automatically on the chosen days and time, and deletes this schedule's backups that the retention rules (last n, daily, weekly, monthly) do not keep. Times are entered and shown in this browser's time zone (the server stores UTC); each node runs at most 2 backups at once.",
