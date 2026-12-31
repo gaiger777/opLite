@@ -1,6 +1,6 @@
 # alert-rules
 
-> 기준 main `419a61f6` (2026-12-30) · 도메인 observe · 계보 계획 60, 79, 82, 85, 177, 178, 179, 181, 182, 183, 184, 185, 189, 193, 194 · 안내서 `docs/guide/cluster.md#경보-규칙`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 observe · 계보 계획 60, 79, 82, 85, 177, 178, 179, 181, 182, 183, 184, 185, 189, 193, 194, 199 · 안내서 `docs/guide/cluster.md#경보-규칙`
 
 ## Purpose
 
@@ -30,6 +30,11 @@ API는 `GET /alert-rules`와 `GET /alert-rules/{key}`에 루트의 `alert.read`�
 API는 규칙을 만들거나 바꿀 때 본문의 JSON 모양·만들기의 이름 꼴·바꿀 규칙이 있는지를 본 뒤, spec의 값 검증에 앞서 `notifications`와 조건별 기능
 (트리면 `rule-builder`도, `targets`가 비면 `alert-safety`도)을 모든 노드(위트니스 포함)가 알리지 않거나 진행 중인 롤백의 대상 판이 지원하지 않으면
 409 `cluster_upgrading`으로 거절해야 한다(SHALL).
+
+#### Scenario: 공유 폴더와 OS 보안 공지의 기능 요구
+
+- **WHEN** `share_nearly_full` 또는 `share_failed`를 저장하거나 `os_security_updates`를 저장한다
+- **THEN** 앞의 두 조건은 `shared-folders`, 뒤의 조건은 `os-patching`이 공통 기능이어야 한다. 트리 안에서도 필요한 기능이 빠지면 409 `cluster_upgrading`이다
 
 #### Scenario: CephFS 장애 조건이 트리의 잎인 경우도 검사
 
@@ -368,6 +373,18 @@ API는 트리의 잎이 서로 다른 종류의 대상(노드, VM, 풀 등)을 �
 
 API는 노드에서만 평가하는 잎(지표, 풀 사용률, `vm_failed`, `certificate_expiring`, `task_failed`, `ha_recovery`)과 리더에서만 평가하는 잎을
 섞은 트리를 400으로 거절하고, 노드 잎이 있는 트리는 노드가, 그 밖의 트리는 리더가 평가하게 해야 한다(SHALL).
+
+#### Scenario: 노드의 보안 업데이트 또는 재부팅
+
+- **WHEN** 리더가 `os_security_updates`를 평가한다
+- **THEN** 위트니스를 빼고 노드 조건이 맞는 노드별로 심각·중요·등급 미상 보안 업데이트가 있거나 재부팅이 필요하면 참이다
+- **AND** 둘 다 있으면 설치 안내가 앞선다. 보고서가 없으면 거짓이다
+
+#### Scenario: 공유 폴더별 사용량과 VM별 서비스 실패
+
+- **WHEN** 리더가 `share_nearly_full`을 평가한다
+- **THEN** 크기 제한과 사용량이 모두 보고된 공유 폴더마다 90%를 넘을 때만 참이다. 정확히 90%이면 거짓이다
+- **AND** `share_failed`는 공유 폴더를 쓰는 VM 중 VM 이름 조건을 만족하는 대상에서 실행 상태가 `Running`이고 `failed_shares`가 비지 않았을 때 참이다. 세부 설명에는 실패한 연결의 공유 태그를 넣는다
 
 #### Scenario: 내장 파일 시스템의 MDS 장애를 풀별로 판정
 
@@ -717,7 +734,7 @@ API는 FC 포트 조건을 쓸 때 구성원의 `fc-san` 지원을 확인하고,
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 규칙은 루트 권한으로 읽고 쓴다 | `crates/orbivisor-api/src/authz_routes.rs`, `crates/orbivisor-types/src/authz.rs::kind_privilege`, `crates/orbivisor-api/src/alerts/mod.rs::create_alert_rule` | `crates/orbivisor-api/tests/permissions.rs::every_list_shows_only_the_folders_of_a_folder_user`, `crates/orbivisor-types/src/authz.rs::builtin_roles_nest` | 시험 |
-| 모든 노드가 규칙을 풀 수 있을 때만 저장한다 | `crates/orbivisor-api/src/alerts/mod.rs::check_rule`, `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/alert.rs::is_exec_watch` `crates/orbivisor-types/src/alert.rs::is_ca_lock` `crates/orbivisor-types/src/alert.rs::is_sealed_secrets` `crates/orbivisor-types/src/alert.rs::is_audit_hardening` `crates/orbivisor-types/src/alert.rs::is_ft` `crates/orbivisor-api/src/cluster.rs::missing_feature` `crates/orbivisor-api/src/cluster.rs::rollback_features` `crates/orbivisor-types/src/alert.rs::is_san_connect` `crates/orbivisor-types/src/alert.rs::is_sdn` `crates/orbivisor-types/src/alert.rs::is_lb_metrics` `crates/orbivisor-types/src/alert.rs::is_ceph_fs` | `crates/orbivisor-api/tests/alerts.rs::writes_wait_for_every_node_to_know_notifications`, `crates/orbivisor-api/tests/alerts.rs::condition_trees_wait_for_rule_builder`, `crates/orbivisor-api/tests/alerts.rs::suspicion_rules_wait_for_backup_suspicion`, `crates/orbivisor-api/tests/alerts.rs::default_rules_are_installed_once_after_every_node_knows_alert_safety`, `crates/orbivisor-api/tests/alerts.rs::screen_only_rules_fire_on_screen_and_send_nothing` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` `crates/orbivisor-types/src/alert.rs::ceph_fs_conditions` | 시험 |
+| 모든 노드가 규칙을 풀 수 있을 때만 저장한다 | `crates/orbivisor-api/src/alerts/mod.rs::check_rule`, `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/alert.rs::is_exec_watch` `crates/orbivisor-types/src/alert.rs::is_ca_lock` `crates/orbivisor-types/src/alert.rs::is_sealed_secrets` `crates/orbivisor-types/src/alert.rs::is_audit_hardening` `crates/orbivisor-types/src/alert.rs::is_ft` `crates/orbivisor-api/src/cluster.rs::missing_feature` `crates/orbivisor-api/src/cluster.rs::rollback_features` `crates/orbivisor-types/src/alert.rs::is_san_connect` `crates/orbivisor-types/src/alert.rs::is_sdn` `crates/orbivisor-types/src/alert.rs::is_lb_metrics` `crates/orbivisor-types/src/alert.rs::is_ceph_fs` `crates/orbivisor-types/src/alert.rs::is_share` `crates/orbivisor-types/src/alert.rs::is_os_patching` | `crates/orbivisor-api/tests/alerts.rs::writes_wait_for_every_node_to_know_notifications`, `crates/orbivisor-api/tests/alerts.rs::condition_trees_wait_for_rule_builder`, `crates/orbivisor-api/tests/alerts.rs::suspicion_rules_wait_for_backup_suspicion`, `crates/orbivisor-api/tests/alerts.rs::default_rules_are_installed_once_after_every_node_knows_alert_safety`, `crates/orbivisor-api/tests/alerts.rs::screen_only_rules_fire_on_screen_and_send_nothing` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` `crates/orbivisor-types/src/alert.rs::ceph_fs_conditions` `crates/orbivisor-types/src/alert.rs::share_conditions` `crates/orbivisor-types/src/alert.rs::os_security_updates_condition` | 시험 |
 | 규칙의 칸은 정한 꼴과 범위 안이다 | `crates/orbivisor-types/src/alert.rs::validate`, `crates/orbivisor-types/src/alert.rs::AlertRuleSpec` | `crates/orbivisor-types/src/alert.rs::validates_rules`, `crates/orbivisor-api/tests/alerts.rs::rules_are_validated` | 시험 |
 | 알림 대상은 겹치지 않는 있는 이름 열여섯까지다 | `crates/orbivisor-types/src/alert.rs::validate`, `crates/orbivisor-api/src/alerts/mod.rs::check_rule` | `crates/orbivisor-types/src/alert.rs::validates_rules`, `crates/orbivisor-api/tests/alerts.rs::rules_are_validated`, `crates/orbivisor-api/tests/alerts.rs::targets_are_admin_only_and_never_show_secrets` | 시험 |
 | 노드·VM 거르기는 뜻이 있는 조건에만 받는다 | `crates/orbivisor-types/src/alert.rs::validate`, `crates/orbivisor-types/src/alert.rs::forbids_nodes` `crates/orbivisor-types/src/alert.rs::about_vms` `crates/orbivisor-types/src/alert.rs::is_ft` | `crates/orbivisor-types/src/alert.rs::validates_rules`, `crates/orbivisor-types/src/alert/tree.rs::filters_on_trees` `crates/orbivisor-types/src/alert.rs::ft_conditions` `crates/orbivisor-types/src/alert.rs::sdn_conditions` | 시험 |
@@ -729,7 +746,7 @@ API는 FC 포트 조건을 쓸 때 구성원의 `fc-san` 지원을 확인하고,
 | vm_metric은 VM이 도는 노드가 켜진 VM의 표본으로 견준다 | `crates/orbivisor-types/src/alert.rs::observe_vm`, `crates/orbivisor-api/src/alerts/engine.rs::observe`, `crates/orbivisor-api/src/alerts/trees.rs::vm_leaf`, `crates/orbivisor-api/src/alerts/engine.rs::latest_vm` | `crates/orbivisor-types/src/alert.rs::reads_metrics_from_samples` | 시험 |
 | 조건 트리의 모양은 한도 안이다 | `crates/orbivisor-types/src/alert/tree.rs::shape`, `crates/orbivisor-types/src/alert/tree.rs::validate` | `crates/orbivisor-types/src/alert/tree.rs::limits` | 시험 |
 | 트리의 잎은 모두 같은 대상을 본다 | `crates/orbivisor-types/src/alert/tree.rs::leaf_subjects`, `crates/orbivisor-types/src/alert/tree.rs::validate` | `crates/orbivisor-types/src/alert/tree.rs::subjects_evaluators_and_positive_leaves` | 시험 |
-| 한 트리는 한 자리에서 평가한다 | `crates/orbivisor-types/src/alert/tree.rs::locality`, `crates/orbivisor-types/src/alert/tree.rs::evaluator` `crates/orbivisor-api/src/alerts/engine.rs::ceph_fs_findings` `crates/orbivisor-api/src/alerts/trees.rs::leader_leaf` `crates/orbivisor-api/src/ceph_fs.rs::our_mount_user` | `crates/orbivisor-types/src/alert/tree.rs::subjects_evaluators_and_positive_leaves` `crates/orbivisor-api/tests/alerts.rs::a_file_system_without_metadata_servers_raises_alerts` | 시험 |
+| 한 트리는 한 자리에서 평가한다 | `crates/orbivisor-types/src/alert/tree.rs::locality`, `crates/orbivisor-types/src/alert/tree.rs::evaluator` `crates/orbivisor-api/src/alerts/engine.rs::ceph_fs_findings` `crates/orbivisor-api/src/alerts/trees.rs::leader_leaf` `crates/orbivisor-api/src/ceph_fs.rs::our_mount_user` `crates/orbivisor-api/src/alerts/engine.rs::share_full_findings` `crates/orbivisor-api/src/alerts/engine.rs::share_failed_findings` `crates/orbivisor-api/src/alerts/engine.rs::os_patch_findings` `crates/orbivisor-api/src/alerts/mod.rs::subject_owner` | `crates/orbivisor-types/src/alert/tree.rs::subjects_evaluators_and_positive_leaves` `crates/orbivisor-api/tests/alerts.rs::a_file_system_without_metadata_servers_raises_alerts` `crates/orbivisor-api/tests/alerts.rs::shared_folders_raise_alerts` `crates/orbivisor-api/tests/alerts.rs::security_updates_to_install_raise_an_alert` | 시험 |
 | 아무 일이 없을 때 참인 트리는 받지 않는다 | `crates/orbivisor-types/src/alert/tree.rs::true_when_nothing` | `crates/orbivisor-types/src/alert/tree.rs::subjects_evaluators_and_positive_leaves` | 시험 |
 | 따로 평가하는 조건은 트리에 넣지 않는다 | `crates/orbivisor-types/src/alert/tree.rs::shape` | `crates/orbivisor-types/src/alert/tree.rs::leader_events_stay_out_of_trees`, `crates/orbivisor-types/src/alert.rs::capacity_conditions` | 시험 |
 | 항의 시간 칸은 맞는 조건에만 받고 오류에 경로를 붙인다 | `crates/orbivisor-types/src/alert/tree.rs::shape`, `crates/orbivisor-types/src/alert.rs::AlertRuleError` | `crates/orbivisor-types/src/alert/tree.rs::leaf_errors_carry_paths` | 시험 |
@@ -748,6 +765,8 @@ API는 FC 포트 조건을 쓸 때 구성원의 `fc-san` 지원을 확인하고,
 | 영역별로 인증서와 토큰의 마지막 만료를 따로 본다 | `crates/orbivisor-types/src/alert.rs::validate_leaf` `crates/orbivisor-types/src/alert.rs::is_realm_credential` `web/src/tasks/target.ts::alertHref` `crates/orbivisor-api/src/alerts/engine.rs::realm_findings` `crates/orbivisor-api/src/alerts/engine.rs::subject_rule` `crates/orbivisor-api/src/alerts/mod.rs::check_rule` `crates/orbivisor-api/src/alerts/trees.rs::leader_leaf` | `crates/orbivisor-api/tests/alerts.rs::expiring_realm_credentials_raise_alerts` `crates/orbivisor-types/src/alert.rs::realm_credential_condition` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 세 조건은 리더가 평가한다. 공유 폴더 사용량은 해당 폴더, 서비스 종료는 VM, OS 보안 업데이트는 노드가 대상이다. 장애가 있는 실제 서비스와 각 배포판의 패키지 상태는 모의 입력으로만 대조했다.
 
 - **419a61f6 대조** — 경보 시험은 활성 MDS 없음과 대기 MDS 없음의 전환 및 외부 풀 제외를 본다. 이름과 사용자 두 조건의 개별 경계와 트리에서의 기능 거절은 코드에서 확인했다.
 

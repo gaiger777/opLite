@@ -1,6 +1,6 @@
 # acme-certificates
 
-> 기준 main `369fe894` (2026-12-30) · 도메인 automation · 계보 계획 73, 178, 197 · 안내서 `docs/guide/cluster.md#api-인증서acme`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 automation · 계보 계획 73, 178, 197 · 안내서 `docs/guide/cluster.md#api-인증서acme`
 
 ## Purpose
 
@@ -682,6 +682,11 @@ API는 설정 `acme`에서 `http_redirect`와 `renew_jitter`만 받아 준 칸�
 CLI는 `orbivisorctl cert`의 명령으로 계정·DNS 공급자·인증서를 다루고, EAB HMAC 키와 DNS 공급자 비밀은 인자의 값으로 받지 않고 파일, 환경
 변수, 터미널 가운데서 받아야 한다(SHALL).
 
+#### Scenario: RFC 2136 서버와 API 서버 지정
+
+- **WHEN** RFC 2136 DNS 자격 증명을 CLI로 등록한다
+- **THEN** `--dns-server`를 요청의 `server`에 담는다. 전역 `--server`는 API 접속 주소로 사용한다
+
 #### Scenario: 계정과 공급자
 
 - **WHEN** `cert account add`, `cert account list`, `cert account get`, `cert account check`, `cert account delete`와 `cert dns add`, `cert dns list`, `cert dns get`,
@@ -820,12 +825,14 @@ API는 `AcmeAccount`·`AcmeDns` 매니페스트를 적용할 때 `/acme-accounts
 | 노드는 살아 있는 인증서를 이름으로 골라 낸다 | `crates/orbivisor-api/src/acme/install.rs::installable` `crates/orbivisor-api/src/api_cert.rs::Issuer` `crates/orbivisor-peer/src/tls.rs::ApiCert` | `crates/orbivisor-api/tests/acme_api.rs::acme_certificates_are_installed_and_picked_by_sni` `crates/orbivisor-api/src/acme/install.rs::per_node_first_and_only_live_ones` `crates/orbivisor-peer/src/tls.rs::named_certs_are_picked_by_sni` `crates/orbivisor-api/tests/acme.rs::http01_per_node_issue_install_and_renew` | 시험 |
 | 만료 조건은 노드가 낼 인증서 가운데 가장 이른 만료를 본다 | `crates/orbivisor-api/src/acme/mod.rs::soonest_expiry` `crates/orbivisor-api/src/alerts/engine.rs::cert_days` `crates/orbivisor-types/src/alert.rs::AlertCondition` | — | 코드 |
 | 갱신 실패 조건은 이어진 실패 수를 본다 | `crates/orbivisor-api/src/alerts/engine.rs::renew_findings` `crates/orbivisor-types/src/alert.rs::AlertCondition` | `crates/orbivisor-api/tests/alerts.rs::certificate_alerts_follow_expiry_and_renew_failures` `crates/orbivisor-types/src/alert.rs::certificate_and_drift_conditions` | 시험 |
-| CLI는 비밀을 인자로 받지 않고 같은 API를 쓴다 | `crates/orbivisorctl/src/cert.rs::cert` `crates/orbivisorctl/src/cert.rs::secret` `crates/orbivisorctl/src/cert.rs::certificate_body` `crates/orbivisorctl/src/client.rs::wait_task` | `crates/orbivisorctl/src/cert.rs::bodies_carry_only_what_was_given` `crates/orbivisorctl/src/cert.rs::rows_per_node` `crates/orbivisorctl/src/cert.rs::renew_reports_the_tasks` | 시험 |
+| CLI는 비밀을 인자로 받지 않고 같은 API를 쓴다 | `crates/orbivisorctl/src/cert.rs::cert` `crates/orbivisorctl/src/cert.rs::secret` `crates/orbivisorctl/src/cert.rs::certificate_body` `crates/orbivisorctl/src/client.rs::wait_task` `crates/orbivisorctl/src/cert.rs::DnsAddArgs` | `crates/orbivisorctl/src/cert.rs::bodies_carry_only_what_was_given` `crates/orbivisorctl/src/cert.rs::rows_per_node` `crates/orbivisorctl/src/cert.rs::renew_reports_the_tasks` | 시험 |
 | 웹은 막히는 스펙을 보내지 않고 리스너가 없는 노드를 미리 알린다 | `web/src/certs/create/cert.tsx::certProblems` `web/src/certs/create/cert.tsx::similarCert` `web/src/certs/create/account.tsx::QuickAccount` `web/src/certs/create/dns.tsx::QuickDns` `web/src/certs/api.ts::http01Missing` `web/src/certs/CertificatesPage.tsx::CertificatesPage` `web/src/certs/create/cert.tsx::certRequest` `crates/orbivisorctl/src/cert.rs::certificate_body` `web/src/certs/CertificatesPage.tsx::IssuedCells` | `web/src/certs/CertificatesPage.test.tsx` `web/src/certs/create/requests.test.ts` | 시험 |
 | Terraform과 매니페스트로도 같은 인증서를 다룬다 | `crates/orbivisor-api/src/declarative/kinds/certificate.rs::CertificateAdapter` `terraform/internal/resources/kinds.go` | `crates/orbivisor-api/tests/declarative_kinds_b.rs::acme_kinds_keep_secrets_out_and_round_trip` `terraform/internal/provider/acc_test.go::TestAccCertificate` | 시험 |
 | ACME 계정과 DNS 공급자도 매니페스트로 다룬다 | `crates/orbivisor-api/src/declarative/kinds/acme_account.rs::AccountAdapter` `crates/orbivisor-api/src/declarative/kinds/acme_dns.rs::DnsAdapter` | `crates/orbivisor-api/tests/declarative_kinds_b.rs::acme_kinds_keep_secrets_out_and_round_trip` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — RFC 2136 서버와 API 서버 지정 조건을 반영했다. CLI 인자와 본문 변환을 대조했다. 외부 DNS 갱신은 미실행이다.
 
 - **369fe894 대조** — `crates/orbivisor-api/src/acme/renewer.rs::shared_runner`는 위트니스를 계속 제외한다. 후보를 고르는 규칙만 확인했으며 실제 임시 리더에서 인증서 주문을 실행하지 않았다. 인계는 `raft-voters`에 있다.
 

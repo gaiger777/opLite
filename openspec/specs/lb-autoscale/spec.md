@@ -1,6 +1,6 @@
 # lb-autoscale
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 network · 계보 계획 156·178-1·178-2 · 안내서 `docs/guide/network.md#자동-확장`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 network · 계보 계획 156·178-1·178-2, 199 · 안내서 `docs/guide/network.md#자동-확장`
 
 ## Purpose
 
@@ -97,11 +97,16 @@ CLI는 `lb autoscale`에서 처음 설정할 때 원본을 요구하고 이후 �
 
 ### Requirement: 리더가 안전하게 읽을 수 있을 때만 조정한다
 
-리더는 모든 노드의 지원을 확인하고 업그레이드나 복원 확인 대기가 없으며 읽기 장벽을 통과한 때만 자동 확장을 처리해야 한다(SHALL).
+리더는 모든 노드의 지원을 확인하고 진행 중인 업그레이드나 복원 확인 대기가 없으며 읽기 장벽을 통과한 때만 자동 확장을 처리해야 한다(SHALL).
+
+#### Scenario: 시작을 기다리는 예약 업그레이드
+
+- **WHEN** 클러스터 업그레이드가 `scheduled` 상태로만 남아 있다
+- **THEN** 예약만으로는 자동 확장을 멈추지 않는다. 업그레이드 목록을 읽지 못하면 조정을 보류한다
 
 #### Scenario: 업그레이드 중
 
-- **WHEN** 10초 주기의 점검에서 미완료 업그레이드를 찾는다
+- **WHEN** 10초 주기의 점검에서 `scheduled`가 아닌 미완료 업그레이드를 찾는다
 - **THEN** 조정을 건너뛰고 문턱을 연속으로 넘긴 시간을 초기화한다
 
 #### Scenario: 리더 교체
@@ -354,7 +359,7 @@ API는 원본 VM을 볼 수 없는 사용자에게 조회와 watch에서 자동 
 | 설정 범위와 문턱이 겹치지 않는지 검사한다 | `crates/orbivisor-types/src/lb_autoscale.rs::validate` `crates/orbivisor-types/src/load_balancer.rs::validate` `crates/orbivisor-api/src/load_balancers.rs::check_autoscale` | `crates/orbivisor-types/src/lb_autoscale.rs::validates_ranges` `crates/orbivisor-api/tests/lb_autoscale.rs::settings_are_checked` | 시험 |
 | CLI는 현재 설정에 지정한 값만 덮어쓴다 | `crates/orbivisorctl/src/lb.rs::lb` `crates/orbivisorctl/src/lb.rs::patch_lb` `crates/orbivisorctl/src/lb.rs::AutoscaleCmd` | — | 코드 |
 | 웹은 선택한 원본과 기본값을 보낸다 | `web/src/lb/autoscale/AutoscaleSection.tsx::AutoscaleSection` | `web/src/lb/autoscale/AutoscaleSection.test.tsx` `crates/orbivisor-types/src/lb_autoscale.rs::defaults_match_the_design` | 시험 |
-| 리더가 안전하게 읽을 수 있을 때만 조정한다 | `crates/orbivisor-api/src/lb_autoscale.rs::tick_once` `crates/orbivisor-api/src/lb_autoscale.rs::run` | — | 코드 |
+| 리더가 안전하게 읽을 수 있을 때만 조정한다 | `crates/orbivisor-api/src/lb_autoscale.rs::tick_once` `crates/orbivisor-api/src/lb_autoscale.rs::run` `crates/orbivisor-api/src/lb_autoscale.rs::may_act` `crates/orbivisor-types/src/upgrade.rs::is_active` | — | 코드 |
 | 확장은 지표 하나의 평균만 높아도 된다 | `crates/orbivisor-api/src/lb_autoscale.rs::members` `crates/orbivisor-api/src/lb_autoscale.rs::step` `crates/orbivisor-types/src/lb_autoscale.rs::average` `crates/orbivisor-types/src/lb_autoscale.rs::observe` | `crates/orbivisor-types/src/lb_autoscale.rs::scale_out_after_the_full_duration_when_any_metric_is_high` `crates/orbivisor-types/src/lb_autoscale.rs::the_average_decides_not_one_member` `crates/orbivisor-types/src/lb_autoscale.rs::stopped_members_do_not_count` | 시험 |
 | 축소 뒤 다시 바빠질 때는 줄이지 않는다 | `crates/orbivisor-types/src/lb_autoscale.rs::average` `crates/orbivisor-types/src/lb_autoscale.rs::observe` | `crates/orbivisor-types/src/lb_autoscale.rs::scale_in_needs_every_metric_low_and_no_missing_sample` `crates/orbivisor-types/src/lb_autoscale.rs::scale_in_is_refused_when_the_rest_would_be_busy` | 시험 |
 | 한 번에 복제 하나를 조정한다 | `crates/orbivisor-api/src/lb_autoscale.rs::step` `crates/orbivisor-api/src/lb_autoscale.rs::decide` `crates/orbivisor-types/src/lb_autoscale.rs::busy` `crates/orbivisor-api/src/lb_autoscale.rs::full` | `crates/orbivisor-api/tests/lb_autoscale.rs::max_clones_and_pause` `crates/orbivisor-api/tests/lb_autoscale.rs::scales_out_and_back_in` | 시험 |
@@ -369,6 +374,8 @@ API는 원본 VM을 볼 수 없는 사용자에게 조회와 watch에서 자동 
 | 원본을 읽을 수 없으면 복제 상태를 숨긴다 | `crates/orbivisor-api/src/load_balancers.rs::hide_autoscale` `crates/orbivisor-api/src/load_balancers.rs::sees_source` `crates/orbivisor-api/src/load_balancers.rs::redact_json` | `crates/orbivisor-api/tests/lb_autoscale.rs::clones_are_hidden_from_users_who_cannot_see_the_source` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 시작 예약과 실행 중인 업그레이드를 구분했다. 예약만 있을 때의 동시 동작은 코드 대조다.
 
 - **계보** — 계획 156에서 원본 선택과 문턱, 복제의 상태 관리, CLI와 웹 설정이 추가됐다. 계획 178-1에서 상한 표시와 경보, 리더의 지표 기록을 더했다. 178-2에서 HTTP 규칙으로 원본과 복제의 범위를 넓혔다.
 - **문서와 코드의 차이** — 안내서 ‘자동 확장’에서 새 차이를 찾지 못했다.

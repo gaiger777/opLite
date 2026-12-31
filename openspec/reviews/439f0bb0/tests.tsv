@@ -1,0 +1,52 @@
+기준	종류	실행 대상	통과	실패	제외	범위·제한
+439f0bb0	Rust 단위	orbivisor-api src/lib.rs	1160	0	3	원본에서 제외한 시험은 inventory::tests::scale_counts_contents_search, simulate::tests::simulate_large_failures, simulate_api::tests::simulate_large_add_vms이다.
+439f0bb0	Rust 단위	orbivisor-api src/bin/orbivisor-api-openapi.rs	0	0	0	이 구성에서 실행 가능한 시험이 없어 0건이다.
+439f0bb0	Rust 통합	orbivisor-api tests/alerts.rs	75	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 통합	orbivisor-api tests/backups.rs	26	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 통합	orbivisor-api tests/ceph_tasks.rs	31	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 통합	orbivisor-api tests/containers.rs	30	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 통합	orbivisor-api tests/cpu_models.rs	10	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 통합	orbivisor-api tests/diagnose.rs	6	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 통합	orbivisor-api tests/drain.rs	23	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 통합	orbivisor-api tests/guest_patches.rs	13	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 통합	orbivisor-api tests/ha.rs	73	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 통합	orbivisor-api tests/host_trust.rs	17	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 통합	orbivisor-api tests/incoming.rs	31	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 통합	orbivisor-api tests/migrate.rs	20	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 통합	orbivisor-api tests/openapi.rs	1	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 통합	orbivisor-api tests/os_patches.rs	8	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 통합	orbivisor-api tests/placement.rs	16	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 통합	orbivisor-api tests/shares.rs	10	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 통합	orbivisor-api tests/snapshot_tasks.rs	59	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 통합	orbivisor-api tests/two_nodes.rs	73	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 단위	orbivisor-driver src/lib.rs	922	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 단위	orbivisor-reconciler src/lib.rs	38	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 통합	orbivisor-reconciler tests/ha.rs	58	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 단위	orbivisor-types src/lib.rs	1678	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 단위	orbivisorctl src/lib.rs	587	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 단위	orbivisorctl src/main.rs	0	0	0	이 구성에서 실행 가능한 시험이 없어 0건이다.
+439f0bb0	Rust 통합	orbivisorctl tests/catalog.rs	0	0	0	이 구성에서 실행 가능한 시험이 없어 0건이다.
+439f0bb0	Rust 단위	orbivisord src/main.rs	655	0	1	원본에서 제외한 시험은 metrics::sampler::tests::tick_time_with_the_meter이다.
+439f0bb0	Rust 통합	orbivisord tests/alerts.rs	0	0	0	이 구성에서 실행 가능한 시험이 없어 0건이다.
+439f0bb0	Rust 통합	orbivisord tests/ha.rs	0	0	0	이 구성에서 실행 가능한 시험이 없어 0건이다.
+439f0bb0	Rust 단위	orbivisor-agent src/lib.rs	64	0	0	첫 실행 61개 통과, 3개 실패. 같은 시험 실행 파일에서 단일 스레드로 64개 모두 재통과한 결과를 집계했다.
+439f0bb0	Rust 단위	orbivisor-cluster src/lib.rs	194	0	3	원본에서 제외한 시험은 folders::tests::quota_apply_cost_with_10k_vms, metering::tests::full_scale_ledger_size, state_machine::tests::history_overhead이다.
+439f0bb0	Rust 단위	orbivisor-peer src/lib.rs	30	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 단위	orbivisor-qemu src/lib.rs	189	0	0	선택한 시험 대상. 전체 워크스페이스 실행은 아님.
+439f0bb0	Rust 통합	orbivisord tests/upgrade.rs	2	0	0	419a61f6 실행 파일에서 교체. os-patching 및 shared-folders의 혼용 구간을 포함한다.
+439f0bb0	웹	Vitest 전체 436개 파일	4843	0	0	첫 실행을 중단한 뒤 변경·실패 관련 45개 파일 896건을 먼저 다시 확인했다. 집계는 마지막 전체 실행만 포함한다.
+439f0bb0	웹 검사	pnpm typecheck	1	0	0	TypeScript 검사. 실제 브라우저 E2E는 미실행이다.
+439f0bb0	패키징	packaging/tests/maint-test.sh	1	0	0	스크립트 단위로 집계했다. 실제 노드에는 설치하지 않았다.
+439f0bb0	패키징	packaging/tests/name-test.sh	1	0	0	스크립트 단위로 집계했다. 실제 노드에는 설치하지 않았다.
+439f0bb0	패키징	packaging/tests/build-deb-test.sh	1	0	0	스크립트 단위로 집계했다. 실제 노드에는 설치하지 않았다.
+439f0bb0	패키징	packaging/tests/update-bundle-test.sh	1	0	0	스크립트 단위로 집계했다. 실제 노드에는 설치하지 않았다.
+439f0bb0	구문	bash -n	1	0	0	scripts/test-patch-iso.sh 및 crates/orbivisor-api/assets/patch-iso.sh의 구문만 확인했다.
+439f0bb0	임시 재현	Q-2031 공유 폴더 사용량과 한도	1	0	0	의심 현상을 확인한 시험이다. 원본 시험 수와 분리한다. 입력·관찰값은 reproduction.md에 있다.
+439f0bb0	임시 재현	Q-2032 스냅샷 100개 상한	1	0	0	의심 현상을 확인한 시험이다. 원본 시험 수와 분리한다. 입력·관찰값은 reproduction.md에 있다.
+439f0bb0	임시 재현	Q-2033 게스트 ISO 원본 소실	1	0	0	의심 현상을 확인한 시험이다. 원본 시험 수와 분리한다. 입력·관찰값은 reproduction.md에 있다.
+439f0bb0	임시 재현	Q-2034 대기 경보의 해제 표시	1	0	0	의심 현상을 확인한 시험이다. 원본 시험 수와 분리한다. 입력·관찰값은 reproduction.md에 있다.
+439f0bb0	임시 재현	Q-2035 명시한 NFS 버전 재시도	1	0	0	의심 현상을 확인한 시험이다. 원본 시험 수와 분리한다. 입력·관찰값은 reproduction.md에 있다.
+439f0bb0	임시 재현	Q-2036 그대로 저장한 공유 폴더 제한	1	0	0	의심 현상을 확인한 시험이다. 원본 시험 수와 분리한다. 입력·관찰값은 reproduction.md에 있다.
+439f0bb0	형식	extract_contracts.py --check	1	0	0	CLI 바이너리와 OpenAPI 문서를 함께 제공했다.
+439f0bb0	형식	check.py	1	0	0	주 계약 2,283개 모두 배정. 오류와 경고 각 0건.
+439f0bb0	형식	openspec validate --all --strict	242	0	0	검증한 스펙 수로 집계했다.

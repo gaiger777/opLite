@@ -1,6 +1,6 @@
 # update-bundles
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 lifecycle · 계보 계획 152, 169, 179 · 안내서 `docs/guide/patching.md#업데이트-파일로-올리기`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 lifecycle · 계보 계획 152, 169, 179, 199 · 안내서 `docs/guide/patching.md#업데이트-파일로-올리기`
 
 ## Purpose
 
@@ -163,6 +163,11 @@ API는 온라인인 비위트니스 노드 중 `pending` 또는 `failed`인 노�
 
 노드는 로컬 파일이 없거나 무결성 확인에 실패하면 최초 수신 노드와 해당 파일을 준비한 다른 노드 순으로 가져오기를 시도해야 한다(SHALL).
 
+#### Scenario: 패치 ISO의 노드 간 전송
+
+- **WHEN** 풀을 사용하는 서비스에 패치 전용 파일 이름으로 다운로드 요청이 온다
+- **THEN** 일반 업데이트 패키지 목록과 별개로 노드 패치 원본으로 선택했거나 미완료 게스트 패치 작업이 참조하는 `Ready` 볼륨만 찾아 이 노드에서 읽을 수 있는 ISO를 돌려준다. 볼륨을 찾지 못하거나 파일을 읽을 수 없으면 404를 돌려준다
+
 #### Scenario: 수신 노드와 연결 끊김
 
 - **WHEN** 최초 수신 노드가 응답하지 않고 다른 노드의 `ready` 목록에 해당 파일이 있다
@@ -314,7 +319,7 @@ CLI는 묶음 관리 명령을 해당 API로 보내고 목록의 `ROLLBACK` 열�
 | 다시 준비할 노드를 고른다 | `crates/orbivisor-api/src/update_bundles.rs::prepare_bundle` `crates/orbivisor-api/src/update_bundles.rs::prepare_all` `crates/orbivisor-api/src/update_bundles.rs::view` | `crates/orbivisor-api/tests/update_bundles.rs::a_node_that_cannot_install_says_why_and_can_prepare_again` | 시험 |
 | 노드가 설치할 파일을 직접 고른다 | `crates/orbivisor-api/src/update_bundles.rs::plan` `crates/orbivisor-types/src/update_bundle.rs::os_targets` `crates/orbivisor-types/src/update_bundle.rs::pick` `crates/orbivisor-types/src/update_bundle.rs::verified` `crates/orbivisor-types/src/update_bundle.rs::ROLLBACK_FLOOR` | `crates/orbivisor-types/src/update_bundle.rs::a_signed_manifest_is_read_and_picks_the_nodes_packages` `crates/orbivisor-api/tests/update_bundles.rs::a_bundle_for_another_os_does_not_fit` `crates/orbivisor-api/tests/update_bundles.rs::older_and_equal_bundles_do_not_start_an_upgrade` `crates/orbivisor-api/tests/update_bundles.rs::a_bundle_below_the_floor_is_refused` | 시험 |
 | 앞 판 묶음의 설치 시험과 실제로 내릴 권한을 구분한다 | `crates/orbivisor-api/src/update_bundles.rs::test_install` `crates/orbivisor-api/src/update_bundles.rs::prepare` `crates/orbivisor-api/src/update_bundles.rs::install_script` `crates/orbivisor-api/src/update_bundles.rs::downgrade_flag` | `crates/orbivisor-api/tests/update_bundles.rs::an_older_bundle_is_prepared_and_checked_with_its_own_binary` `crates/orbivisor-api/tests/update_bundles.rs::an_older_deb_is_tested_as_a_downgrade` `crates/orbivisor-api/tests/update_bundles.rs::a_plain_upgrade_never_downgrades` | 시험 |
-| 노드 사이에서 필요한 파일만 가져온다 | `crates/orbivisor-api/src/update_bundles.rs::prepare_files` `crates/orbivisor-api/src/update_bundles.rs::intact` `crates/orbivisor-api/src/update_bundles.rs::fetch` `crates/orbivisor-api/src/update_bundles.rs::fetch_from` | — | 코드 |
+| 노드 사이에서 필요한 파일만 가져온다 | `crates/orbivisor-api/src/update_bundles.rs::prepare_files` `crates/orbivisor-api/src/update_bundles.rs::intact` `crates/orbivisor-api/src/update_bundles.rs::fetch` `crates/orbivisor-api/src/update_bundles.rs::fetch_from` `crates/orbivisor-api/src/update_bundles.rs::file` `crates/orbivisor-api/src/os_patch_files.rs::serve` `crates/orbivisor-api/src/os_patch_files.rs::volume_of` | — | 코드 |
 | 설치 시험에서는 실제로 설치하지 않는다 | `crates/orbivisor-api/src/update_bundles.rs::prepare_files` `crates/orbivisor-api/src/update_bundles.rs::test_install` | `crates/orbivisor-api/tests/update_bundles.rs::a_signed_bundle_is_stored_prepared_and_deleted` `crates/orbivisor-api/tests/update_bundles.rs::a_node_that_cannot_install_says_why_and_can_prepare_again` | 시험 |
 | 설치된 판의 패키지 키로 RPM을 확인한다 | `crates/orbivisor-api/src/update_bundles.rs::check_signatures` `crates/orbivisor-api/src/update_bundles.rs::rpmkeys` `crates/orbivisor-api/src/update_bundles.rs::test_install` `crates/orbivisor-api/src/update_bundles.rs::install_script` | `crates/orbivisor-api/tests/update_bundles.rs::a_package_that_the_installed_key_did_not_sign_is_refused` `crates/orbivisor-api/tests/update_bundles.rs::a_node_with_a_package_key_takes_no_deb` | 시험 |
 | 준비한 판과 노드 판을 비교해 시작을 제한한다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::chosen_bundle` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::bundle_checks` `crates/orbivisor-api/src/update_bundles.rs::choose` | `crates/orbivisor-api/tests/update_bundles.rs::older_and_equal_bundles_do_not_start_an_upgrade` `crates/orbivisor-api/tests/update_bundles.rs::a_node_that_cannot_install_says_why_and_can_prepare_again` | 시험 |
@@ -324,6 +329,8 @@ CLI는 묶음 관리 명령을 해당 API로 보내고 목록의 `ROLLBACK` 열�
 | 되돌릴 수 있는 앞 판은 모두 롤백용으로 표시한다 | `web/src/settings/UpdateBundles.tsx::useRunningVersions` `web/src/settings/UpdateBundles.tsx::bundleUse` `web/src/settings/UpdateBundles.tsx::BundleList` | `web/src/settings/ClusterUpgradeSection.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 패치 ISO의 노드 간 전송 조건을 반영했다. 해당 경계는 코드 대조다.
 
 - **이번 증분** — 계획 179에서 파일 준비와 롤백 가능 여부는 별개다. `upgrade-rollback`이 공통 기능이 아니면 자동 확인을 생략하는 분기는 코드로 확인했다. `upgrade-rollback`에서 상태를 다시 읽는 절차, 손실 동의, 시작 조건과 설치 직전 검사를 다룬다.
 

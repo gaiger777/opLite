@@ -1,6 +1,6 @@
 # confidential-vm
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 access · 계보 계획 106 · 안내서 `docs/guide/security.md#기밀-vmsev-snptdx`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 access · 계보 계획 106, 194 · 안내서 `docs/guide/security.md#기밀-vmsev-snptdx`
 
 ## Purpose
 
@@ -63,6 +63,11 @@ API는 `POST /vms`, `PUT /vms/{key}`, 스냅샷 되돌리기로 쓸 스펙에 `c
 API는 `POST /vms`, `PUT /vms/{key}`, 스냅샷 되돌리기로 쓸 기밀 VM의 스펙이 칸 검증을 지났는데 함께 쓸 수 없는 칸이 있으면 400 `confidential_conflicts`로 거절하고
 `details.conflicts`에 걸린 칸을 모두 `machine`, `firmware`, `secure_boot`, `tpm`, `gpus`, `hugepages`, `max_memory_mib`, `max_vcpus`, `cpu`, `numa_memory` 차례로
 담아야 한다(SHALL).
+
+#### Scenario: 기밀 VM의 공유 폴더 제한
+
+- **WHEN** 공유 폴더가 있는 VM을 기밀 VM으로 만들려고 한다
+- **THEN** 함께 쓸 수 없는 칸 목록에 `shares`를 포함한다
 
 #### Scenario: 칸마다의 조건
 
@@ -601,7 +606,7 @@ CLI는 `vm create`와 `vm set`의 `--confidential`로 `sev-snp`나 `tdx`를 넣�
 |---|---|---|---|
 | 기밀 표시는 기술 이름 하나다 | `crates/orbivisor-types/src/vm.rs::VmSpec` `crates/orbivisor-types/src/cvm.rs::CvmTech` | `crates/orbivisor-types/src/vm.rs::confidential_is_omitted_when_unset_and_round_trips` | 시험 |
 | 모든 노드가 기능을 알릴 때만 기밀 VM을 받는다 | `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/cluster.rs::missing_feature` | `crates/orbivisor-api/tests/confidential.rs::confidential_vm_waits_for_every_node_to_know_confidential_vm` | 시험 |
-| 함께 쓸 수 없는 칸은 모두 한꺼번에 알려 거절한다 | `crates/orbivisor-types/src/vm.rs::confidential_conflicts` `crates/orbivisor-api/src/vms.rs::check_confidential` | `crates/orbivisor-types/src/vm.rs::confidential_conflicts_table` `crates/orbivisor-api/tests/confidential.rs::confidential_vm_lists_every_conflict` | 시험 |
+| 함께 쓸 수 없는 칸은 모두 한꺼번에 알려 거절한다 | `crates/orbivisor-types/src/vm.rs::confidential_conflicts` `crates/orbivisor-api/src/vms.rs::check_confidential` | `crates/orbivisor-types/src/vm.rs::confidential_conflicts_table` `crates/orbivisor-api/tests/confidential.rs::confidential_vm_lists_every_conflict` `crates/orbivisor-types/src/vm.rs::a_vm_without_shares_is_unchanged` | 시험 |
 | 새로 고른 기술은 준비된 노드가 있어야 한다 | `crates/orbivisor-api/src/vms.rs::check_confidential` `crates/orbivisor-api/src/snapshots.rs::revert_snapshot` `crates/orbivisor-api/src/tasks/clone.rs::create_vm` | `crates/orbivisor-api/tests/confidential.rs::confidential_vm_needs_a_node_ready_for_its_technology` | 시험 |
 | 기밀 표시는 꺼진 VM에서만 바꾼다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/vms.rs::is_stopped` | `crates/orbivisor-api/tests/confidential.rs::confidential_cannot_change_while_running` | 시험 |
 | 노드는 기술마다 처음 빠진 것을 까닭으로 알린다 | `crates/orbivisor-driver/src/cvm.rs::detect` `crates/orbivisor-driver/src/qemu.rs::confidential_caps` `crates/orbivisord/src/member.rs` | `crates/orbivisor-driver/src/cvm.rs::snp_ready_node` `crates/orbivisor-driver/src/cvm.rs::snp_disabled_reasons_follow_the_table_order` `crates/orbivisor-driver/src/cvm.rs::tdx_ready_and_disabled` `crates/orbivisor-driver/src/cvm.rs::cpus_without_the_flags_are_unsupported_and_slots_are_optional` | 시험 (실기 미확인) |
@@ -625,6 +630,8 @@ CLI는 `vm create`와 `vm set`의 `--confidential`로 `sev-snp`나 `tdx`를 넣�
 | 웹은 기밀 VM을 배지로 알리고 증명 재료를 계산값으로 표시한다 | `web/src/vms/detail/ConfidentialCard.tsx::ConfidentialCard` `web/src/nodes/NodeConfidentialCard.tsx::NodeConfidentialCard` `web/src/vms/VmListPage.tsx` `web/src/vms/detail/VmHeader.tsx` | `web/src/vms/detail/ConfidentialCard.test.tsx` `web/src/nodes/NodeConfidentialCard.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 기밀 VM의 공유 폴더 제한 조건을 반영했다. 공유를 넣은 경우와 비운 경우의 자료형 시험을 대조했다.
 
 - **계보**: 설계 `docs/superpowers/specs/2026-12-15-confidential-vm-design.md`와 계획 `docs/superpowers/plans/2026-12-15-plan106-confidential-vm.md`(타입·노드 능력·API·웹의 네
   단계). 계획의 실행 기록이 설계와 다르게 만든 곳(C 비트를 CPUID에서 읽기, 충돌 칸 이름, 예약 스냅샷)을 밝힌다.

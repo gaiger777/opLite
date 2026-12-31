@@ -1,6 +1,6 @@
 # alert-rule-builder
 
-> 기준 main `419a61f6` (2026-12-30) · 도메인 observe · 계보 계획 82, 120, 178, 181, 182, 183, 184, 185, 189, 193, 194 · 안내서 `docs/guide/cluster.md#여러-조건-규칙조건-트리`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 observe · 계보 계획 82, 120, 178, 181, 182, 183, 184, 185, 189, 193, 194, 199 · 안내서 `docs/guide/cluster.md#여러-조건-규칙조건-트리`
 
 ## Purpose
 
@@ -184,7 +184,7 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
 
 - **GIVEN** `rule-builder`를 모르는 노드 `node-old`가 있다
 - **WHEN** 규칙 만들기를 연다
-- **THEN** 조건 더하기 단추가 꺼지고 `node-old`를 적은 까닭이 보이며, 간단 폼은 미리 보기를 저절로 묻지 않는다
+- **THEN** 그리고·또는 추가 단추가 모두 꺼지고 `node-old`를 적은 까닭이 보이며, 간단 폼은 미리 보기를 저절로 묻지 않는다
 
 #### Scenario: 섞을 수 없는 조건
 
@@ -225,6 +225,32 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
 - **WHEN** 템플릿 "노드 과부하"를 고른다
 - **THEN** 조건이 `node.cpu > 90 for 5m and node.mem_percent > 90`으로 시작하는 나무로 바뀌고 되돌리기로 앞의 조건이 돌아온다
 - **AND** `hardware-health`를 모르는 노드가 있으면 하드웨어 템플릿은 고를 수 없다
+
+### Requirement: 조건 사이의 연결을 바꾸기 전에 묶일 범위를 고른다
+
+웹의 공통 트리 편집기는 조건을 번호로 표시하고 그리고·또는 연결을 바꿀 때 결과 식을 제시하며 한도를 넘는 선택을 막아야 한다(SHALL).
+
+#### Scenario: 조건을 더한다
+
+- **WHEN** `1 그리고 2`에서 두 번째 조건에 또는으로 잇는다
+- **THEN** `1 그리고 (2 또는 3)`이 된다. 아래에서 전체에 또는으로 이으면 `(1 그리고 2) 또는 3`이 된다
+- **AND** 같은 연결을 쓸 때는 선택한 블록 다음에 넣는다. 추가한 결과가 세 조건 이상이면 추가 단추에서 결과 식을 미리 볼 수 있다
+
+#### Scenario: 두 조건의 연결을 바꾼다
+
+- **WHEN** `1 그리고 2`의 연결을 바꾼다
+- **THEN** 전체를 `1 또는 2`로 바꾸는 선택만 있다
+
+#### Scenario: 세 조건의 연결을 바꾼다
+
+- **WHEN** `1 그리고 2 그리고 3`에서 마지막 연결을 누른다
+- **THEN** `1 그리고 (2 또는 3)`, `(1 그리고 2) 또는 3`, `1 또는 2 또는 3`을 보인다
+- **AND** 둘만 묶기·앞뒤로 나누기·전체 바꾸기 중 선택한 식을 적용한다
+
+#### Scenario: 첫 조건을 지운다
+
+- **WHEN** `1 그리고 (2 또는 3)`에서 1을 지운다
+- **THEN** 남은 유일한 묶음에 부정과 지속 시간이 모두 없을 때만 맨 위로 올린다. 부정이나 지속 시간이 있으면 안쪽 묶음으로 유지한다
 
 ### Requirement: 웹 작성기는 지금 평가를 서버의 한도에 맞춰 묻는다
 
@@ -287,6 +313,11 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
 
 웹 빌더는 블록 선택 목록과 나머지 잎을 합쳐 식의 조건 이름을 판별하고 메뉴에 없는 기존 조건도 선택한 값으로 표시해야 한다(SHALL).
 
+#### Scenario: 보안 업데이트와 공유 폴더 조건
+
+- **WHEN** 웹에서 `os_security_updates`·`share_failed`·`share_nearly_full`을 식으로 내보내고 다시 읽는다
+- **THEN** 조건 종류를 유지하며 대상은 각각 노드, VM, 공유 폴더다. 셋은 `OTHER_KINDS`에 속한다
+
 #### Scenario: 포트와 USB 조건을 식으로 다시 읽는다
 
 - **WHEN** `node_fc_port_down`, `usb_disconnected`, `pool_path_down`, `wire_encryption_failed`, `port_mirror_failed`, `router_bgp_down`, `evpn_down`, `node_untrusted` 또는 `ft_unprotected`에 지속 시간 60초를 넣어 식으로 내보낸 뒤 다시 읽는다
@@ -307,11 +338,12 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
 | 식 언어는 조건 트리와 서로 바뀐다 | `crates/orbivisor-types/src/alert/expr.rs::parse`, `crates/orbivisor-types/src/alert/expr.rs::print_rule`, `web/src/rules/expr.ts::print` `web/src/rules/expr.ts::generic` `web/src/rules/tree.ts::LEAF_KINDS` | `crates/orbivisor-types/tests/rule_expr.rs::fixture_table_round_trips`, `crates/orbivisor-types/src/alert/expr.rs::errors_have_columns`, `web/src/rules/expr.test.ts`, `crates/orbivisor-types/src/alert/expr.rs::non_canonical_inputs` | 시험 |
 | CLI는 규칙을 식으로 보이고 저장하지 않고 미리 본다 | `crates/orbivisorctl/src/alerts.rs::rule_row`, `crates/orbivisorctl/src/alerts.rs::preview_body`, `crates/orbivisorctl/src/alerts.rs::alert` | `crates/orbivisorctl/src/alerts.rs::preview_asks_without_saving_and_lists_show_expressions` | 시험 |
 | 웹 규칙 빌더는 서버가 받을 트리만 만들게 한다 | `web/src/alerts/RuleForm.tsx::initialState`, `web/src/rules/tree.ts::kindFits`, `web/src/rules/TemplateMenu.tsx::useHardwareReady`, `web/src/alerts/create/rule.tsx`, `web/src/alerts/rules.ts`, `web/src/rules/templates.ts`, `web/src/rules/expr.ts` `web/src/rules/tree.ts::subjectOf` `web/src/rules/tree.ts::TREE_KINDS` `web/src/rules/tree.ts::evaluatorOf` `web/src/rules/tree.ts::leafOfKind` `web/src/rules/tree.ts::needsBuilder` `web/src/alerts/RuleForm.tsx::ruleValueOf` `web/src/alerts/RuleForm.tsx::applyRoot` `web/src/rules/RuleTree.tsx` `crates/orbivisor-types/src/alert.rs::validate_leaf` `web/src/alerts/rules.ts::takesNodes` | `web/src/rules/RuleBuilder.test.tsx`, `web/src/rules/tree.test.ts`, `web/src/alerts/create/RuleComposer.test.tsx`, `web/src/alerts/create/rule.test.ts`, `web/src/rules/RuleHardware.test.tsx`, `web/src/alerts/rules.test.ts` `web/src/rules/expr.test.ts` | 시험 |
+| 조건 사이의 연결을 바꾸기 전에 묶일 범위를 고른다 | `web/src/rules/TreeEditor.tsx::Formula` `web/src/rules/TreeEditor.tsx::JoinButton` `web/src/rules/TreeEditor.tsx::Link` `web/src/rules/tree.ts::joinTo` `web/src/rules/tree.ts::linkChoices` `web/src/rules/tree.ts::tidy` | `web/src/rules/tree.test.ts` `web/src/rules/RuleBuilder.test.tsx` | 시험 |
 | 웹 작성기는 지금 평가를 서버의 한도에 맞춰 묻는다 | `web/src/alerts/create/RulePreview.tsx`, `web/src/composer/useServerCheck.ts`, `web/src/rules/RuleTree.tsx` | `web/src/alerts/create/RuleComposer.test.tsx`, `web/src/rules/RuleBuilder.test.tsx` | 시험 |
 | 웹 작성기는 알림 대상이 없으면 그 자리에서 webhook 대상을 만들게 한다 | `web/src/alerts/create/rule.tsx`, `web/src/alerts/create/target.tsx` | `web/src/alerts/create/RuleComposer.test.tsx` | 시험 |
 | 부하 분산 인증서와 오류 응답의 문턱을 식으로 주고받는다 | `web/src/rules/tree.ts::TREE_KINDS` `web/src/rules/tree.ts::LEAF_KINDS` `web/src/rules/expr.ts::printRule` `web/src/rules/expr.ts::parseRule` `web/src/rules/RuleTree.tsx` `web/src/alerts/rules.ts::CONDITION_KINDS` | — | 코드 |
 | VM 되읽기 속도를 식으로 바꾼다 | `web/src/rules/expr.ts::printRule` `web/src/rules/expr.ts::parseRule` | — | 코드 |
-| 블록 목록 밖의 조건도 식에서 원래 종류를 유지한다 | `web/src/rules/tree.ts::TREE_KINDS` `web/src/rules/tree.ts::OTHER_KINDS` `web/src/rules/tree.ts::LEAF_KINDS` `web/src/rules/expr.ts::generic` `web/src/rules/RuleTree.tsx::RuleBuilder` `web/src/rules/RuleTree.tsx::AlertLeafFields` | `web/src/rules/expr.test.ts` `web/src/rules/RuleBuilder.test.tsx` | 시험 |
+| 블록 목록 밖의 조건도 식에서 원래 종류를 유지한다 | `web/src/rules/tree.ts::TREE_KINDS` `web/src/rules/tree.ts::OTHER_KINDS` `web/src/rules/tree.ts::LEAF_KINDS` `web/src/rules/expr.ts::generic` `web/src/rules/RuleTree.tsx::RuleBuilder` `web/src/rules/RuleTree.tsx::AlertLeafFields` `web/src/rules/tree.ts::subjectOf` | `web/src/rules/expr.test.ts` `web/src/rules/RuleBuilder.test.tsx` | 시험 |
 
 ## 확인 메모
 
@@ -324,6 +356,7 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
 - **계보**: `docs/superpowers/specs/2026-12-01-rule-builder-hardware-design.md` 5~6절(계획 82)이 식 언어, 미리 보기, 웹 빌더를 더했다. 계획 120이
   작성기의 미리 보기 칸을 더했다. 2026-12-26에 `alert-rules`에서 나눴다.
 - **문서와 코드의 차이**:
+  - `docs/guide/web-ui.md`의 “그리고·또는 섞기”는 이웃 둘과 전체 중 하나를 고른다고 적었다. `web/src/rules/tree.ts::linkChoices`는 셋 이상일 때 앞뒤로 나눠 연결하는 선택도 준다.
   - `docs/guide/cluster.md` "여러 조건 규칙" 버전 — `-preview`도 모든 노드가 `rule-builder`를 알아야 쓰고 아니면 409라고 한다 — API는 기능을 보지
     않고 200으로 답하며 옛 노드를 `unsupported`에 적는다(`crates/orbivisor-api/src/alerts/preview.rs::preview_alert_rule`). 웹만 옛 노드가 있으면 묻지 않는다.
   - `docs/guide/declarative.md` — `apply_set_drift`와 인증서 조건이 CLI 경보 규칙 명령과 웹 폼에 없다고 한다 — CLI는 `--when 'apply_set_drift'`와
@@ -331,6 +364,7 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
   - `docs/superpowers/specs/2026-12-01-rule-builder-hardware-design.md` 5.1절과 계획 82의 제한 — 저장된 규칙이면 노드의 잎 타이머로 "참인 채 지난
     시간"을 붙인다고 한다 — 같은 spec으로 저장된 규칙의 활성 경보가 시작된 때로 센다(`crates/orbivisor-api/src/alerts/preview.rs::here`).
 - **시험이 없는 시나리오**:
+  - 추가 단추의 미리 보기 여부와 한도별 선택 차단, 새 조건의 대상 분류는 코드로 대조했다.
   - 제품 시험은 부하 분산기 두 조건의 간단 폼 기본값을 확인한다. 두 조건의 미리 보기, 트리 대상·평가 자리와 식 왕복을 직접 보는 제품 시험은 찾지 못했다. 별도 임시 Vitest에서는 두 조건 모두 `printRule` 뒤 `parse`로 원래 조건이 되는 것을 확인했다.
   - 미리 보기는 저장하지 않고 지금 값으로 평가한다 — "울리고 있는 규칙"(CLI 표시만 시험한다).
   - 미리 보기는 평가 자리마다 정한 곳에서 묻는다 — "리더 메모리에만 있는 값", "꺼진 옛 노드", "상태를 읽지 못하는 노드".

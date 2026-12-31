@@ -1,6 +1,6 @@
 # physical-network
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 network · 계보 계획 52, 75, 82 · 안내서 `docs/guide/network.md#물리-네트워크-포트본딩lldp`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 network · 계보 계획 52, 75, 82 · 안내서 `docs/guide/network.md#물리-네트워크-포트본딩lldp`
 
 ## Purpose
 
@@ -353,6 +353,11 @@ API는 역할이 `uplink`·`underlay`·`service`인 포트의 장애(아래 장�
 API는 네트워크마다 위트니스가 아닌 노드의 `state`를, 실을 수단이 없으면 `absent`, 노드가 오프라인이거나 터널 주소의 인터페이스를 지금도 기억에서도 찾지
 못하면 `unknown`, 그 밖에는 사슬의 상태인 `up`·`degraded`·`down`으로 답해야 한다(SHALL).
 
+#### Scenario: 장치 종류 조회의 빈 항목
+
+- **WHEN** 링크 종류로 걸러 조회한 JSON 목록이 `[{},{}]`처럼 빈 객체로만 이루어졌다
+- **THEN** 다리 목록과 다른 관리자의 다리, 오버레이와 OVN 물리망에서 참조하는 다리 이름을 읽을 때 빈 객체를 건너뛴다
+
 #### Scenario: 노드마다 다르다
 
 - **GIVEN** 네트워크 `lan`이 브리지 `vmbr0`을 쓴다
@@ -650,7 +655,7 @@ CLI는 `node interfaces <NODE>`에서 인터페이스마다 한 줄과 본딩의
 | 포트의 상태는 아래 사슬까지 보고 정한다 | `crates/orbivisor-types/src/physical.rs::health_at` `crates/orbivisor-types/src/physical.rs::redundant` | `crates/orbivisor-types/src/physical.rs::bridge_health_needs_every_uplink_down` `crates/orbivisor-types/src/physical.rs::vlan_on_a_bond_under_a_bridge` `crates/orbivisor-types/src/physical.rs::an_admin_down_bridge_is_down` `crates/orbivisor-types/src/physical.rs::bond_member_down_is_degraded_then_down` | 시험 |
 | 주소를 잃거나 사라진 기억 포트는 끊김이다 | `crates/orbivisor-types/src/physical.rs::Host` `crates/orbivisor-types/src/physical.rs::ports` | `crates/orbivisor-types/src/physical.rs::underlay_falls_back_to_the_last_seen_port` `crates/orbivisor-types/src/physical.rs::a_service_port_that_lost_its_address_stays_watched` `crates/orbivisor-types/src/physical.rs::a_missing_bond_member_degrades_the_bond` | 시험 |
 | 장애마다 위로 닿는 영향을 셈한다 | `crates/orbivisor-types/src/physical.rs::build` `crates/orbivisor-types/src/physical.rs::link_severity` `crates/orbivisor-types/src/physical.rs::link_faults` | `crates/orbivisor-api/tests/dashboard.rs::physical_topology_follows_the_chain_and_caches_until_the_input_changes` `crates/orbivisor-types/src/physical.rs::bond_degraded_without_a_link_down_is_reported_on_the_bond` `crates/orbivisor-types/src/physical.rs::impact_caps_vm_ids` `crates/orbivisor-types/src/physical.rs::an_admin_down_bridge_is_down` `crates/orbivisor-types/src/physical.rs::old_nodes_guess_the_vlan_parent_from_the_name` `crates/orbivisor-types/src/physical.rs::addressed_ports_are_service_ports` `crates/orbivisor-types/src/physical.rs::underlay_falls_back_to_the_last_seen_port` | 시험 |
-| 네트워크마다 노드별 상태를 답한다 | `crates/orbivisor-types/src/physical.rs::build` `crates/orbivisor-types/src/physical.rs::carrier` | `crates/orbivisor-types/src/physical.rs::missing_bridge_offline_and_witness_nodes` `crates/orbivisor-types/src/physical.rs::vlan_network_needs_a_vlan_aware_bridge` `crates/orbivisor-types/src/physical.rs::provider_physnet_follows_the_node_bridge` `crates/orbivisor-types/src/physical.rs::sdn_overlay_follows_the_encap_address` `crates/orbivisor-types/src/physical.rs::underlay_falls_back_to_the_last_seen_port` | 시험 |
+| 네트워크마다 노드별 상태를 답한다 | `crates/orbivisor-types/src/physical.rs::build` `crates/orbivisor-types/src/physical.rs::carrier` `crates/orbivisor-driver/src/net.rs::links_of_type` `crates/orbivisor-driver/src/net.rs::parse_bridges` `crates/orbivisor-driver/src/net.rs::foreign_bridges` `crates/orbivisor-driver/src/net.rs::parse_overlay_links` `crates/orbivisor-driver/src/ovn/physnet.rs::parse_links` | `crates/orbivisor-types/src/physical.rs::missing_bridge_offline_and_witness_nodes` `crates/orbivisor-types/src/physical.rs::vlan_network_needs_a_vlan_aware_bridge` `crates/orbivisor-types/src/physical.rs::provider_physnet_follows_the_node_bridge` `crates/orbivisor-types/src/physical.rs::sdn_overlay_follows_the_encap_address` `crates/orbivisor-types/src/physical.rs::underlay_falls_back_to_the_last_seen_port` `crates/orbivisor-driver/src/net.rs::parses_bridges` `crates/orbivisor-driver/src/ovn/physnet/tests.rs::links_are_read_without_details` | 시험 |
 | 노드에 없는 네트워크에 붙은 VM을 알린다 | `crates/orbivisor-types/src/physical.rs::build` | `crates/orbivisor-types/src/physical.rs::nics_on_networks_missing_from_the_node_are_unreachable` | 시험 |
 | 옛 판 노드는 이름으로 짐작하고 표시한다 | `crates/orbivisor-types/src/physical.rs::Host` `crates/orbivisor-types/src/physical.rs::build` | `crates/orbivisor-types/src/physical.rs::old_nodes_guess_the_vlan_parent_from_the_name` | 시험 |
 | 링크 조건은 모든 노드가 기능을 알 때만 받는다 | `crates/orbivisor-api/src/alerts/mod.rs::check_rule` `crates/orbivisor-types/src/alert.rs::is_link` | `crates/orbivisor-api/tests/alerts.rs::link_rules_wait_for_every_node_to_know_link_alerts` | 시험 |
@@ -667,6 +672,8 @@ CLI는 `node interfaces <NODE>`에서 인터페이스마다 한 줄과 본딩의
 | 웹은 물리 관계를 읽지 못하면 장애가 없다고 하지 않는다 | `web/src/dashboard/NodesOverview.tsx::NodesOverview` `web/src/dashboard/DetailPanel.tsx::ClusterSummary` | `web/src/dashboard/NodesOverview.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 장치 종류 조회의 빈 항목 조건을 반영했다. 파서와 시험 입력을 대조했다. 커널 모듈이 없는 장비에서는 확인하지 않았다.
 
 - **계보**:
   - 계획 52가 인터페이스 보고, 본딩 포트 상태, 본딩 알림(감사와 Task `bond-degraded`), CLI `node interfaces`를 만들었다.

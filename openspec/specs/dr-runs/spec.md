@@ -1,6 +1,6 @@
 # dr-runs
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 protection · 계보 계획 76, 179 · 안내서 `docs/guide/backup.md#시험-장애-조치`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 protection · 계보 계획 76, 179, 194 · 안내서 `docs/guide/backup.md#시험-장애-조치`
 
 ## Purpose
 
@@ -129,6 +129,11 @@ API는 시험과 재해 장애 조치를 시작할 때 `point_in_time` 이전의
 
 리더는 시험의 VM을 `<vm>-drt` 이름과 라벨 `orbivisor.io/dr-test=<계획>`으로 폴더 `dr-test/<계획>`에 복원하고, 복구 지점이 쓰는 원본
 네트워크 가운데 `test_networks`에 없는 것마다 라우터와 업링크가 없는 거품 네트워크 `drt-<계획>-<번호>`를 먼저 만들어 그 자리에 붙여야 한다(SHALL).
+
+#### Scenario: 재해 복구에서 공유 폴더 제외
+
+- **WHEN** 시험 복구이거나 실제 복구에서 참조하는 공유 폴더 중 하나라도 없거나 삭제 중이다
+- **THEN** `no_shares`를 켜서 공유 연결을 전부 제외한다
 
 #### Scenario: 거품에서 되살린다
 
@@ -451,7 +456,7 @@ CLI는 `dr test`와 `dr cleanup`에 `--wait`를, `dr run`에 `--watch`를 주면
 | 시험은 지난 시험이 남긴 것이 있으면 시작하지 않는다 | `crates/orbivisor-api/src/dr/mod.rs::test_plan` `crates/orbivisor-api/src/dr/mod.rs::leftovers` | `crates/orbivisor-api/tests/dr.rs::actions_check_the_request_and_make_run_records` | 시험 |
 | 시험 네트워크는 밖과 끊겨 있어야 한다 | `crates/orbivisor-api/src/dr/mod.rs::routed_networks` `crates/orbivisor-api/src/bubble.rs::routed` | `crates/orbivisor-api/tests/dr.rs::actions_check_the_request_and_make_run_records` `crates/orbivisor-api/tests/dr.rs::tests_without_sdn_need_every_test_network` | 시험 |
 | 복구 지점이 없는 VM은 명시해야 건너뛴다 | `crates/orbivisor-api/src/dr/mod.rs::check_points` `crates/orbivisor-types/src/dr.rs::start` | `crates/orbivisor-api/tests/dr.rs::actions_check_the_request_and_make_run_records` `crates/orbivisor-types/src/dr/tests.rs::skip_vms_skips_only_the_named_vms` `crates/orbivisor-types/src/dr/tests.rs::allowed_missing_points_are_skipped_not_failed` | 시험 |
-| 시험은 시험 네트워크와 거품에 시험 이름으로 되살린다 | `crates/orbivisor-types/src/dr.rs::restore_action` `crates/orbivisor-api/src/dr/scheduler.rs::create_bubble` `crates/orbivisor-api/src/dr/scheduler.rs::bubble_subnets` `crates/orbivisor-api/src/dr/scheduler.rs::resolve_folder` | `crates/orbivisor-api/tests/dr.rs::a_test_run_recovers_groups_in_a_bubble_and_cleanup_removes_them` `crates/orbivisor-types/src/dr/tests.rs::test_run_uses_bubbles_and_test_names` `crates/orbivisor-types/src/dr/tests.rs::a_foreign_network_with_the_bubble_name_fails_the_bubble` `crates/orbivisor-types/src/dr/tests.rs::runs_finish_only_after_labels_and_skip_refused_restores` | 시험 |
+| 시험은 시험 네트워크와 거품에 시험 이름으로 되살린다 | `crates/orbivisor-types/src/dr.rs::restore_action` `crates/orbivisor-api/src/dr/scheduler.rs::create_bubble` `crates/orbivisor-api/src/dr/scheduler.rs::bubble_subnets` `crates/orbivisor-api/src/dr/scheduler.rs::resolve_folder` `crates/orbivisor-api/src/dr/scheduler.rs::restore` `crates/orbivisor-api/src/shares.rs::missing` | `crates/orbivisor-api/tests/dr.rs::a_test_run_recovers_groups_in_a_bubble_and_cleanup_removes_them` `crates/orbivisor-types/src/dr/tests.rs::test_run_uses_bubbles_and_test_names` `crates/orbivisor-types/src/dr/tests.rs::a_foreign_network_with_the_bubble_name_fails_the_bubble` `crates/orbivisor-types/src/dr/tests.rs::runs_finish_only_after_labels_and_skip_refused_restores` | 시험 |
 | 그룹은 차례대로 되살아나고 정한 시간만 기다린다 | `crates/orbivisor-types/src/dr.rs::advance_recovery` `crates/orbivisor-types/src/dr.rs::wait_met` `crates/orbivisor-types/src/dr.rs::check_stop` | `crates/orbivisor-types/src/dr/tests.rs::groups_run_in_order_and_measure_rto` `crates/orbivisor-types/src/dr/tests.rs::timeout_stop_skips_the_rest` `crates/orbivisor-types/src/dr/tests.rs::timeout_continue_goes_on` `crates/orbivisor-types/src/dr/tests.rs::ip_wait_without_rules_takes_any_global_address` | 시험 |
 | 실행의 동시 작업 수에는 상한이 있다 | `crates/orbivisor-types/src/dr.rs::dispatch` `crates/orbivisor-types/src/settings.rs::dr_max_parallel` | `crates/orbivisor-types/src/dr/tests.rs::concurrency_is_capped_per_run_and_per_node` `crates/orbivisor-api/tests/settings.rs::dr_max_parallel_is_checked_and_stored` `crates/orbivisor-api/tests/dr.rs::a_new_leader_continues_without_issuing_tasks_twice` | 시험 |
 | 실패한 복원은 다시 하거나 더 오래된 사본으로 한다 | `crates/orbivisor-types/src/dr.rs::restore_failed` `crates/orbivisor-types/src/dr.rs::older_point` `crates/orbivisor-api/src/dr/scheduler.rs::discard_vm` | `crates/orbivisor-types/src/dr/tests.rs::a_failed_restore_falls_back_to_older_recovery_points` `crates/orbivisor-types/src/dr/tests.rs::older_points_are_visible_and_skip_the_broken_base` `crates/orbivisor-types/src/dr/tests.rs::a_failed_live_restore_vm_is_discarded_before_retrying` | 시험 |
@@ -467,6 +472,8 @@ CLI는 `dr test`와 `dr cleanup`에 `--wait`를, `dr run`에 `--watch`를 주면
 | 웹 시험 창은 넘어갈 위험을 하나씩 확인받는다 | `web/src/dr/dialogs.tsx::TestDialog` `web/src/dr/dialogs.tsx::useMissing` | `web/src/dr/PlanPage.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 재해 복구에서 공유 폴더 제외 조건을 반영했다. 해당 경계는 코드 대조다.
 
 - **계보**: 계획 76(DR 조율)이 실행·시험·장애 조치·뒷정리를 만들었고 설계는 `docs/superpowers/specs/2026-11-27-dr-orchestration-design.md`다. 계획 76은 실험실에서 시험과 재해 장애 조치를
   돌렸다고 적었다. 장애 조치·막기·다시 보호는 `dr-failover`로 나눴다.

@@ -1,6 +1,6 @@
 # placement-rules
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 placement · 계보 계획 50, 94, 120 · 안내서 `docs/guide/ha.md#배치-규칙과-ha-정책`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 placement · 계보 계획 50, 94, 120, 194 · 안내서 `docs/guide/ha.md#배치-규칙과-ha-정책`
 
 ## Purpose
 
@@ -472,6 +472,12 @@ API는 노드가 정해지지 않은 VM을 켜거나 켜진 채 만들 때 노�
 
 스케줄러는 위트니스이거나 오프라인인 노드를 후보에서 빼고, 템플릿은 어느 노드에도 놓지 않아야 한다(SHALL).
 
+#### Scenario: 공유 폴더를 제공할 수 있는 노드
+
+- **WHEN** VM 설정이나 실행 중인 하드웨어에 공유 폴더가 있다
+- **THEN** 공유 서비스가 준비되지 않았거나 찾은 공유 폴더의 풀을 사용할 수 없는 노드는 제외한다
+- **AND** 공유 폴더나 풀 자체를 찾지 못한 경우 이 풀 검사만으로는 제외하지 않는다
+
 #### Scenario: 위트니스와 오프라인 노드
 
 - **GIVEN** 메모리가 가장 많은 노드가 위트니스이고 다른 큰 노드는 오프라인이다
@@ -698,7 +704,7 @@ CLI는 `placement-rule create`에서 `--kind`와, `--vm`·`--vm-tag` 가운데 �
 | 규칙만 막으면 규칙의 이름을 알린다 | `crates/orbivisor-api/src/scheduler.rs::blocked` `crates/orbivisor-api/src/vms.rs::schedule_error` `crates/orbivisor-api/src/vms.rs::placement_rule` | `crates/orbivisor-api/src/scheduler.rs::hard_rules_steer_the_choice_and_name_the_rules_when_no_node_is_left` `crates/orbivisor-api/tests/vms.rs::running_creation_follows_placement_rules` `crates/orbivisor-api/tests/vms.rs::a_node_outside_node_affinity_is_refused_or_replaced_at_start` | 시험 |
 | 규칙은 이미 놓인 VM을 옮기지 않고 위반으로 보인다 | `crates/orbivisor-api/src/ha.rs::violations` `crates/orbivisor-api/src/ha.rs::update_violations` `crates/orbivisor-api/src/vms.rs::prepare_with` | `crates/orbivisor-api/tests/ha.rs::rule_violations_appear_and_disappear` `crates/orbivisor-api/tests/vms.rs::a_node_outside_node_affinity_is_refused_or_replaced_at_start` | 시험 |
 | 어겨도 되는 규칙은 HA가 다시 켤 곳이 없을 때만 어긴다 | `crates/orbivisor-api/src/ha.rs::pick_by` `crates/orbivisor-api/src/placement.rs::hard_violations` `crates/orbivisor-api/src/placement.rs::conflicts` | `crates/orbivisor-api/tests/ha.rs::a_hard_rule_blocks_recovery_unless_it_may_be_violated` | 시험 |
-| 켤 수 없는 노드와 템플릿은 배치하지 않는다 | `crates/orbivisor-api/src/scheduler.rs::base_fits` | `crates/orbivisor-api/src/scheduler.rs::skips_witness_nodes` `crates/orbivisor-api/src/scheduler.rs::skips_offline_maintenance_and_unreachable_pools` `crates/orbivisor-api/src/scheduler.rs::never_places_a_template` | 시험 |
+| 켤 수 없는 노드와 템플릿은 배치하지 않는다 | `crates/orbivisor-api/src/scheduler.rs::base_fits` `crates/orbivisor-api/src/scheduler.rs::no_shares` | `crates/orbivisor-api/src/scheduler.rs::skips_witness_nodes` `crates/orbivisor-api/src/scheduler.rs::skips_offline_maintenance_and_unreachable_pools` `crates/orbivisor-api/src/scheduler.rs::never_places_a_template` `crates/orbivisor-api/src/scheduler.rs::shared_folders_need_a_node_that_can_serve_them` | 시험 |
 | 머신 타입의 아키텍처가 같은 노드에만 놓는다 | `crates/orbivisor-api/src/scheduler.rs::base_fits` | `crates/orbivisor-api/src/scheduler.rs::needs_the_architecture_of_its_machine` | 시험 |
 | 디스크를 쓸 수 있는 노드에만 놓는다 | `crates/orbivisor-api/src/scheduler.rs::Inventory::reaches_disks` `crates/orbivisor-types/src/storage.rs::pool_usable_on` | `crates/orbivisor-api/src/scheduler.rs::local_volumes_stay_on_their_node_and_shared_pools_need_a_ready_node` `crates/orbivisor-api/src/scheduler.rs::local_volumes_on_unknown_nodes_are_reached_only_where_the_pool_is` | 시험 |
 | NIC가 요구하는 브리지·방화벽·속도 제한을 갖춘 노드에만 놓는다 | `crates/orbivisor-api/src/scheduler.rs::Inventory::has_bridges` `crates/orbivisor-api/src/scheduler.rs::base_fits` `crates/orbivisor-types/src/vm.rs::VmSpec::has_simple_firewall` `crates/orbivisor-types/src/vm.rs::VmSpec::has_simple_qos` | `crates/orbivisor-api/src/scheduler.rs::needs_the_bridges_of_its_networks` `crates/orbivisor-api/src/scheduler.rs::vms_with_security_groups_go_only_to_nodes_with_a_firewall` `crates/orbivisor-api/src/scheduler.rs::vms_with_plain_nic_rate_limits_go_only_to_nodes_with_tc` | 시험 |
@@ -709,6 +715,8 @@ CLI는 `placement-rule create`에서 `--kind`와, `--vm`·`--vm-tag` 가운데 �
 | 웹은 미리보기의 위반과 옮길 노드를 문장으로 보인다 | `web/src/placement/create/PlacementPreview.tsx::PlacementPreview` | `web/src/placement/create/PlacementPreview.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 공유 폴더를 제공할 수 있는 노드 조건을 반영했다. 서비스 준비와 풀 사용 검사는 배치 시험, 누락 처리는 코드 대조다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-11-11-availability-scale-design.md` 8절·17절과 계획 50이 배치 규칙, 모순 검사, `rule_violations`, `ha_may_violate`와

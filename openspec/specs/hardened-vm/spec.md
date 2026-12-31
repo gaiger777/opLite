@@ -1,6 +1,6 @@
 # hardened-vm
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 access · 계보 계획 104, 106, 177 · 안내서 `docs/guide/security.md#강화-vm`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 access · 계보 계획 104, 106, 177, 194 · 안내서 `docs/guide/security.md#강화-vm`
 
 ## Purpose
 
@@ -60,6 +60,11 @@ API는 `hardened`를 적지 않은 스펙을 강화하지 않은 VM으로 읽고
 API는 `POST /vms`, `PUT /vms/{key}`, 스냅샷 되돌리기로 쓸 `hardened` 스펙이 칸 검증, GPU 청구 검증, 디스크 암호화 검사, 기밀 VM 검사를 지났는데
 `firmware`가 `uefi`이고, `secure_boot`와 `tpm`이 참이고, `encryption`이 있고, `gpus`가 비어 있다는 조건 가운데 하나라도 어기면 400
 `hardened_requires`로 거절하고 `details.missing`에 어긴 칸을 모두 이 차례로 적어야 한다(SHALL).
+
+#### Scenario: 강화 VM과 공유 폴더
+
+- **WHEN** 공유 폴더가 있는 VM의 강화 요건을 검사한다
+- **THEN** `shares`를 충족하지 못한 항목으로 돌려준다
 
 #### Scenario: 여러 칸이 빠졌다
 
@@ -443,7 +448,7 @@ VM에서 켜면 UEFI, TPM, Secure Boot를 켠 채 잠가야 한다(SHALL).
 |---|---|---|---|
 | 강화 표시는 모든 노드가 알 때만 받는다 | `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/node.rs::HARDENED_VM` `crates/orbivisor-api/src/vm_checks.rs::check_planned_in` | `crates/orbivisor-api/tests/hardened.rs::hardened_vm_waits_for_every_node_to_know_hardened_vm` | 시험 |
 | 강화하지 않은 VM의 스펙에는 칸이 없다 | `crates/orbivisor-types/src/vm.rs::VmSpec` | `crates/orbivisor-api/tests/hardened.rs::hardened_vm_keeps_its_requirements_until_hardened_is_off` `crates/orbivisor-types/src/vm.rs::hardened_missing_lists_every_missing_field_in_order` | 시험 |
-| 강화 VM은 요구 칸을 모두 갖춰야 한다 | `crates/orbivisor-types/src/vm.rs::hardened_missing` `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vms.rs::check_hardened` `crates/orbivisor-api/src/vms.rs::hardened_requires` | `crates/orbivisor-api/tests/hardened.rs::hardened_vm_lists_every_missing_requirement` `crates/orbivisor-types/src/vm.rs::hardened_missing_lists_every_missing_field_in_order` | 시험 |
+| 강화 VM은 요구 칸을 모두 갖춰야 한다 | `crates/orbivisor-types/src/vm.rs::hardened_missing` `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vms.rs::check_hardened` `crates/orbivisor-api/src/vms.rs::hardened_requires` | `crates/orbivisor-api/tests/hardened.rs::hardened_vm_lists_every_missing_requirement` `crates/orbivisor-types/src/vm.rs::hardened_missing_lists_every_missing_field_in_order` `crates/orbivisor-types/src/vm.rs::a_vm_without_shares_is_unchanged` | 시험 |
 | 기밀 VM은 Secure Boot와 TPM 없이 강화한다 | `crates/orbivisor-types/src/vm.rs::hardened_missing` | `crates/orbivisor-api/tests/confidential.rs::hardened_confidential_vm_needs_no_secure_boot_or_tpm` `crates/orbivisor-types/src/vm.rs::hardened_confidential_does_not_need_secure_boot_or_tpm` | 시험 |
 | 강화를 끄기 전에는 요구 칸을 뺄 수 없다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/vms.rs::check_hardened` | `crates/orbivisor-api/tests/hardened.rs::hardened_vm_keeps_its_requirements_until_hardened_is_off` | 시험 |
 | 도는 VM도 강화를 켜고 끈다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vm_firmware.rs::check_secure_boot_change` `crates/orbivisor-api/src/vms.rs::update_vm` `crates/orbivisor-api/src/ft_api.rs::check_conflicts` `crates/orbivisor-types/src/ft.rs::VmSpec::ft_conflicts` `crates/orbivisor-api/src/ft_api.rs::holds` `crates/orbivisor-api/src/ft_api.rs::check_edit` `crates/orbivisor-api/src/vms.rs::check_hardened` | — | 코드 (실기 미확인) |
@@ -461,6 +466,8 @@ VM에서 켜면 UEFI, TPM, Secure Boot를 켠 채 잠가야 한다(SHALL).
 | 웹은 강화 VM에 배지를 붙인다 | `web/src/vms/VmListPage.tsx::VmListPage` `web/src/vms/detail/VmHeader.tsx::VmHeader` | — | 코드 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 강화 VM과 공유 폴더 조건을 반영했다. 공유를 넣은 경우와 비운 경우의 자료형 시험을 대조했다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-12-14-lockdown-baseline-design.md` §5와 계획 104의 104-3이 표시, 요구 칸, 강화 노드, 배치를, 104-4가 CLI와

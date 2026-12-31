@@ -1,6 +1,6 @@
 # storage-pools
 
-> 기준 main `419a61f6` (2026-12-30) · 도메인 storage · 계보 계획 2, 15, 16, 17, 18, 21, 116, 181, 192, 194 · 안내서 `docs/guide/storage.md#스토리지-풀과-nfs`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 storage · 계보 계획 2, 15, 16, 17, 18, 21, 116, 181, 192, 194 · 안내서 `docs/guide/storage.md#스토리지-풀과-nfs`
 
 ## Purpose
 
@@ -261,6 +261,11 @@ API는 `wipe_on_delete`를 `zero` → `discard` → `none` 쪽으로 낮추는 �
 API는 `DELETE /storage-pools/{key}`에서 풀에 볼륨, 백업, 백업 저장소, VM 내보내기 가운데 하나라도 남아 있으면 409 `pool_in_use`로 거절해야
 한다(SHALL).
 
+#### Scenario: 공유 폴더가 남아 있는 풀
+
+- **WHEN** VM이 붙어 있지 않아도 풀 이름을 참조하는 공유 폴더가 있는 상태에서 풀을 지운다
+- **THEN** 409 `pool_in_use`로 거절하고 남은 공유 폴더 이름을 알린다
+
 #### Scenario: 볼륨이 남았다
 
 - **GIVEN** 풀 `local`에 볼륨 `root`가 있다
@@ -365,6 +370,11 @@ API는 `DELETE /storage-pools/{key}`에서 풀에 볼륨, 백업, 백업 저장�
 
 노드는 NFS·CephFS 마운트에 늘 `nosuid,nodev,noexec`를 넣고, API는 NFS 마운트의 성격을 바꾸는 옵션(`bind`·`rbind`·`remount`·`move`·`suid`·`dev`·`exec`·`helper`·`bg`·`x-*`)이 든 `options`를 400으로 거절해야 한다(SHALL).
 
+#### Scenario: NFS 버전을 지정하는 옵션
+
+- **WHEN** 사용자가 `vers`·`nfsvers` 또는 `v2`·`v3`·`v4`·`v4.0`·`v4.1`·`v4.2` 중 하나를 지정한다
+- **THEN** 최초 요청에 기본 `vers=4.1`을 추가하지 않는다. `vers=4.2`를 지정한 경우 프로토콜 미지원 오류에도 한 번만 시도한다
+
 #### Scenario: CephFS 마운트와 키 파일
 
 - **WHEN** `fs: files`만 주고 노드의 기본 설정 폴더에 이 사용자의 `.secret` 파일이 없다
@@ -381,6 +391,12 @@ API는 `DELETE /storage-pools/{key}`에서 풀에 볼륨, 백업, 백업 저장�
 
 - **WHEN** `options`에 NFS 버전이 없는 풀을 마운트한다
 - **THEN** `vers=4.1`로 마운트하고, 서버가 "Protocol not supported"로 답하면 버전 없이 다시 마운트한다
+
+#### Scenario: 명시한 NFS 버전과 재시도
+
+- **WHEN** `vers=4.1`을 직접 지정하고 첫 마운트가 프로토콜 미지원으로 실패한다
+- **THEN** `vers=4.1`이 사용자 옵션의 처음에 오면 버전 지정 없이 다시 시도한다. 뒤의 `hard`는 유지한다
+- **AND** `hard,vers=4.1` 또는 `nfsvers=4.1`, `vers=4.2`일 때는 이 재시도를 하지 않는다
 
 #### Scenario: 막힌 옵션
 
@@ -836,11 +852,11 @@ Terraform 공급자의 `data.orbivisor_storage_pool`은 이름으로 풀 하나�
 | 볼륨을 다른 노드에서 쓰는 풀은 로컬로 되돌리지 않는다 | `crates/orbivisor-api/src/resources.rs::patch_pool` `crates/orbivisor-api/src/resources.rs::check_pool_local` | `crates/orbivisor-api/tests/pools.rs::patch_to_local_needs_vms_on_their_volume_nodes` | 시험 |
 | 백업 풀 표시는 파일 풀에만 하고 백업이 남은 동안 지킨다 | `crates/orbivisor-api/src/resources.rs::patch_pool` `crates/orbivisor-api/src/backups.rs::check_no_backups` `crates/orbivisor-types/src/storage.rs::StoragePoolSpec` | `crates/orbivisor-api/tests/pools.rs::only_dir_and_nfs_pools_can_store_backups` `crates/orbivisor-api/tests/backups.rs::pools_holding_backups_stay` `crates/orbivisor-api/tests/pools.rs::cephfs_pools_are_always_shared` | 시험 |
 | 지우기 방법을 낮추는 것은 클러스터 관리자만 한다 | `crates/orbivisor-api/src/resources.rs::patch_pool` `crates/orbivisor-api/src/resources.rs::wipe_strength` | `crates/orbivisor-api/tests/volume_wipe.rs::only_cluster_admins_lower_the_wipe_policy` | 시험 |
-| 내용이 남은 풀은 지우지 않는다 | `crates/orbivisor-api/src/resources.rs::delete_pool` `crates/orbivisor-api/src/backups.rs::check_no_backups` `crates/orbivisor-api/src/vm_exports.rs::check_no_exports` | `crates/orbivisor-api/tests/volumes.rs::creates_and_deletes_volume_files` `crates/orbivisor-api/tests/backups.rs::pools_holding_backups_stay` `crates/orbivisor-api/tests/backups.rs::pools_with_a_new_backup_cannot_be_deleted` `crates/orbivisor-api/tests/vm_exports.rs::refuses_what_it_cannot_export` | 시험 |
+| 내용이 남은 풀은 지우지 않는다 | `crates/orbivisor-api/src/resources.rs::delete_pool` `crates/orbivisor-api/src/backups.rs::check_no_backups` `crates/orbivisor-api/src/vm_exports.rs::check_no_exports` | `crates/orbivisor-api/tests/volumes.rs::creates_and_deletes_volume_files` `crates/orbivisor-api/tests/backups.rs::pools_holding_backups_stay` `crates/orbivisor-api/tests/backups.rs::pools_with_a_new_backup_cannot_be_deleted` `crates/orbivisor-api/tests/vm_exports.rs::refuses_what_it_cannot_export` `crates/orbivisor-api/tests/shares.rs::a_share_in_use_stays` | 시험 |
 | 노드는 쓸 수 있는 풀마다 상태를 알린다 | `crates/orbivisord/src/pools.rs::PoolMounter` `crates/orbivisord/src/pools.rs::run_pools` `crates/orbivisord/src/pools.rs::pool_changed` `crates/orbivisord/src/pools.rs::Pools` `crates/orbivisord/src/config.rs::PoolsSection` `crates/orbivisord/src/member.rs::start_witness` `crates/orbivisord/src/bootstrap.rs::record_node` | `crates/orbivisord/src/pools.rs::records_dir_and_nfs_pools_usable_on_this_node` `crates/orbivisord/src/pools.rs::refreshes_as_soon_as_a_pool_is_created` `crates/orbivisord/src/config.rs::pools_section_sets_the_refresh_interval_but_not_to_zero` `crates/orbivisord/src/bootstrap.rs::node_status_writes_keep_pools_written_meanwhile` | 시험 |
 | 파일 풀은 쓰기가 되어야 준비된다 | `crates/orbivisord/src/pools.rs::check_all` `crates/orbivisord/src/pools.rs::check` `crates/orbivisord/src/pools.rs::CHECK_TIMEOUT` `crates/orbivisord/src/pools.rs::tick` `crates/orbivisor-driver/src/mounts.rs::cephfs_fsid` | `crates/orbivisord/src/pools.rs::stuck_check_reports_not_responding_and_is_skipped_until_it_ends` `crates/orbivisord/src/pools.rs::cephfs_pools_are_mounted_checked_and_unmounted` `crates/orbivisor-driver/src/mounts.rs::finds_cephfs_mounts_and_their_cluster` | 시험 |
 | NFS·CephFS 풀은 노드마다 스스로 마운트하고 다시 시도한다 | `crates/orbivisord/src/pools.rs::step` `crates/orbivisord/src/pools.rs::next_backoff` `crates/orbivisord/src/pools.rs::MOUNT_TIMEOUT` `crates/orbivisor-driver/src/mounts.rs::cephfs_mount_error` | `crates/orbivisord/src/pools.rs::mount_failure_is_reported_and_retried` `crates/orbivisord/src/pools.rs::mount_backoff_doubles_up_to_five_minutes` `crates/orbivisord/src/pools.rs::a_hung_mount_does_not_hold_up_other_pools` `crates/orbivisord/tests/nfs.rs::nfs_pool_mounts_holds_volumes_and_unmounts` `crates/orbivisord/src/pools.rs::cephfs_pools_are_mounted_checked_and_unmounted` `crates/orbivisor-driver/src/mounts.rs::explains_cephfs_mount_errors` | 시험 |
-| NFS·CephFS 마운트는 setuid·장치·실행을 허용하지 않는다 | `crates/orbivisord/src/pools.rs::mount_args` `crates/orbivisor-types/src/storage.rs::StoragePoolSpec` `crates/orbivisord/src/pools.rs::step` `crates/orbivisor-driver/src/mounts.rs::cephfs_mount_args` `crates/orbivisor-driver/src/mounts.rs::cephfs_secret_file` | `crates/orbivisord/src/pools.rs::builds_mount_arguments` `crates/orbivisor-types/src/storage.rs::validates_backend_values` `crates/orbivisord/src/pools.rs::cephfs_pools_are_mounted_checked_and_unmounted` `crates/orbivisor-driver/src/mounts.rs::builds_cephfs_mount_arguments_without_the_key` | 시험 |
+| NFS·CephFS 마운트는 setuid·장치·실행을 허용하지 않는다 | `crates/orbivisord/src/pools.rs::mount_args` `crates/orbivisor-types/src/storage.rs::StoragePoolSpec` `crates/orbivisord/src/pools.rs::step` `crates/orbivisor-driver/src/mounts.rs::cephfs_mount_args` `crates/orbivisor-driver/src/mounts.rs::cephfs_secret_file` `crates/orbivisord/src/pools.rs::sets_nfs_version` `crates/orbivisord/src/pools.rs::mount_nfs` | `crates/orbivisord/src/pools.rs::builds_mount_arguments` `crates/orbivisor-types/src/storage.rs::validates_backend_values` `crates/orbivisord/src/pools.rs::cephfs_pools_are_mounted_checked_and_unmounted` `crates/orbivisor-driver/src/mounts.rs::builds_cephfs_mount_arguments_without_the_key` `crates/orbivisord/src/pools.rs::an_nfs_pool_avoids_version_4_2_unless_it_is_chosen` | 시험 |
 | 쓰지 않게 된 NFS·CephFS 풀은 쓰는 VM이 없을 때 언마운트한다 | `crates/orbivisord/src/pools.rs::unmount_unused` `crates/orbivisord/src/pools.rs::busy_pool_dirs` `crates/orbivisord/src/pools.rs::PoolMounter` `crates/orbivisord/src/pools.rs::tick` `crates/orbivisor-driver/src/mounts.rs::cephfs_user` | `crates/orbivisord/src/pools.rs::unmounts_nfs_pools_no_longer_usable_unless_a_running_vm_uses_them` `crates/orbivisord/tests/nfs.rs::nfs_pool_mounts_holds_volumes_and_unmounts` `crates/orbivisord/src/pools.rs::cephfs_pools_are_mounted_checked_and_unmounted` `crates/orbivisord/src/pools.rs::cephfs_is_mounted_again_with_the_new_key_in_maintenance` | 시험 |
 | LVM-thin·ZFS 풀은 관리자가 만든 저장소를 확인한다 | `crates/orbivisord/src/pools.rs::spawn_lvm_check` `crates/orbivisord/src/pools.rs::spawn_zfs_check` | `crates/orbivisord/src/pools.rs::records_lvm_thin_pool_states` `crates/orbivisord/src/pools.rs::hung_lvs_times_out` `crates/orbivisord/src/pools.rs::records_zfs_pool_states` `crates/orbivisord/src/pools.rs::hung_zfs_times_out` | 시험 |
 | RBD 풀은 QEMU와 Ceph에 모두 닿아야 준비된다 | `crates/orbivisord/src/pools.rs::spawn_rbd_check` `crates/orbivisord/src/pools.rs::qemu_rbd_result` | `crates/orbivisord/src/pools.rs::records_rbd_pool_states` `crates/orbivisord/src/pools.rs::records_the_ceph_fsid_of_rbd_pools` `crates/orbivisord/src/pools.rs::rbd_pools_need_the_qemu_rbd_driver` `crates/orbivisord/src/pools.rs::hung_rbd_times_out` | 시험 |
@@ -859,6 +875,8 @@ Terraform 공급자의 `data.orbivisor_storage_pool`은 이름으로 풀 하나�
 | 선언형 적용은 풀의 바꿀 수 있는 칸만 바꾼다 | `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::PoolAdapter` `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::fixed_backend` | `crates/orbivisor-api/tests/pools_nvme.rs::declarative_keeps_nvme_keys_by_reference` `crates/orbivisor-api/tests/declarative.rs::pools_terraform_labels_and_single_deletes` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 공유 폴더의 풀 삭제 제한과 NFS 4.1 기본값·재시도를 대조했다. 기본 옵션 뒤에 붙은 `vers=4.1` 접두사만 검사해 명시한 버전도 재시도 때 빠질 수 있다. 실제 NFS 서버와의 협상은 미확인이다.
 
 - [Q-2028 모의 재현](../../reviews/419a61f6/reproduction.md#q-2028) · `pool_mount_points`가 반환하는 경로 집합은 NFS와 CephFS를 구별하지 않는다. `check_pool_root_with`는 풀의 경로에 다른 종류가 마운트되어도 통과시킨다. 실제 볼륨에 쓰는 시험은 하지 않았다.
 
@@ -912,7 +930,7 @@ Terraform 공급자의 `data.orbivisor_storage_pool`은 이름으로 풀 하나�
   - Terraform은 풀을 읽기만 한다: "없는 풀", null인 `backup_lock_days`.
   - 선언형 적용은 풀의 바꿀 수 있는 칸만 바꾼다: `nodes`가 다른 매니페스트.
 - **다루지 않는 것**:
-  - Ceph 파일 시스템·MDS 만들기 — `ceph-fs`. 설계 제3절의 VM 공유 폴더는 2부 범위다.
+  - Ceph 파일 시스템·MDS 만들기 — `ceph-fs`. VM 공유 폴더의 생성과 연결은 `shared-folders`에서 다룬다.
   - 그룹 설정, 추천 및 자동 이동 — `storage-balance`
   - NVMe/TCP 대상 검사·접속·인증, LUN 찾기와 공유 VG 만들기, 경로 경보 — `san-connect`
   - 공유 LVM의 준비·iSCSI·CHAP·잠금과 `pool get`의 iSCSI·VG 열 — `shared-lvm`

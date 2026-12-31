@@ -1,6 +1,6 @@
 # api-tokens
 
-> 기준 main `369fe894` (2026-12-30) · 도메인 access · 계보 계획 62·88·122, 193 · 안내서 `docs/guide/folders.md#api-토큰의-범위`, `docs/guide/folders.md#만료-정책과-자동-교체`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 access · 계보 계획 62·88·122, 193, 194 · 안내서 `docs/guide/folders.md#api-토큰의-범위`, `docs/guide/folders.md#만료-정책과-자동-교체`
 
 ## Purpose
 
@@ -223,6 +223,13 @@ API는 `scope.fence`가 있는 토큰이 VM·볼륨·볼륨 스냅샷·부하 �
 - **GIVEN** 울타리 레이블이 `a`인 토큰과 레이블이 `b`인 볼륨
 - **WHEN** 그 볼륨을 출처로 새 볼륨을 만들거나 그 볼륨의 스냅샷을 만든다
 - **THEN** 403 `fence_violation`이다
+
+#### Scenario: 공유 폴더를 새로 붙인다
+
+- **GIVEN** 토큰에 `system.read`, `vm.create`, `vm.config`, `share.use`와 레이블 울타리가 있다
+- **WHEN** `POST /vms`에서 울타리 레이블이 빠진 공유 폴더를 지정한다
+- **THEN** 403 `fence_violation`이다. 레이블이 일치하는 폴더를 지정하면 201이다
+- **AND** VM을 수정할 때는 새 연결과 바뀐 연결에만 공유 폴더의 레이블을 검사한다. 그대로 두거나 제거한 연결은 다시 검사하지 않는다. 울타리 토큰으로 공유 폴더 자체에 직접 쓰면 403이다
 
 #### Scenario: 울타리 밖 원본의 복제
 
@@ -528,7 +535,7 @@ API는 `GET /auth/whoami`에 토큰 정책 `token_policy`를 싣고, 토큰으�
 
 ### Requirement: 섞인 판에서는 새 토큰 칸을 받지 않는다
 
-API는 `expires_at`·`scope.fence`·경보 조건 `token_expiring`은 기능 `k8s-integration`을, `rotatable`·설정 `api_tokens`·`POST /auth/tokens/self/rotate`·경보 조건 `token_reuse_detected`는 기능 `api-token-policy`를, `scope`는 기능 `folders`와 담은 권한마다 그 권한이 생긴 기능을 모르는 노드가 하나라도 있으면 409 `cluster_upgrading`으로 거절해야 한다(SHALL).
+API는 `expires_at`·`scope.fence`·경보 조건 `token_expiring`은 기능 `k8s-integration`을, `rotatable`·설정 `api_tokens`·`POST /auth/tokens/self/rotate`·경보 조건 `token_reuse_detected`는 기능 `api-token-policy`를, `scope`는 기능 `folders`와 담은 권한마다 그 권한이 생긴 기능(`share.use`는 `shared-folders`)을 모르는 노드가 하나라도 있으면 409 `cluster_upgrading`으로 거절해야 한다(SHALL).
 
 #### Scenario: `api-token-policy`를 모르는 노드
 
@@ -697,7 +704,7 @@ CLI는 `token create`에서 `--scope`의 대상 이름을 id로 풀고 `--rotata
 | 범위 토큰의 권한은 주인 권한과 범위의 교집합이다 | `crates/orbivisor-api/src/authz/index.rs::build`, `crates/orbivisor-api/src/authz/index.rs::get`, `crates/orbivisor-api/src/authz/mod.rs::index` | `crates/orbivisor-api/tests/permissions.rs::my_permissions_and_scoped_tokens`, `crates/orbivisor-api/src/authz/tests.rs::scoped_index_matches_reference` | 시험 |
 | 범위와 울타리는 만들 때 검증한다 | `crates/orbivisor-types/src/authz.rs::TokenScope::validate`, `crates/orbivisor-types/src/authz.rs::GrantTarget::validate`, `crates/orbivisor-types/src/authz.rs::MAX_FENCE_LABELS`, `crates/orbivisor-types/src/folder.rs::FolderKind::of` | `crates/orbivisor-types/src/authz.rs::token_scope_validation`, `crates/orbivisor-api/tests/permissions.rs::my_permissions_and_scoped_tokens` | 시험 |
 | 범위 토큰은 토큰을 만들지 못한다 | `crates/orbivisor-api/src/users.rs::create_token` | `crates/orbivisor-api/tests/permissions.rs::my_permissions_and_scoped_tokens` | 시험 |
-| 울타리 토큰은 울타리 안에서만 쓴다 | `crates/orbivisor-api/src/fence.rs::label_new`, `crates/orbivisor-api/src/fence.rs::require_inside`, `crates/orbivisor-api/src/fence.rs::require_kept`, `crates/orbivisor-api/src/fence.rs::require_volumes`, `crates/orbivisor-api/src/fence.rs::SOURCE_ROUTES`, `crates/orbivisor-api/src/volumes.rs::create_volume`, `crates/orbivisor-api/src/volume_snapshots.rs::create_volume_snapshot`, `crates/orbivisor-api/src/snapshots.rs::with_k8s_fields`, `crates/orbivisor-api/src/flow_watches.rs::require_fenced_scope` | `crates/orbivisor-api/tests/k8s_fence.rs::a_fenced_token_writes_only_inside_its_fence`, `crates/orbivisor-api/src/fence.rs::fence_decisions` | 시험 |
+| 울타리 토큰은 울타리 안에서만 쓴다 | `crates/orbivisor-api/src/fence.rs::label_new`, `crates/orbivisor-api/src/fence.rs::require_inside`, `crates/orbivisor-api/src/fence.rs::require_kept`, `crates/orbivisor-api/src/fence.rs::require_volumes`, `crates/orbivisor-api/src/fence.rs::SOURCE_ROUTES`, `crates/orbivisor-api/src/volumes.rs::create_volume`, `crates/orbivisor-api/src/volume_snapshots.rs::create_volume_snapshot`, `crates/orbivisor-api/src/snapshots.rs::with_k8s_fields`, `crates/orbivisor-api/src/flow_watches.rs::require_fenced_scope` `crates/orbivisor-api/src/shares.rs::check_vm` | `crates/orbivisor-api/tests/k8s_fence.rs::a_fenced_token_writes_only_inside_its_fence`, `crates/orbivisor-api/src/fence.rs::fence_decisions` `crates/orbivisor-api/tests/shares.rs::a_fenced_token_attaches_only_folders_inside_its_fence` | 시험 |
 | 울타리 토큰의 쓰기 경로는 정해져 있다 | `crates/orbivisor-api/src/fence.rs::FENCED_WRITES`, `crates/orbivisor-api/src/fence.rs::check_route`, `crates/orbivisor-api/src/authz_routes.rs::layer` | `crates/orbivisor-api/tests/k8s_fence.rs::a_fenced_token_writes_only_inside_its_fence`, `crates/orbivisor-api/src/fence.rs::fenced_writes_are_routes` | 시험 |
 | 기한을 주지 않은 새 토큰은 90일이다 | `crates/orbivisor-api/src/users.rs::token_expiry`, `crates/orbivisor-types/src/settings.rs::default_days`, `crates/orbivisor-types/src/settings.rs::DEFAULT_TOKEN_DAYS` | `crates/orbivisor-api/tests/token_policy.rs::the_policy_shapes_new_tokens` | 시험 |
 | 새 토큰의 기한은 정책을 지켜야 한다 | `crates/orbivisor-api/src/users.rs::token_expiry` | `crates/orbivisor-api/tests/token_policy.rs::the_policy_shapes_new_tokens`, `crates/orbivisor-api/tests/k8s_fence.rs::expired_tokens_are_refused_and_use_is_recorded` | 시험 |
@@ -743,6 +750,7 @@ CLI는 `token create`에서 `--scope`의 대상 이름을 id로 풀고 `--rotata
   - 설계 122 §1 — 정책 설정의 섞인 판 오류는 409 `feature_unavailable` — 코드는 409 `cluster_upgrading`.
   - 설계 122 §3.1 — 교체에는 토큰 수 상한을 걸지 않는다 — 코드는 건다(409 `too_many_tokens`, 계획의 보안 검토 M3이 바꿈).
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 토큰 범위에 `share.use`를 넣을 때의 기능 검사는 `crates/orbivisor-api/src/permissions.rs::check_privilege_features`로 확인했다.
   - 자격과 주인: 머리글과 쿠키가 함께 있다, 변경 구독, 다른 사용자의 토큰 만들기, 범위 토큰으로 토큰 다루기. 관리자가 모든 토큰을 보는 것, 이름으로 지우는 것, 사용자를 지울 때 토큰 기록도 지워지는 것도 시험이 단언하지 않는다.
   - 범위와 울타리: 울타리 레이블 다섯 개(울타리의 개수·길이 검증 전체), 대상이 될 수 없는 종류, 볼륨의 출처와 스냅샷의 대상, 울타리 밖 원본의 복제, 흐름 관측의 범위, 권한이 먼저 막는 쓰기.
   - 기한과 정책: 클러스터 ID의 꼴, 정책의 빠진 칸, 이미 있는 토큰, 폐기되고 기한도 지난 토큰, 재사용 표시가 있는 토큰의 30일 보존.

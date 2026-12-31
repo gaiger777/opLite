@@ -1,6 +1,6 @@
 # ha-checks
 
-> 기준 main `419a61f6` (2026-12-30) · 도메인 placement · 계보 계획 52, 82, 177, 181, 194 · 안내서 `docs/guide/ha.md#ha-상태-검사`, `docs/guide/ha.md#다중-조건-검사`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 placement · 계보 계획 52, 82, 177, 181, 194 · 안내서 `docs/guide/ha.md#ha-상태-검사`, `docs/guide/ha.md#다중-조건-검사`
 
 ## Purpose
 
@@ -550,6 +550,11 @@ CLI의 `ha-check`는 `ha-check list`·`ha-check get`·`ha-check create`·`ha-che
 웹의 `/ha-checks`는 바꿀 권한이 있는 사람에게만 만들기·편집·삭제를 보이고, 대상 하나짜리 검사는 그 화면의 작성기로 만들고 고치며, 트리 검사의
 편집은 편집기로 보내야 한다(SHALL).
 
+#### Scenario: 비활성화한 검사
+
+- **WHEN** 목록에 `enabled=false`인 검사와 값이 생략된 검사가 있다
+- **THEN** 앞의 상태 칩에는 검사로 장애를 감지하거나 대응하지 않는다는 설명을 붙이고 뒤의 검사는 활성으로 표시한다
+
 #### Scenario: 저장하기 전에 지금 실패하는 노드를 본다
 
 - **GIVEN** 모든 노드가 `rule-builder`를 안다
@@ -602,7 +607,7 @@ CLI의 `ha-check`는 `ha-check list`·`ha-check get`·`ha-check create`·`ha-che
 | 전원 끄기 대응은 전원 끄기 설정이 있는 다른 노드에만 요청한다 | `crates/orbivisor-api/src/ha_health.rs::fence` `crates/orbivisor-api/src/ha.rs::fence_power` | `crates/orbivisor-api/tests/ha.rs::a_fence_check_powers_off_the_node_or_records_that_it_cannot` `crates/orbivisor-api/src/ha_health.rs::the_leader_is_never_powered_off_by_a_tree` | 시험 |
 | 검사가 실패한 노드로는 영향받는 VM을 옮기지 않는다 | `crates/orbivisor-api/src/ha_health.rs::blocks` | `crates/orbivisor-api/src/ha_health.rs::only_failing_storage_and_vm_checks_that_affect_the_vm_block_a_node` `crates/orbivisor-api/tests/ha.rs::recovery_avoids_a_node_failing_a_storage_check` `crates/orbivisor-api/tests/ha.rs::relocation_and_failback_avoid_a_node_failing_a_storage_check` | 시험 |
 | CLI는 준 값만 바꾸고 조건을 식으로 받는다 | `crates/orbivisorctl/src/cli.rs::ha_check` `crates/orbivisorctl/src/cli.rs::ha_check_set_spec` `crates/orbivisorctl/src/cli.rs::parse_when` `crates/orbivisor-types/src/ha_check/expr.rs::parse` `crates/orbivisorctl/src/cli.rs::ha_check_row` | `crates/orbivisorctl/src/cli.rs::ha_check_set_changes_only_what_is_given` `crates/orbivisorctl/src/cli.rs::ha_check_when_builds_the_tree` `crates/orbivisorctl/src/cli.rs::ha_check_create_and_set_send_the_spec` `crates/orbivisorctl/src/cli.rs::node_checks_rows` `crates/orbivisorctl/src/cli.rs::ha_check_rows` | 시험 |
-| 웹은 대상 하나짜리 검사를 목록에서 고치고 트리 검사는 편집기로 보낸다 | `web/src/ha-checks/HaChecksPage.tsx::HaChecksPage` `web/src/ha-checks/create/check.ts::previewBody` `web/src/ha-checks/create/check.ts::previewProblems` `web/src/ha-checks/checks.ts::useRuleBuilderMissing` | `web/src/ha-checks/HaChecksPage.test.tsx` | 시험 |
+| 웹은 대상 하나짜리 검사를 목록에서 고치고 트리 검사는 편집기로 보낸다 | `web/src/ha-checks/HaChecksPage.tsx::HaChecksPage` `web/src/ha-checks/create/check.ts::previewBody` `web/src/ha-checks/create/check.ts::previewProblems` `web/src/ha-checks/checks.ts::useRuleBuilderMissing` `web/src/stateHints/stateHint.tsx::stateHint` `web/src/stateHints/i18n/ko.json` | `web/src/ha-checks/HaChecksPage.test.tsx` | 시험 |
 
 ## 확인 메모
 
@@ -633,7 +638,7 @@ CLI의 `ha-check`는 `ha-check list`·`ha-check get`·`ha-check create`·`ha-che
   - 거두지 않은 끄기 요청은 까닭을 다시 보고 전원 끄기로 넘긴다: "얼린 노드와 유지보수 노드", "리더 자신이거나 리더가 바뀌었다".
   - 전원 끄기 대응은 전원 끄기 설정이 있는 다른 노드에만 요청한다: 대상 하나짜리 검사에서 리더 자신이 실패할 때.
   - CLI는 준 값만 바꾸고 조건을 식으로 받는다: `node checks`가 트리 검사를 `unknown`으로 보이는 것.
-  - 웹은 대상 하나짜리 검사를 목록에서 고치고 트리 검사는 편집기로 보낸다: "트리를 모르는 노드가 있다".
+  - 웹은 대상 하나짜리 검사를 목록에서 고치고 트리 검사는 편집기로 보낸다: 비활성화한 검사와 "트리를 모르는 노드가 있다".
 - **다루지 않는 것**:
   - 설정한 포털 수와 살아 있는 경로 수를 비교하는 풀 경보 `pool_path_down` — `san-connect`
   - 조건 트리의 한도와 안전 규칙, 지금 평가(`POST /ha-checks/-preview`), 리더의 트리 평가와 하드웨어 잎, 트리 검사의 10분 간격과 BMC가 알린 꺼짐, 관찰

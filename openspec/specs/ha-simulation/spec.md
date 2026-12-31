@@ -1,6 +1,6 @@
 # ha-simulation
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 placement · 계보 계획 81, 86, 94, 117, 159, 177, 179, 180 · 안내서 `docs/guide/capacity.md#ha-대비n1`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 placement · 계보 계획 81, 86, 94, 117, 159, 177, 179, 180 · 안내서 `docs/guide/capacity.md#ha-대비n1`
 
 ## Purpose
 
@@ -779,6 +779,12 @@ VM을 `degraded`로 답해야 한다(SHALL).
 - **WHEN** 화면을 연다
 - **THEN** 리더가 아닌 `svc02`의 전원 끊김(`power_loss`)을 빈 `overrides`(`{}`)로 묻는다
 
+#### Scenario: VM 결과를 해석한다
+
+- **WHEN** 미리보기의 VM 결과가 `stopped`다
+- **THEN** HA VM에는 다시 켜지지 않은 까닭을 시간표에서 확인하도록 안내하고 일반 VM에는 HA를 켜야 자동 복구된다고 설명한다
+- **AND** `waiting`에는 메모리나 배치 규칙을 확인하는 방법을, `degraded`에는 HA 검사와 대응 설정을 설명한다
+
 #### Scenario: 끊긴 시간을 노드에서 정한다
 
 - **GIVEN** `svc02`의 `fence_after_secs`는 10, `recover_after_secs`는 22다
@@ -834,7 +840,7 @@ VM을 `degraded`로 답해야 한다(SHALL).
 | 정상 종료는 종료 정책대로 센다 | `crates/orbivisor-api/src/ha_sim.rs::shutdown` `crates/orbivisor-api/src/ha_sim.rs::policy_name` | `crates/orbivisor-api/src/ha_sim.rs::graceful_shutdown_follows_the_policy` | 시험 |
 | 스토리지망과 VM망 장애는 HA 상태 검사를 따른다 | `crates/orbivisor-api/src/ha_sim.rs::network_check` `crates/orbivisor-api/src/ha_sim.rs::degrade` `crates/orbivisor-api/src/ha_health.rs::affected` | — | 코드 |
 | 저장하지 않은 설정으로 다시 돌려 본다 | `crates/orbivisor-api/src/ha_sim.rs::simulate` | `crates/orbivisor-api/src/ha_sim.rs::the_profile_override_changes_the_times` `crates/orbivisor-api/src/ha_sim.rs::power_loss_recovers_after_recover_after` `crates/orbivisor-api/src/ha_sim.rs::two_nodes_without_a_witness_fence_everything` | 시험 |
-| 장애 미리보기 화면은 고를 때마다 서버에 다시 묻는다 | `web/src/ha-preview/HaPreviewPage.tsx::HaPreviewPage` `web/src/ha-preview/preview.ts::presets` `web/src/ha-preview/preview.ts::overrides` | `web/src/ha-preview/HaPreviewPage.test.tsx` `web/src/ha-preview/preview.test.ts` | 시험 |
+| 장애 미리보기 화면은 고를 때마다 서버에 다시 묻는다 | `web/src/ha-preview/HaPreviewPage.tsx::HaPreviewPage` `web/src/ha-preview/preview.ts::presets` `web/src/ha-preview/preview.ts::overrides` `web/src/ha-preview/HaPreviewPage.tsx::Result` `web/src/stateHints/i18n/ko.json` | `web/src/ha-preview/HaPreviewPage.test.tsx` `web/src/ha-preview/preview.test.ts` | 시험 |
 
 ## 확인 메모
 
@@ -877,6 +883,7 @@ VM을 `degraded`로 답해야 한다(SHALL).
     `witness: false`는 투표하는 위트니스를 모두 뺀다(`ha_sim.rs::simulate_ha`, `ha_sim.rs::simulate`).
   - 같은 절 — 리더의 판단 함수 가운데 HA 예비도 쓴다 — 장애 미리보기는 설정 `ha_reserve`를 읽지 않는다. 리더도 N+1 판정에서만 본다(`ha.rs::plan`).
 - **시험이 없는 시나리오**:
+  - VM 결과별 상태 설명은 코드와 한국어 문구를 대조했다.
   - "받는 노드가 보조 자리다"의 `nodes_after` 합산과 주·보조가 겹칠 때의 처리. `crates/orbivisor-api/src/placement.rs::the_secondary_takes_its_place`는 배치에서 메모리를 세는 함수만 확인한다.
   - 판정과 경보: 유지보수 노드의 판정 줄, 리더가 아닌 노드의 `GET /ha/readiness`와 503 `placement_unavailable`, 옛 리더의 409, 30초를 넘긴 `stale`과 복구 보류, 메모리 위험으로 난
     `degraded`, `stale`일 때의 경보, 못 켜는 VM이 다섯을 넘는 문구, 판정에서 빠진 노드의 경보.

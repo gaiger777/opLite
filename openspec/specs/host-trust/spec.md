@@ -1,6 +1,6 @@
 # host-trust
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 access · 계보 계획 105, 168, 170, 179 · 안내서 `docs/guide/security.md#호스트-신뢰tpm-원격-증명`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 access · 계보 계획 105, 168, 170, 179 · 안내서 `docs/guide/security.md#호스트-신뢰tpm-원격-증명`
 
 ## Purpose
 
@@ -634,7 +634,7 @@ CLI는 `settings host-trust --mode <off|audit|enforce>`를 받아 준 것만 `PA
 
 ### Requirement: 웹은 관리자에게만 승인 단추를 보이고 노드 이름을 다시 받는다
 
-웹 화면은 노드 개요의 호스트 신뢰 카드에 판정과 PCR 비교를 보이되 승인·다시 승인·거두기 단추는 `cluster.admin`이 있는 사용자에게만 보이고, 승인은 노드
+웹 화면은 노드 보안 탭의 호스트 신뢰 카드에 판정과 PCR 비교를 보이되 승인·다시 승인·거두기 단추는 `cluster.admin`이 있는 사용자에게만 보이고, 승인은 노드
 이름을 쳐야 보내게 해야 한다(SHALL).
 
 #### Scenario: 조회만 하는 사용자
@@ -662,7 +662,7 @@ CLI는 `settings host-trust --mode <off|audit|enforce>`를 받아 준 것만 `PA
 
 ### Requirement: 웹 신뢰 카드는 모드와 상관없이 노드의 무결성 사실을 보인다
 
-웹 화면은 위트니스가 아니고 `host-trust`를 알리는 노드의 개요에 호스트 신뢰 카드를 두고, 모드와 상관없이 그 노드가 알린 TPM, 측정 부팅, IMA, 커널 lockdown,
+웹 화면은 위트니스가 아니고 `host-trust`를 알리는 노드의 보안 탭에 호스트 신뢰 카드를 두고, 모드와 상관없이 그 노드가 알린 TPM, 측정 부팅, IMA, 커널 lockdown,
 모듈 서명 강제 사실을 한 줄로 보여야 한다(SHALL).
 
 #### Scenario: 사실을 모두 알린 노드
@@ -691,7 +691,7 @@ CLI는 `settings host-trust --mode <off|audit|enforce>`를 받아 준 것만 `PA
 #### Scenario: 카드가 보이는 노드
 
 - **WHEN** 위트니스가 아닌 노드가 `host-trust`를 알린다
-- **THEN** 다른 노드가 알리지 않아도 그 노드의 개요에 카드가 있고, 위트니스나 알리지 않은 노드에는 없다
+- **THEN** 다른 노드가 알리지 않아도 그 노드의 보안 탭에 카드가 있고, 위트니스나 알리지 않은 노드에는 없다
 
 ### Requirement: 웹 설정 카드는 서버와 같은 규칙으로 모드를 바꾼다
 
@@ -767,7 +767,13 @@ API는 모든 노드가 `tpm-identity`를 지원하고 다른 승인에 쓰이�
 #### Scenario: 목록이 길다
 
 - **WHEN** 미확인 파일이 101개다
-- **THEN** 최초 관측 시각과 경로 순으로 100개까지 담고 `unknown_total`에는 101을 쓴다
+- **THEN** `unknown_total`에는 101을 쓰고 폴더별로 돌아가며 한 개씩 최대 100개를 담는다. 같은 폴더 안에서는 최초 관측 시각과 경로 순이다
+
+#### Scenario: 임시 폴더의 파일이 대부분이다
+
+- **WHEN** `/tmp`에 하위 폴더마다 하나씩 300개, `/home/admin/app/bin`에 150개, 다른 세 묶음에 하나씩 있다
+- **THEN** 많은 묶음부터 하위로 나누되 전체가 20묶음을 넘게 되는 분할은 하지 않는다. 묶음은 수 내림차순, 동수는 경로순이다
+- **AND** `folders`는 각각의 수를 담고 `unknown`은 앞 두 곳에서 49개와 48개, 다른 세 곳에서 한 개씩 담는다. 전체는 453개다
 
 #### Scenario: 패키지가 바뀐다
 
@@ -810,6 +816,20 @@ API는 루트의 `cluster.admin`에게만 `POST /nodes/{key}/trust/files`와 `DE
 - **WHEN** 파일 12개를 한 요청으로 승인하는 데 성공한다
 - **THEN** 감사 상세에는 전체 건수 12와 앞 열 개의 경로·해시를 넣으며 공통 감사 필드 길이 제한을 적용한다
 
+#### Scenario: 보안 탭에서 고른 파일을 승인한다
+
+- **WHEN** 관리자가 보안 탭의 실행 파일 감시에서 폴더를 고른다
+- **THEN** 받은 목록에서 이미 승인한 해시를 빼고 가장 긴 폴더 경로에 따라 묶는다. 폴더 정보가 없으면 `/` 아래에 둔다
+- **AND** 미승인 목록이 10개 이하면 처음부터 펼친다. 검색은 앞뒤 공백과 대소문자를 정리해 경로 일부 또는 해시 앞부분과 맞는 파일을 펼친다
+- **AND** 폴더 선택은 그때 표시할 파일만 바꾼다. 검색 전에 고른 다른 파일도 승인 대상에 남는다. 확인 창은 경로와 처음에 꺼진 모든 노드 선택을 보이고 승인하면 경로와 해시 및 `all_nodes`를 보낸다
+- **AND** 승인 목록은 접어 두며 관리자만 승인을 거둘 수 있다. 조회만 가능한 사용자에게는 선택과 승인 동작이 없다
+
+#### Scenario: 감시 상태와 실행 기록
+
+- **WHEN** 노드 신뢰 응답에 감시 정보가 있다
+- **THEN** 노드 자체 보고보다 먼저 쓴다. `off`이고 실행 기록 판정도 없으면 감시 카드를 생략한다. 항목이 100,000개 이상이면 알린다
+- **AND** `#exec-watch`로 들어오면 신뢰 조회 대기가 끝난 뒤 감시 구역으로 이동한다
+
 ### Requirement: 리더는 승인한 TPM으로 실행 기록을 대조한다
 
 리더는 감시 키가 있고 모드가 `off`가 아니면 승인한 온라인 노드의 실행 기록을 승인 AK가 서명한 PCR 10에 견주어 부팅 신뢰와 별개로 판정해야 한다(SHALL).
@@ -834,7 +854,7 @@ API는 루트의 `cluster.admin`에게만 `POST /nodes/{key}/trust/files`와 `DE
 
 - **WHEN** 리더가 3분 이상 지나 재확인한 미승인 해시가 노드 목록에 없다
 - **THEN** 리더 목록을 먼저 두고 노드 목록의 나머지 해시를 더해 최대 100개를 보인다
-- **AND** `unknown_total`은 노드·리더의 총수와 합친 표시 건수 중 최댓값이며 부팅 판정은 바뀌지 않는다
+- **AND** `unknown_total`은 노드·리더의 총수와 합친 표시 건수 중 최댓값이다. 리더도 폴더별로 고르고 폴더 정보가 있으며 그 총수가 노드 이상이면 리더의 폴더 표를 쓴다. 부팅 판정은 바뀌지 않는다
 
 ## 구현 근거 (코드 앵커)
 
@@ -863,13 +883,13 @@ API는 루트의 `cluster.admin`에게만 `POST /nodes/{key}/trust/files`와 `DE
 | CLI 승인은 노드 이름을 다시 받는다 | `crates/orbivisorctl/src/host_trust.rs::node_trust` `crates/orbivisorctl/src/host_trust.rs::ask_name` | `crates/orbivisorctl/src/host_trust.rs::the_name_must_be_typed_again` | 시험 |
 | CLI로 모드와 PCR을 바꾼다 | `crates/orbivisorctl/src/host_trust.rs::host_trust_body` `crates/orbivisorctl/src/host_trust.rs::set_host_trust` | `crates/orbivisorctl/src/host_trust.rs::host_trust_bodies` `crates/orbivisorctl/src/cli.rs::host_trust_commands_parse` | 시험 |
 | 웹은 관리자에게만 승인 단추를 보이고 노드 이름을 다시 받는다 | `web/src/nodes/NodeTrustCard.tsx::NodeTrustCard` `web/src/nodes/NodeTrustCard.tsx::PcrDrawer` | `web/src/nodes/NodeTrustCard.test.tsx` | 시험 |
-| 웹 신뢰 카드는 모드와 상관없이 노드의 무결성 사실을 보인다 | `web/src/nodes/NodeTrustCard.tsx::IntegrityFacts` `web/src/vms/container.ts::containerReason` `web/src/nodes/NodeTrustCard.tsx::NodeTrustCard` `web/src/nodes/NodeOverview.tsx::NodeOverview` | `web/src/nodes/NodeTrustCard.test.tsx` | 시험 |
+| 웹 신뢰 카드는 모드와 상관없이 노드의 무결성 사실을 보인다 | `web/src/nodes/NodeTrustCard.tsx::IntegrityFacts` `web/src/vms/container.ts::containerReason` `web/src/nodes/NodeTrustCard.tsx::NodeTrustCard` `web/src/nodes/NodeOverview.tsx::NodeOverview` `web/src/nodes/NodeSecurity.tsx::NodeSecurityTab` | `web/src/nodes/NodeTrustCard.test.tsx` | 시험 |
 | 웹 설정 카드는 서버와 같은 규칙으로 모드를 바꾼다 | `web/src/settings/HostTrustSection.tsx::HostTrustSection` `web/src/settings/HostTrustSection.tsx::untrustedNodes` `web/src/nodes/trust.ts::pcrsError` | `web/src/settings/HostTrustSection.test.tsx` `web/src/nodes/NodeTrustCard.test.tsx` | 시험 |
 | 웹 노드 목록은 호스트 신뢰가 켜져 있을 때만 판정 열을 보인다 | `web/src/nodes/NodesPage.tsx::NodesPage` `web/src/nodes/trust.ts::trustCapable` `web/src/nodes/trust.ts::useNodeTrustList` | `web/src/nodes/NodesPage.test.tsx` | 시험 |
 | 승인하려면 키를 증명하고 제조사를 확인하거나 미확인을 명시적으로 수락한다 | `crates/orbivisor-api/src/host_trust.rs::prove` `crates/orbivisor-api/src/host_trust.rs::approvable_tpm` `crates/orbivisor-api/src/host_trust.rs::check_manufacturer` `crates/orbivisor-api/src/host_trust.rs::view` `crates/orbivisor-types/src/tpm_identity.rs::check_identity` `crates/orbivisor-api/src/tpm_cert.rs::verify_ek_cert` | `crates/orbivisor-api/tests/host_trust.rs::approval_needs_a_proven_key_and_an_accepted_tpm` `crates/orbivisor-api/tests/host_trust.rs::a_tpm_serves_one_node_and_old_nodes_block_approval` `crates/orbivisor-api/tests/host_trust.rs::manufacturer_certificates_are_checked_against_the_settings` `crates/orbivisor-types/src/tpm_identity.rs::only_restricted_tpm_signing_keys_are_accepted` `crates/orbivisor-api/src/tpm_cert.rs::usage_and_validity_are_checked` | 시험 (실기 미확인) |
-| 노드는 신뢰한 RPM과 승인한 해시 밖의 실행 파일을 보고한다 | `crates/orbivisord/src/exec_watch.rs::pass` `crates/orbivisord/src/exec_watch.rs::pass_in` `crates/orbivisord/src/exec_watch.rs::passes` `crates/orbivisord/src/exec_watch.rs::ensure_policy` `crates/orbivisord/src/exec_watch.rs::load_evidence` | `crates/orbivisord/src/exec_watch.rs::off_only_reports_the_keys` `crates/orbivisord/src/exec_watch.rs::files_outside_trusted_packages_are_reported` `crates/orbivisord/src/exec_watch.rs::an_update_does_not_make_old_files_unknown` `crates/orbivisord/src/exec_watch.rs::evidence_is_verified_again` `crates/orbivisord/src/exec_watch.rs::another_policy_is_left_alone` `crates/orbivisord/src/exec_watch.rs::containers_are_left_out_first_or_not_at_all` | 시험 (실기 미확인) |
-| 루트 관리자는 노드별 실행 파일을 해시로 승인하고 거둔다 | `crates/orbivisor-api/src/host_trust.rs::approve_node_files` `crates/orbivisor-api/src/host_trust.rs::revoke_node_file` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisorctl/src/host_trust.rs::node_trust` `crates/orbivisorctl/src/host_trust.rs::files_to_approve` `crates/orbivisorctl/src/host_trust.rs::TrustCmd` `web/src/nodes/ExecWatchCard.tsx::ExecWatchCard` | `crates/orbivisor-api/tests/host_trust.rs::executables_are_approved_by_hash` `crates/orbivisorctl/src/host_trust.rs::exec_watch_bodies_and_output` `web/src/nodes/ExecWatchCard.test.tsx` | 시험 |
-| 리더는 승인한 TPM으로 실행 기록을 대조한다 | `crates/orbivisor-api/src/exec_log.rs::tick_at` `crates/orbivisor-api/src/exec_log.rs::check` `crates/orbivisor-api/src/exec_log.rs::read` `crates/orbivisor-api/src/exec_log.rs::judge` `crates/orbivisor-api/src/host_trust.rs::exec_watch` | `crates/orbivisor-api/tests/host_trust.rs::the_leader_checks_the_execution_log` `crates/orbivisor-api/tests/host_trust.rs::a_changed_execution_log_is_reported` `crates/orbivisor-api/tests/host_trust.rs::a_silent_node_is_reported_after_the_grace` `crates/orbivisor-api/tests/host_trust.rs::a_rooted_node_cannot_hide_a_measured_file` | 시험 (실기 미확인) |
+| 노드는 신뢰한 RPM과 승인한 해시 밖의 실행 파일을 보고한다 | `crates/orbivisord/src/exec_watch.rs::pass` `crates/orbivisord/src/exec_watch.rs::pass_in` `crates/orbivisord/src/exec_watch.rs::passes` `crates/orbivisord/src/exec_watch.rs::ensure_policy` `crates/orbivisord/src/exec_watch.rs::load_evidence` `crates/orbivisor-types/src/host_trust.rs::spread` `crates/orbivisor-types/src/host_trust.rs::by_folder` | `crates/orbivisord/src/exec_watch.rs::off_only_reports_the_keys` `crates/orbivisord/src/exec_watch.rs::files_outside_trusted_packages_are_reported` `crates/orbivisord/src/exec_watch.rs::an_update_does_not_make_old_files_unknown` `crates/orbivisord/src/exec_watch.rs::evidence_is_verified_again` `crates/orbivisord/src/exec_watch.rs::another_policy_is_left_alone` `crates/orbivisord/src/exec_watch.rs::containers_are_left_out_first_or_not_at_all` `crates/orbivisord/src/exec_watch.rs::unknown_files_are_grouped_by_folder` | 시험 (실기 미확인) |
+| 루트 관리자는 노드별 실행 파일을 해시로 승인하고 거둔다 | `crates/orbivisor-api/src/host_trust.rs::approve_node_files` `crates/orbivisor-api/src/host_trust.rs::revoke_node_file` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisorctl/src/host_trust.rs::node_trust` `crates/orbivisorctl/src/host_trust.rs::files_to_approve` `crates/orbivisorctl/src/host_trust.rs::TrustCmd` `web/src/nodes/ExecWatchCard.tsx::ExecWatchCard` `web/src/nodes/ExecWatchCard.tsx::ExecWatchCard` `web/src/nodes/ExecWatchCard.tsx::FolderRow` `web/src/nodes/trust.ts::fileGroups` `web/src/nodes/trust.ts::useExecWatch` | `crates/orbivisor-api/tests/host_trust.rs::executables_are_approved_by_hash` `crates/orbivisorctl/src/host_trust.rs::exec_watch_bodies_and_output` `web/src/nodes/ExecWatchCard.test.tsx` `web/src/nodes/ExecWatchCard.test.tsx` | 시험 |
+| 리더는 승인한 TPM으로 실행 기록을 대조한다 | `crates/orbivisor-api/src/exec_log.rs::tick_at` `crates/orbivisor-api/src/exec_log.rs::check` `crates/orbivisor-api/src/exec_log.rs::read` `crates/orbivisor-api/src/exec_log.rs::judge` `crates/orbivisor-api/src/host_trust.rs::exec_watch` `crates/orbivisor-api/src/host_trust.rs::exec_watch` `crates/orbivisor-api/src/exec_log.rs::watch` | `crates/orbivisor-api/tests/host_trust.rs::the_leader_checks_the_execution_log` `crates/orbivisor-api/tests/host_trust.rs::a_changed_execution_log_is_reported` `crates/orbivisor-api/tests/host_trust.rs::a_silent_node_is_reported_after_the_grace` `crates/orbivisor-api/tests/host_trust.rs::a_rooted_node_cannot_hide_a_measured_file` | 시험 (실기 미확인) |
 
 ## 확인 메모
 
@@ -904,6 +924,7 @@ API는 루트의 `cluster.admin`에게만 `POST /nodes/{key}/trust/files`와 `DE
     10분)에 답할 때까지 앞 판정 그대로다. `crates/orbivisord/src/checks.rs::AttestWatch`, `crates/orbivisor-api/src/host_trust.rs::tick_at`
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
   - 여러 노드에 쓸 때의 부분 성공과 승인 감사 상세의 열 개 제한은 코드로 확인했다.
+  - 폴더 수 경계와 리더 폴더 선택, 화면 열림의 10개 경계, 선택 유지와 자동 스크롤은 코드로 확인했다.
   - 증분에서는 위트니스 단독 미지원, 전체 노드 파일 승인 한도 선검사, 실행 기록 크기와 시간 상한, 감시 중단 경보의 모든 분기와 기본 대기 시간, CLI 승인 옵션의 실제 전송을 코드로만 확인했다.
   - 위트니스가 아닌 모든 노드가 기능을 알려야 켠다: "위트니스만 알리지 않는다"와 메시지의 노드 이름.
   - 신뢰되지 않은 노드에 VM이 돌면 강제로 바꾸지 않는다: 감사 설명, "강제 중에 PCR만 바꾼다", "선언형으로 강제한다"의 400(본문에 `force`가 없는 것은

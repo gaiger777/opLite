@@ -1,6 +1,6 @@
 # vm-config
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 compute · 계보 계획 1, 4, 5, 8, 85, 136, 137, 96-8, 175, 176, 177 · 안내서 `docs/guide/web-ui.md#상세-화면과-파괴-동작`, `docs/guide/ft.md`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 compute · 계보 계획 1, 4, 5, 8, 85, 136, 137, 96-8, 175, 176, 177, 194 · 안내서 `docs/guide/web-ui.md#상세-화면과-파괴-동작`, `docs/guide/ft.md`
 
 ## Purpose
 
@@ -71,6 +71,12 @@ VM을 담은 응답은 cloud-init의 `password`와 `user_data`를 누구에게�
 ### Requirement: 만들기는 폴더의 vm.create와 붙이는 자원의 권한이 필요하다
 
 `POST /vms`는 `spec.folder`에 `vm.create`가 있고 새로 붙이는 네트워크·볼륨·ISO·GPU·노드 그룹을 쓸 권한이 있는 사람의 요청만 받아야 한다(SHALL).
+
+#### Scenario: 공유 폴더 연결
+
+- **WHEN** VM을 만들거나 붙인 공유 폴더 설정을 변경한다
+- **THEN** 결과 목록이 비어 있지 않으면 변경하지 않은 연결만 있어도 `shared-folders`가 공통이어야 한다. 비어 있으면 이 기능 검사를 건너뛴다. 새로 붙이거나 바꾸는 항목은 준비 상태와 `share.use`를 확인하고, 볼 수 없는 폴더는 없는 폴더처럼 처리한다
+- **AND** VM 한 대에 최대 네 개를 붙인다. 잘못된 태그는 스펙 검사에서 거절한다
 
 #### Scenario: USB 참조와 보장량을 포함한 VM 변경
 
@@ -827,7 +833,7 @@ API는 VM을 지울 때 일반 볼륨과 백업은 남기고 유동 IP와 VM 권
 | 목록은 볼 수 있는 VM만 준다 | `crates/orbivisor-api/src/resources.rs::list` | `crates/orbivisor-api/tests/permissions.rs::every_list_shows_only_the_folders_of_a_folder_user` `crates/orbivisor-api/tests/vms.rs::list_returns_revision_and_items` `crates/orbivisor-api/tests/k8s_fence.rs::lists_filter_by_label` | 시험 |
 | VM은 id나 이름으로 본다 | `crates/orbivisor-api/src/resources.rs::lookup` | `crates/orbivisor-api/tests/vms.rs::create_assigns_mac_and_validates_spec` `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` | 시험 |
 | 응답은 cloud-init의 비밀을 가린다 | `crates/orbivisor-api/src/vms.rs::mask_spec` `crates/orbivisor-api/src/vms.rs::public_vm` `crates/orbivisor-api/src/vms.rs::keep_masked_data` | `crates/orbivisor-api/tests/cloud_init.rs::passwords_are_stored_as_sha512_crypt_and_never_returned` `crates/orbivisor-api/tests/cloud_init.rs::a_mask_needs_a_stored_password_and_hashes_are_kept` `crates/orbivisor-api/tests/cloud_init.rs::user_data_is_hidden_from_readers` | 시험 |
-| 만들기는 폴더의 vm.create와 붙이는 자원의 권한이 필요하다 | `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/usb.rs::check` `crates/orbivisor-types/src/vm.rs::validate` `crates/orbivisor-api/src/vms.rs::create_vm` `crates/orbivisor-api/src/vms.rs::check_attachments` `crates/orbivisor-api/src/authz/mod.rs::require_new` `crates/orbivisor-api/src/containers.rs::check_privilege` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/tests/vms.rs::operators_manage_vms_and_viewers_only_read` `crates/orbivisor-api/tests/containers.rs::strong_isolation_needs_no_container_privilege` | 시험 |
+| 만들기는 폴더의 vm.create와 붙이는 자원의 권한이 필요하다 | `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/usb.rs::check` `crates/orbivisor-types/src/vm.rs::validate` `crates/orbivisor-api/src/vms.rs::create_vm` `crates/orbivisor-api/src/vms.rs::check_attachments` `crates/orbivisor-api/src/authz/mod.rs::require_new` `crates/orbivisor-api/src/containers.rs::check_privilege` `crates/orbivisor-api/src/shares.rs::check_vm` `crates/orbivisor-types/src/share.rs::validate` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/tests/vms.rs::operators_manage_vms_and_viewers_only_read` `crates/orbivisor-api/tests/containers.rs::strong_isolation_needs_no_container_privilege` `crates/orbivisor-api/tests/shares.rs::attaching_needs_share_use` `crates/orbivisor-api/tests/shares.rs::a_fenced_token_attaches_only_folders_inside_its_fence` `crates/orbivisor-types/src/vm.rs::a_vm_without_shares_is_unchanged` | 시험 |
 | 이름은 규칙을 지키고 겹치지 않는다 | `crates/orbivisor-api/src/resources.rs::check_name` `crates/orbivisor-types/src/resource.rs::validate_name` `crates/orbivisor-cluster/src/state_machine.rs::apply_command_keeping` | `crates/orbivisor-api/tests/vms.rs::create_assigns_mac_and_validates_spec` `crates/orbivisor-types/src/resource.rs::validates_names` | 시험 |
 | 스펙은 저장 전에 검증하고 빠진 칸은 기본값으로 채운다 | `crates/orbivisor-types/src/vm.rs::validate` | `crates/orbivisor-api/tests/vms.rs::create_assigns_mac_and_validates_spec` `crates/orbivisor-api/tests/vms.rs::hotplug_maximums_are_stored_as_given_and_wait_for_all_nodes` | 시험 |
 | 머신 종류는 노드의 CPU 아키텍처를 따른다 | `crates/orbivisor-api/src/vms.rs::fill_machine` `crates/orbivisor-api/src/vms.rs::default_machine` `crates/orbivisor-api/src/vms.rs::check_node_arch` | `crates/orbivisor-api/tests/vms.rs::create_without_machine_uses_the_cluster_architecture` `crates/orbivisor-api/tests/vms.rs::machine_must_match_the_node_architecture` | 시험 |
@@ -856,6 +862,8 @@ API는 VM을 지울 때 일반 볼륨과 백업은 남기고 유동 IP와 VM 권
 | Terraform은 VM을 선언한 대로 맞춘다 | `terraform/internal/resources/kinds.go` `terraform/internal/resources/resource.go` `crates/orbivisor-api/src/declarative/kinds/vm.rs::to_store` | `terraform/internal/provider/acc_test.go::TestAccVmLifecycle` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 공유 폴더 연결 조건을 반영했다. 권한과 토큰 범위는 API 시험, 태그는 자료형 시험을 대조했다.
 
 - **이번 증분** — 계획 177의 `vm-ft`에서 이중화를 켜고 끈다. 이중화 설정을 지우더라도 짝이 바쁘거나 보조·보관 볼륨이 남아 있으면 `holds`가 참일 수 있어 편집 제한이 이어진다. 이 경계는 코드로 확인했다.
 

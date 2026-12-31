@@ -1,6 +1,6 @@
 # sdn-lockdown
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 network · 계보 계획 67, 79, 92, 171, 173, 186 · 안내서 `docs/guide/network.md#ovn-접근-잠금`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 network · 계보 계획 67, 79, 92, 171, 173, 186, 199 · 안내서 `docs/guide/network.md#ovn-접근-잠금`
 
 ## Purpose
 
@@ -540,9 +540,14 @@ API는 `spec.lockdown`이 참이거나 `status.lockdown`이 있을 때만 `GET /
 
 노드는 OVN이 쓰는 인증서를 바꿀 때 기존 인증서를 계속 쓸 수 있으면 다른 OVN 노드 모두가 새 인증서를 믿는다고 알린 뒤에만 새것을 제시해야 한다(SHALL).
 
+#### Scenario: 시작을 기다리는 예약 업그레이드
+
+- **WHEN** 클러스터 업그레이드가 `scheduled` 상태로만 남아 있다
+- **THEN** 이 예약만으로는 OVN 인증서 고정 시작을 막지 않는다. 첫 시작에는 구성원의 기능 지원을 확인한다. 이미 시작했다면 일부 노드가 기능을 알리지 않아도 유지한다
+
 #### Scenario: 인증서 고정 시작과 유지
 
-- **WHEN** 모든 노드가 `ovn-pins`를 지원하고 끝나지 않은 클러스터 업그레이드가 없다
+- **WHEN** 모든 노드가 `ovn-pins`를 지원하고 `scheduled`가 아닌 미완료 클러스터 업그레이드가 없다
 - **THEN** 인증서 고정이 켜지고 OVN 노드 하나라도 `cert`나 비어 있지 않은 `trusts`를 보고한 뒤에는 판을 올리는 중에도 유지된다
 
 #### Scenario: 새 인증서를 신뢰할 때까지 대기
@@ -757,7 +762,7 @@ CLI의 `sdn lockdown on|off`는 `--no-wait`가 없으면 Task가 끝날 때까�
 | SDN 상태는 잠금을 켠 적이 있을 때만 잠금을 보인다 | `crates/orbivisor-types/src/sdn.rs::LockdownView` `crates/orbivisord/src/checks.rs::write_status` | `crates/orbivisor-api/tests/sdn_services.rs::lockdown_dry_run_and_view` `crates/orbivisord/src/checks.rs::the_sdn_report_waits_for_the_feature` | 시험 |
 | 표가 맞지 않는 온라인 노드가 있으면 `sdn_sync_failed`가 참이다 | `crates/orbivisor-types/src/alert/sdn.rs::sync_failed` | `crates/orbivisor-types/src/alert/sdn/tests.rs::sync_failed_when_the_allow_list_is_not_applied` | 시험 |
 | OVN 전용 CA는 인증서 고정으로 옮길 때까지만 유지한다 | `crates/orbivisor-api/src/tasks/sdn.rs::keep_ovn_ca` `crates/orbivisor-api/src/janitor.rs::tick` `crates/orbivisor-api/src/cluster.rs::get_cluster` `crates/orbivisor-types/src/sdn.rs::ovn_ca_unused` | `crates/orbivisor-api/tests/cluster.rs::the_ovn_ca_is_made_once_and_dropped_when_nodes_pin_each_other` `crates/orbivisor-api/tests/cluster.rs::a_cluster_without_ovn_drops_the_ovn_ca_too` | 시험 |
-| OVN 인증서는 상대가 믿는다고 알린 뒤에만 다음 단계로 옮긴다 | `crates/orbivisor-types/src/sdn.rs::ovn_tls_plan` `crates/orbivisor-types/src/sdn.rs::ovn_pins_on` `crates/orbivisor-types/src/sdn.rs::ovn_pin_plan` `crates/orbivisor-api/src/tasks/sdn.rs::pinned_tls` `crates/orbivisor-api/src/tasks/sdn.rs::ensure_ovn_tls` `crates/orbivisor-api/src/ovn_sync/mod.rs::client_tls` | `crates/orbivisor-types/src/sdn.rs::ovn_tls_moves_to_the_ovn_ca_without_a_gap` `crates/orbivisord/src/sdn.rs::the_ovn_tls_moves_to_the_ovn_ca` `crates/orbivisord/src/sdn.rs::the_ovn_tls_moves_to_pinned_certs_without_a_gap` `crates/orbivisor-types/src/sdn.rs::a_node_that_cannot_read_its_ovn_is_waited_for` `crates/orbivisor-types/src/sdn.rs::pins_start_only_when_every_node_knows_them_and_then_stay_on` `crates/orbivisor-types/src/sdn.rs::a_cert_about_to_end_is_replaced_without_waiting` `crates/orbivisord/src/sdn.rs::a_lost_or_foreign_certificate_is_replaced_without_waiting` | 시험 |
+| OVN 인증서는 상대가 믿는다고 알린 뒤에만 다음 단계로 옮긴다 | `crates/orbivisor-types/src/sdn.rs::ovn_tls_plan` `crates/orbivisor-types/src/sdn.rs::ovn_pins_on` `crates/orbivisor-types/src/sdn.rs::ovn_pin_plan` `crates/orbivisor-api/src/tasks/sdn.rs::pinned_tls` `crates/orbivisor-api/src/tasks/sdn.rs::ensure_ovn_tls` `crates/orbivisor-api/src/ovn_sync/mod.rs::client_tls` `crates/orbivisor-api/src/ovn_pins.rs::enabled` `crates/orbivisor-types/src/upgrade.rs::is_active` | `crates/orbivisor-types/src/sdn.rs::ovn_tls_moves_to_the_ovn_ca_without_a_gap` `crates/orbivisord/src/sdn.rs::the_ovn_tls_moves_to_the_ovn_ca` `crates/orbivisord/src/sdn.rs::the_ovn_tls_moves_to_pinned_certs_without_a_gap` `crates/orbivisor-types/src/sdn.rs::a_node_that_cannot_read_its_ovn_is_waited_for` `crates/orbivisor-types/src/sdn.rs::pins_start_only_when_every_node_knows_them_and_then_stay_on` `crates/orbivisor-types/src/sdn.rs::a_cert_about_to_end_is_replaced_without_waiting` `crates/orbivisord/src/sdn.rs::a_lost_or_foreign_certificate_is_replaced_without_waiting` | 시험 |
 | OVN 인증서로는 노드 간 통신에 끼지 못한다 | `crates/orbivisor-api/src/ovn_pins.rs::trusted_pins` `crates/orbivisor-pki/src/ovn_pin.rs::check_pin` `crates/orbivisor-pki/src/lib.rs::node_id_of` `crates/orbivisor-peer/src/server.rs::authorize` | `crates/orbivisor-peer/tests/grpc.rs::strangers_and_non_members_are_refused` `crates/orbivisor-pki/src/ovn_pin.rs::a_pin_binds_the_node_the_cluster_and_the_purpose` `crates/orbivisord/src/sdn.rs::an_unproven_or_removed_node_leaves_the_bundle` `crates/orbivisord/src/sdn.rs::a_ca_rotation_never_shrinks_the_bundle` | 시험 |
 | 맞지 않거나 곧 끝나는 OVN 인증서는 새 키로 다시 받는다 | `crates/orbivisor-api/src/ovn_pins.rs::prepare` `crates/orbivisor-types/src/sdn.rs::ovn_pin_promotes` `crates/orbivisor-pki/src/ovn_pin.rs::needs_new` `crates/orbivisor-pki/src/lib.rs::ovn_cert_fits` `crates/orbivisor-pki/src/lib.rs::ovn_cert` `crates/orbivisor-api/src/tasks/sdn.rs::ensure_ovn_tls` | `crates/orbivisor-pki/src/lib.rs::ovn_cert_is_issued_by_the_ovn_ca` `crates/orbivisor-pki/src/ovn_pin.rs::a_new_cert_is_due_when_the_names_change_or_the_end_is_near` `crates/orbivisord/src/sdn.rs::a_new_node_cert_reendorses_and_new_names_replace_the_pin` | 시험 |
 | OVN 키는 root나 OVS 전용 그룹만 읽는다 | `crates/orbivisor-driver/src/ovn/host.rs::write_tls` `crates/orbivisor-driver/src/ovn/host.rs::tls_group` | `crates/orbivisor-driver/src/ovn/host/tests.rs::tls_copy` `crates/orbivisor-driver/src/ovn/host/tests.rs::rhel_tls_copy_is_readable_by_the_ovs_group` | 시험 |
@@ -766,6 +771,8 @@ CLI의 `sdn lockdown on|off`는 `--no-wait`가 없으면 Task가 끝날 때까�
 | 웹은 미리 확인한 뒤에만 잠금을 켜게 한다 | `web/src/sdn/LockdownCard.tsx::LockdownCard` `web/src/sdn/sdn.ts::lockdownText` | `web/src/sdn/LockdownCard.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 시작 예약과 실행 중인 업그레이드를 구분했다. 예약만 있을 때의 동시 동작은 코드 대조다.
 
 - **이번 반영**: 계획 186으로 중앙을 교체할 때 잠금 적용 대상도 바뀐다.
 - **증분 계보**: `docs/superpowers/specs/2026-12-26-plan173-ovn-pins-design.md`는 전용 CA를 노드별 인증서 고정으로 대체한다. 클러스터 CA 교체의 완료 조건은 `cluster-ca`가 다룬다.
