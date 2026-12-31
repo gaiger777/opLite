@@ -7,7 +7,7 @@ import { useNavigate, useParams } from "react-router";
 import { objectTarget } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
 import { BucketSheet } from "@/buckets/BucketForm";
-import { type Bucket, MAX_KEYS, useBuckets } from "@/buckets/buckets";
+import { type Bucket, bucketState, MAX_KEYS, useBuckets } from "@/buckets/buckets";
 import { BucketStateChip } from "@/buckets/BucketStateChip";
 import { ConnectionGuide } from "@/buckets/ConnectionGuide";
 import { DeleteBucketDialog } from "@/buckets/DeleteBucket";
@@ -46,7 +46,8 @@ function BucketView({ bucket }: { bucket: Bucket }) {
   const [adding, setAdding] = useState(false);
   const [handed, setHanded] = useState<Handed | null>(null);
   const target = objectTarget("s3-bucket", bucket);
-  const write = perms.has("storage.allocate", target) && !bucket.status.deleting;
+  const allocate = perms.has("storage.allocate", target);
+  const write = allocate && !bucket.status.deleting;
   const keys = perms.has("bucket.keys", target) && !bucket.status.deleting;
   const { spec, status } = bucket;
   const full = (spec.keys?.length ?? 0) >= MAX_KEYS;
@@ -62,7 +63,13 @@ function BucketView({ bucket }: { bucket: Bucket }) {
             {keys && (
               <Button
                 disabled={!status.ready || full}
-                title={full ? t("buckets.keysFull", { count: MAX_KEYS }) : undefined}
+                title={
+                  full
+                    ? t("buckets.keysFull", { count: MAX_KEYS })
+                    : status.ready
+                      ? undefined
+                      : t("buckets.keysNotReady")
+                }
                 onClick={(e) => opener.from(e.currentTarget, () => setAdding(true))}
               >
                 <Plus />
@@ -70,22 +77,22 @@ function BucketView({ bucket }: { bucket: Bucket }) {
               </Button>
             )}
             {write && (
-              <>
-                <Button
-                  variant="outline"
-                  onClick={(e) => opener.from(e.currentTarget, () => setEditing(true))}
-                >
-                  <Pencil />
-                  {t("table.edit")}
-                </Button>
-                <Button
-                  variant="outline"
-                  onClick={(e) => opener.from(e.currentTarget, () => setDeleting(true))}
-                >
-                  <Trash2 />
-                  {t("common.delete")}
-                </Button>
-              </>
+              <Button
+                variant="outline"
+                onClick={(e) => opener.from(e.currentTarget, () => setEditing(true))}
+              >
+                <Pencil />
+                {t("table.edit")}
+              </Button>
+            )}
+            {allocate && bucketState(bucket) !== "deleting" && (
+              <Button
+                variant="outline"
+                onClick={(e) => opener.from(e.currentTarget, () => setDeleting(true))}
+              >
+                <Trash2 />
+                {t("common.delete")}
+              </Button>
             )}
           </>
         }

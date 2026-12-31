@@ -85,7 +85,7 @@ export function S3Section({ admin }: { admin: boolean }) {
             {button("disable", <Power />, t("buckets.s3.disable"))}
           </>
         ) : (
-          button("settings", <Power />, t("buckets.s3.enable"), true)
+          s3.data === null && button("settings", <Power />, t("buckets.s3.enable"), true)
         ))
       }
     >

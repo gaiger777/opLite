@@ -45,16 +45,18 @@ export function useConnection(bucket: string) {
   });
 }
 
-export type BucketState = "ready" | "creating" | "deleting" | "failed";
+export type BucketState =
+  "ready" | "creating" | "deleting" | "createFailed" | "deleteFailed" | "applyFailed";
 
+/** 서버는 끊기거나 실패한 만들기·삭제에도 `error`를 남긴다. 할 일이 서로 달라 셋을 가린다. */
 export function bucketState({ status }: Bucket): BucketState {
   if (status.deleting) {
-    return "deleting";
+    return status.error ? "deleteFailed" : "deleting";
   }
-  if (status.error) {
-    return "failed";
+  if (!status.ready) {
+    return status.error ? "createFailed" : "creating";
   }
-  return status.ready ? "ready" : "creating";
+  return status.error ? "applyFailed" : "ready";
 }
 
 export type KeyState = "active" | "expiring" | "expired" | "disabled" | "replaced" | "creating";
@@ -153,6 +155,19 @@ export function bucketSettings(v: BucketValues) {
   };
 }
 
+/** 수정한 칸만. 그사이 다른 사람이 바꾼 칸을 되돌리지 않는다. */
+export function changedSettings(from: BucketValues, to: BucketValues) {
+  const [a, { lock_days, ...b }] = [bucketSettings(from), bucketSettings(to)];
+  const same = (k: keyof typeof b) => JSON.stringify(a[k]) === JSON.stringify(b[k]);
+  return {
+    ...(!same("quota_bytes") && { quota_bytes: b.quota_bytes }),
+    ...(!same("quota_objects") && { quota_objects: b.quota_objects }),
+    ...(!same("versioning") && { versioning: b.versioning }),
+    ...(!same("lifecycle") && { lifecycle: b.lifecycle }),
+    ...(lock_days !== null && lock_days !== a.lock_days && { lock_days }),
+  };
+}
+
 export type Expiry = "never" | "30" | "90" | "365" | "keep";
 
 export interface KeyValues {
@@ -193,12 +208,13 @@ export const TOOLS: readonly Tool[] = ["aws", "rclone", "env"];
 /** 클러스터 CA 인증서를 받아 둘 파일 이름 */
 export const CA_FILE = "orbivisor-ca.pem";
 
-/** 붙여 넣을 설정. 키를 주지 않으면 자리만 적는다. */
+/** 붙여 넣을 설정. 키를 주지 않으면 자리만 적는다. 쓰기 전용 키(`list`가 거짓)는 목록을 볼 수 없어 그 명령을 뺀다. */
 export function snippet(
   tool: Tool,
   bucket: string,
   { endpoint, region, ca_pem }: Connection,
   key?: Pick<CreatedKey, "access_key" | "secret_key">,
+  list = true,
 ): string {
   const id = key?.access_key ?? "<ACCESS_KEY>";
   const secret = key?.secret_key ?? "<SECRET_KEY>";
@@ -209,7 +225,7 @@ export function snippet(
         `export AWS_SECRET_ACCESS_KEY=${secret}`,
         `export AWS_DEFAULT_REGION=${region}`,
         ...(ca_pem ? [`export AWS_CA_BUNDLE=$PWD/${CA_FILE}`] : []),
-        `aws --endpoint-url ${endpoint} s3 ls s3://${bucket}`,
+        ...(list ? [`aws --endpoint-url ${endpoint} s3 ls s3://${bucket}`] : []),
         `aws --endpoint-url ${endpoint} s3 cp file.txt s3://${bucket}/`,
       ].join("\n");
     case "rclone":

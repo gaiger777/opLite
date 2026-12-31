@@ -154,8 +154,11 @@ it("checks names, limits and days before sending, like the server", () => {
 it("tells the states of buckets and keys apart", () => {
   expect(bucketState(bucket("b"))).toBe("ready");
   expect(bucketState(bucket("b", {}, { ready: false }))).toBe("creating");
-  expect(bucketState(bucket("b", {}, { error: "no" }))).toBe("failed");
-  expect(bucketState(bucket("b", {}, { error: "no", deleting: true }))).toBe("deleting");
+  expect(bucketState(bucket("b", {}, { deleting: true }))).toBe("deleting");
+  // 실패는 할 일이 서로 다르다: 다시 저장, 다시 삭제, 기다리기
+  expect(bucketState(bucket("b", {}, { ready: false, error: "no" }))).toBe("createFailed");
+  expect(bucketState(bucket("b", {}, { error: "no", deleting: true }))).toBe("deleteFailed");
+  expect(bucketState(bucket("b", {}, { error: "no" }))).toBe("applyFailed");
   const now = 1_000 * DAY;
   const states = [
     key("k", { access_key: undefined }),
@@ -191,6 +194,8 @@ it("writes settings a client can use as they are", () => {
   expect(aws).toContain("export AWS_SECRET_ACCESS_KEY=SK");
   expect(aws).toContain("aws --endpoint-url https://s3.example.com s3 ls s3://logs");
   expect(aws).toContain("AWS_CA_BUNDLE");
+  // 쓰기 전용 키는 목록을 볼 수 없다.
+  expect(snippet("aws", "logs", CONNECTION, made, false)).not.toContain("s3 ls");
   const rclone = snippet("rclone", "logs", { ...CONNECTION, ca_pem: undefined }, made);
   expect(rclone).toContain("secret_access_key = SK");
   expect(rclone).toContain("no_check_bucket = true");
@@ -313,7 +318,73 @@ it("deletes the objects only when asked", async () => {
   await user.type(within(ask).getByRole("textbox"), "logs");
   await user.click(within(ask).getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(sent).toHaveLength(1));
-  expect(sent[0]).toMatchObject({ call: `DELETE /buckets/${logs.id}?purge=true`, match: "7" });
+  // 사용량을 다시 읽을 때마다 버전이 오르므로 버전을 묻지 않는다.
+  expect(sent[0]).toMatchObject({ call: `DELETE /buckets/${logs.id}?purge=true`, match: null });
+});
+
+it("sends only the settings that were changed", async () => {
+  const user = userEvent.setup();
+  const logs = bucket("logs", { quota_bytes: 5 * GIB, lock_days: 30, versioning: true });
+  const sent = serve([logs]);
+  show(logs);
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  const form = await screen.findByRole("dialog");
+  await user.type(within(form).getByLabelText("Delete objects (days)"), "90");
+  await user.click(within(form).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toEqual({
+    call: `PATCH /buckets/${logs.id}`,
+    match: null,
+    body: { lifecycle: { expire_days: 90 } },
+  });
+});
+
+it("offers what helps after a failed creation and a failed deletion", async () => {
+  const user = userEvent.setup();
+  const broken = bucket("broken", {}, { ready: false, error: "no gateway" });
+  const sent = serve([broken]);
+  const { unmount } = show(broken);
+  expect(await screen.findByText("Creation failed")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Add access key" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Delete" }));
+  const ask = await screen.findByRole("alertdialog");
+  // 만들지 못한 버킷은 게이트웨이의 객체를 지우지 않으므로 묻지 않는다.
+  expect(within(ask).getByText(/already exist on the gateway are not deleted/)).toBeVisible();
+  expect(within(ask).queryByRole("checkbox")).toBeNull();
+  await user.click(within(ask).getByRole("button", { name: "Cancel" }));
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toMatchObject({ call: `PATCH /buckets/${broken.id}`, body: {} });
+  unmount();
+  const half = bucket("half", {}, { deleting: true, error: "gateway stopped" });
+  serve([half]);
+  show(half);
+  expect(await screen.findByText("Deletion failed")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+});
+
+it("does not say the old key stopped before the new one is applied", async () => {
+  const user = userEvent.setup();
+  const logs = bucket("logs", { keys: [key("app", { access: "write_only" })] });
+  serve([logs]);
+  server.use(
+    http.post(apiUrl("/buckets/:key/keys/:name/rotate"), () =>
+      HttpResponse.json(
+        { name: "app", access_key: "AK-new", secret_key: SECRET, applied: false },
+        { status: 201 },
+      ),
+    ),
+  );
+  show(logs);
+  await user.click(await screen.findByRole("button", { name: /Rotate/ }));
+  const ask = await screen.findByRole("alertdialog");
+  await user.selectOptions(within(ask).getByRole("combobox"), "0");
+  await user.click(within(ask).getByRole("button", { name: "Rotate" }));
+  const made = await screen.findByRole("dialog", { name: "Access key app" });
+  expect(within(made).getByText(/old key keeps working until/)).toBeVisible();
+  expect(await within(made).findByLabelText("AWS CLI settings")).not.toHaveTextContent("s3 ls");
 });
 
 it("lets a viewer look without keys or changes", async () => {

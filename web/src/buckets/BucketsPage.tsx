@@ -112,12 +112,13 @@ export function BucketsPage() {
             }
           }
           items={[
-            can(b) && {
-              id: "delete",
-              label: t("common.delete"),
-              destructive: true,
-              onSelect: (el) => opener.from(el, () => setDeleting(b)),
-            },
+            can(b) &&
+              bucketState(b) !== "deleting" && {
+                id: "delete",
+                label: t("common.delete"),
+                destructive: true,
+                onSelect: (el) => opener.from(el, () => setDeleting(b)),
+              },
           ]}
         />
       ),
@@ -175,7 +176,9 @@ export function BucketsPage() {
               icon={Container}
               help="buckets.page"
               title={t("buckets.empty")}
-              description={t("buckets.emptyHint")}
+              description={t(
+                perms.anywhere("storage.allocate") ? "buckets.emptyHint" : "buckets.emptyView",
+              )}
             />
           }
         />

@@ -16,12 +16,21 @@ import { Section } from "@/components/Section";
 import { Button } from "@/components/ui/button";
 import { saveText } from "@/declarative/api";
 
-export function ConnectionGuide({ bucket, created }: { bucket: string; created?: CreatedKey }) {
+export function ConnectionGuide({
+  bucket,
+  created,
+  list,
+}: {
+  bucket: string;
+  created?: CreatedKey;
+  /** 거짓이면 목록을 볼 수 없는 키(쓰기 전용) */
+  list?: boolean;
+}) {
   const { t } = useTranslation();
   const connection = useConnection(bucket);
   const [tool, setTool] = useState<Tool>("aws");
   const data = connection.data;
-  const text = data && snippet(tool, bucket, data, created);
+  const text = data && snippet(tool, bucket, data, created, list);
   return (
     <Section
       title={t("buckets.connect")}

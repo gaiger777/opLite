@@ -6,6 +6,7 @@
     "notFound": "Bucket {{name}} not found",
     "empty": "No buckets",
     "emptyHint": "Select ‘Create bucket’ at the top right. Then add an access key so programs can use it.",
+    "emptyView": "Creating a bucket needs permission to allocate storage (storage.allocate). Ask an administrator.",
     "old": "Buckets are unavailable because some nodes run an older version",
     "oldHint": "Upgrade every node to use buckets.",
     "off": "S3 is disabled",
@@ -17,7 +18,9 @@
       "ready": "Ready",
       "creating": "Applying",
       "deleting": "Deleting",
-      "failed": "Failed"
+      "createFailed": "Creation failed",
+      "deleteFailed": "Deletion failed",
+      "applyFailed": "Not applied"
     },
     "used": "Usage",
     "usedHint": "Updated every 5 minutes.",
@@ -34,7 +37,7 @@
     "versioningHint": "Keeps previous versions of overwritten or deleted objects. They count toward usage.",
     "versioningLocked": "Versioning is always on with object lock.",
     "lock": "Object lock",
-    "lockHint": "Nobody can delete or change stored objects for the set period. Suits backups kept against ransomware. It can only be chosen when creating the bucket and cannot be turned off.",
+    "lockHint": "Nobody can delete or change stored objects for the set period. If the program that stores an object sets another period, that one applies. Suits backups kept against ransomware. It can only be chosen when creating the bucket and cannot be turned off.",
     "lockFixed": "Object lock cannot be turned off. A new period applies to objects stored from now on.",
     "lockDays": "Lock period (days)",
     "lockDaysHint": "1-3650 days. Not even an administrator can delete the objects during this period.",
@@ -51,6 +54,7 @@
     "off_": "Off",
     "deleteTitle": "Delete {{name}}",
     "deleteHint": "Deletes the bucket and its access keys. Programs using this bucket stop working immediately.",
+    "deleteUnready": "Deletes the record of a bucket that could not be created. Objects that already exist on the gateway are not deleted.",
     "deleteLocked": "A bucket with object lock can only be deleted when it is empty. Delete objects whose lock period has ended first.",
     "deleteObjects_one": "{{count}} object ({{size}})",
     "deleteObjects_other": "{{count}} objects ({{size}})",
@@ -61,6 +65,8 @@
     "keys": "Access keys",
     "keysHint": "Programs use these keys to reach this bucket. Anyone who can add access keys can also read the bucket's content. With one key per program you can stop or rotate just one.",
     "noKeys": "No access keys. Select ‘Add access key’.",
+    "noKeysView": "No access keys.",
+    "keysNotReady": "Access keys can be added once the bucket is ready",
     "keysFull_one": "A bucket can have up to {{count}} access key",
     "keysFull_other": "A bucket can have up to {{count}} access keys",
     "addKey": "Add access key",
@@ -84,7 +90,7 @@
     "accessHint": {
       "read_write": "Reads, stores and deletes objects, including old versions.",
       "read_only": "Lists and reads objects only.",
-      "write_only": "Stores new objects only. It cannot read or delete, which suits logs and backup uploads."
+      "write_only": "Stores objects only. It cannot read or delete, which suits logs and backup uploads. Without versioning it can overwrite an object of the same name."
     },
     "accessKey": "Access key",
     "secretKey": "Secret key",
@@ -119,6 +125,7 @@
     "notApplied": "The key is saved but not yet applied to the S3 gateway. It is applied automatically within 10 minutes once the gateway is healthy.",
     "oldKeyFor_one": "The old key is renamed to {{name}} and keeps working for {{count}} hour.",
     "oldKeyFor_other": "The old key is renamed to {{name}} and keeps working for {{count}} hours.",
+    "oldKeyUntilApplied": "The old key keeps working until the new key is applied.",
     "oldKeyStopped": "The old key has been stopped.",
     "connect": "Connection settings",
     "connectHint": "Values to enter in your program. Replace <ACCESS_KEY> and <SECRET_KEY> with your key.",

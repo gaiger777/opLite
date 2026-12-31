@@ -1,5 +1,5 @@
 //! S3 버킷 관리자(계획 195 2부): 답하는 게이트웨이 가운데 id가 가장 작은 노드가 버킷마다 쓰는 크기를 상태에 적고, 손으로 바꾼 정책·설정·제한을
-//! Raft의 스펙대로 되돌린다. 만들다 만 접근 키와 겹침이 끝난 옛 키도 지운다. 비밀 키는 다루지 않는다.
+//! Raft의 스펙대로 되돌린다. 끊긴 만들기와 지우기는 실패로 적는다. 만들다 만 접근 키와 겹침이 끝난 옛 키도 지운다. 비밀 키는 다루지 않는다.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -25,6 +25,7 @@ pub const BUCKET_KEEPER_INTERVAL: Duration = Duration::from_secs(300);
 const PUT_BACK_EVERY: u32 = 2;
 /// 만들기 시작한 지 이만큼 지난 키는 만들다 만 것이다.
 const UNFINISHED_MS: u64 = 600_000;
+const INTERRUPTED: &str = "the task stopped before it finished; try again";
 
 /// 모든 노드에서 띄운다.
 pub struct BucketKeeper {
@@ -83,6 +84,30 @@ async fn keep(state: &AppState, gateway: &S3Gateway, put_back: bool) -> Result<(
     };
     let text = |e: orbivisor_cluster::ClusterError| e.to_string();
     let (_, mut list) = cluster.list::<BucketSpec>().map_err(text)?;
+    if list.is_empty() {
+        return Ok(());
+    }
+    let (_, tasks) = cluster.list::<TaskSpec>().map_err(text)?;
+    let busy: BTreeSet<Uuid> = tasks
+        .iter()
+        .filter(|t| t.spec.op.is_bucket() && !t.status.state.is_finished())
+        .map(|t| t.spec.target)
+        .collect();
+    // 만들거나 지우다 끊겨 까닭을 적지 못한 버킷: 끝나지 않는 "생성 중"이나 "삭제 중"으로 두지 않는다.
+    let cut = |b: &&S3Bucket| {
+        (!b.status.ready || b.status.deleting) && b.status.error.is_none() && !busy.contains(&b.id)
+    };
+    for bucket in list.iter().filter(cut) {
+        update_status(cluster, bucket.id, |s| {
+            let cut = (!s.ready || s.deleting) && s.error.is_none();
+            if cut {
+                s.error = Some(INTERRUPTED.into());
+            }
+            cut
+        })
+        .await
+        .map_err(text)?;
+    }
     list.retain(|b| b.status.ready && !b.status.deleting);
     if list.is_empty() {
         return Ok(());
@@ -113,12 +138,6 @@ async fn keep(state: &AppState, gateway: &S3Gateway, put_back: bool) -> Result<(
     if !put_back {
         return Ok(());
     }
-    let (_, tasks) = cluster.list::<TaskSpec>().map_err(text)?;
-    let busy: BTreeSet<Uuid> = tasks
-        .iter()
-        .filter(|t| t.spec.op.is_bucket() && !t.status.state.is_finished())
-        .map(|t| t.spec.target)
-        .collect();
     for bucket in list.iter().filter(|b| !busy.contains(&b.id)) {
         let known = known.get(bucket.name.as_str()).copied();
         let error = settle(state, &buckets, bucket, known).await.err();

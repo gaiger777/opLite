@@ -61,6 +61,7 @@ fn actions(access: KeyAccess) -> (Vec<&'static str>, Vec<&'static str>) {
                 "s3:List*",
                 "s3:Delete*",
                 "s3:PutObjectTagging",
+                "s3:PutObjectVersionTagging",
                 "s3:PutObjectRetention",
                 "s3:PutObjectLegalHold",
             ],

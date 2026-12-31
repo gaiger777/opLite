@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use common::{Client, Env, MOUNT_ROOT};
@@ -36,6 +37,8 @@ struct Admin {
     /// 참이면 모든 명령이 실패한다.
     down: AtomicBool,
     no_quota: AtomicBool,
+    /// `user create`가 이만큼 걸린다.
+    slow: Mutex<Duration>,
     /// `bucket stats`의 답
     stats: Mutex<Value>,
 }
@@ -67,6 +70,10 @@ impl CommandRunner for Admin {
         let (Some(uid), "user") = (uid, words[1]) else {
             return Ok(CmdOutput::ok("[]"));
         };
+        if words[2] == "create" {
+            let slow = *self.slow.lock().unwrap();
+            tokio::time::sleep(slow).await;
+        }
         let mut users = self.users.lock().unwrap();
         match words[2] {
             "create" if users.contains_key(uid) => return failed("user exists"),
@@ -262,14 +269,14 @@ impl Buckets {
 
     /// 관리자를 돌린다. `done`이 참이 될 때까지 기다린 뒤 멈춘다.
     async fn keep(&self, mut done: impl AsyncFnMut() -> bool) {
-        let every = std::time::Duration::from_millis(30);
+        let every = Duration::from_millis(30);
         let keeper = BucketKeeper::spawn(self.env.state.clone(), self.s3.clone(), every);
         let wait = async {
             while !done().await {
                 tokio::time::sleep(every).await;
             }
         };
-        let waited = tokio::time::timeout(std::time::Duration::from_secs(20), wait).await;
+        let waited = tokio::time::timeout(Duration::from_secs(20), wait).await;
         keeper.shutdown().await;
         waited.expect("the keeper did not get there");
     }
@@ -399,11 +406,9 @@ async fn a_locked_bucket_that_is_not_empty_is_kept() {
     let task = b.done(b.admin.delete("/buckets/vault").await).await;
     assert_eq!(state(&task), "failed", "{task}");
     let vault = b.bucket("vault");
-    assert!(!vault.status.deleting);
-    assert_eq!(
-        vault.status.error.as_deref(),
-        Some("the bucket is not empty")
-    );
+    // 물린 지우기는 Task에만 남는다. 버킷은 그대로 쓸 수 있다.
+    assert!(task.to_string().contains("the bucket is not empty"));
+    assert_eq!((vault.status.deleting, vault.status.error), (false, None));
     assert_eq!(b.policy("vault"), policy);
     assert_eq!(b.users().len(), 2);
 
@@ -438,6 +443,73 @@ async fn deleting_with_objects_empties_the_bucket_first() {
     assert!(lines.last().unwrap().contains("user rm --uid=ork-"));
     // 같은 이름을 다시 쓸 수 있다.
     assert_eq!(state(&b.make("logs", json!({})).await), OK);
+}
+
+/// 만들지 못한 버킷의 기록을 지워도 게이트웨이에 있던 객체는 그대로다. 비어 있으면 함께 지운다.
+#[tokio::test]
+async fn an_unmade_bucket_leaves_the_objects_alone() {
+    let b = start().await;
+    b.rgw.no_quota.store(true, Ordering::SeqCst);
+    assert_eq!(state(&b.make("logs", json!({})).await), "failed");
+    b.put("logs", "someone-elses", false);
+    let task = b
+        .done(b.admin.delete("/buckets/logs?purge=true").await)
+        .await;
+    assert_eq!(state(&task), OK, "{task}");
+    let (status, _) = b.admin.get("/buckets/logs").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(b.gateway.with("logs", |b| b.objects.len()), 1);
+
+    // 객체 잠금은 만들 때만 켤 수 있으므로, 남아 있던 빈 버킷의 잠금이 다르면 다시 만든다.
+    b.gateway.with("logs", |b| b.objects.clear());
+    b.rgw.no_quota.store(false, Ordering::SeqCst);
+    let task = b.make("logs", json!({ "lock_days": 30 })).await;
+    assert_eq!(state(&task), OK, "{task}");
+    assert!(b.gateway.with("logs", |b| b.lock));
+
+    b.rgw.no_quota.store(true, Ordering::SeqCst);
+    assert_eq!(state(&b.make("media", json!({})).await), "failed");
+    let task = b.done(b.admin.delete("/buckets/media").await).await;
+    assert_eq!(state(&task), OK, "{task}");
+    assert_eq!(b.gateway.buckets(), ["logs"]);
+}
+
+/// 지워도 목록에 계속 나오는 객체가 있으면 끝없이 돌지 않고 멈춘다. 다시 지울 수 있게 까닭이 남고, 원인을 풀면 지워진다.
+#[tokio::test]
+async fn clearing_stops_when_objects_do_not_go_away() {
+    let b = start().await;
+    assert_eq!(state(&b.make("logs", json!({})).await), OK);
+    b.gateway.with("logs", |b| b.stuck = Some("ghost".into()));
+    b.put("logs", "ghost", false);
+    let task = b
+        .done(b.admin.delete("/buckets/logs?purge=true").await)
+        .await;
+    assert_eq!(state(&task), "failed", "{task}");
+    let status = b.bucket("logs").status;
+    assert!(status.deleting);
+    assert!(status.error.unwrap().contains("keeps listing"));
+    b.gateway.with("logs", |b| b.stuck = None);
+    let task = b
+        .done(b.admin.delete("/buckets/logs?purge=true").await)
+        .await;
+    assert_eq!(state(&task), OK, "{task}");
+    assert!(b.gateway.buckets().is_empty());
+}
+
+/// 데몬이 꺼져 끊긴 만들기와 지우기는 끝나지 않는 "생성 중"으로 남지 않는다.
+#[tokio::test]
+async fn an_interrupted_task_is_told() {
+    let b = start().await;
+    let half: S3Bucket = Resource::new("half", BucketSpec::default());
+    b.env.cluster.create(&half).await.unwrap();
+    b.stats(0, 0);
+    b.keep(async || b.bucket("half").status.error.is_some())
+        .await;
+    let error = b.bucket("half").status.error.unwrap();
+    assert!(error.contains("stopped before it finished"), "{error}");
+    let task = b.done(b.patch("/buckets/half", json!({})).await).await;
+    assert_eq!(state(&task), OK, "{task}");
+    assert_eq!(b.bucket("half").status.error, None);
 }
 
 /// 비밀 키는 만든 응답에 한 번만 있다: 버킷·Task·이력·감사·매니페스트·Raft와 명령 줄 어디에도 없다.
@@ -554,6 +626,16 @@ async fn rotating_keeps_the_old_key_for_the_overlap() {
     assert!((2 * HOUR..2 * HOUR + 60_000).contains(&left), "{left}");
     let policy = b.policy("logs");
     assert!(policy.contains(&new.uid) && policy.contains(&old.uid));
+    // 물러난 키를 끝없이 되살리지 못한다. 앞당기는 것은 된다.
+    for expires in [Value::Null, json!(now + 169 * HOUR)] {
+        let body = json!({ "expires_at": expires });
+        let (status, body) = b.patch("/buckets/logs/keys/app-old", body).await;
+        let want = (409, "bucket_key_replaced");
+        assert_eq!((status.as_u16(), code(&body)), want, "{body}");
+    }
+    let body = json!({ "expires_at": now + HOUR });
+    let task = b.done(b.patch("/buckets/logs/keys/app-old", body).await);
+    assert_eq!(state(&task.await), OK);
     let (status, body) = rotate("app", json!({})).await;
     let want = (409, "bucket_key_replacing");
     assert_eq!((status.as_u16(), code(&body)), want);
@@ -571,6 +653,44 @@ async fn rotating_keeps_the_old_key_for_the_overlap() {
     let old = b.find("logs", "now-old").uid;
     assert!(!b.policy("logs").contains(&old));
     assert!(!b.users()[&old]);
+}
+
+/// 교체하는 동안 막은 키는 새 키로 되살아나지 않는다. 그사이 지웠으면 교체도 없던 일이 된다.
+#[tokio::test]
+async fn rotating_follows_what_happened_meanwhile() {
+    let b = start().await;
+    assert_eq!(state(&b.make("logs", json!({})).await), OK);
+    b.key("logs", json!({ "name": "app" })).await;
+    b.key("logs", json!({ "name": "gone" })).await;
+    *b.rgw.slow.lock().unwrap() = Duration::from_millis(1500);
+    let meanwhile = async |name: &str, change: Value| {
+        let path = format!("/buckets/logs/keys/{name}");
+        let rotate = format!("{path}/rotate");
+        let change = async {
+            while !b
+                .bucket("logs")
+                .spec
+                .keys
+                .iter()
+                .any(|k| k.name == format!("{name}-new"))
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            match change {
+                Value::Null => b.admin.delete(&path).await,
+                body => b.patch(&path, body).await,
+            }
+        };
+        let (rotated, changed) = tokio::join!(b.admin.post(&rotate, json!({})), change);
+        assert_eq!(changed.0, StatusCode::ACCEPTED, "{}", changed.1);
+        rotated
+    };
+    let (status, made) = meanwhile("app", json!({ "disabled": true })).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert!(b.find("logs", "app").disabled && b.find("logs", "app-old").disabled);
+    assert!(!b.policy("logs").contains(&b.find("logs", "app").uid));
+    let (status, body) = meanwhile("gone", Value::Null).await;
+    assert_eq!((status.as_u16(), code(&body)), (409, "conflict"), "{body}");
 }
 
 /// Ceph에 닿지 못하면 키를 만들지 않는다. 사용자의 이름은 남아 되돌리는 에이전트가 지운다. 50개를 넘지 못하고 이름은 하나뿐이다.
@@ -782,6 +902,18 @@ async fn buckets_are_declared_without_their_keys() {
         !text.contains("\"keys\"") && !text.contains("ork-"),
         "{text}"
     );
+
+    // 지운 버킷을 이력에서 되살리면 객체와 접근 키 없이 돌아온다고 알린다.
+    let id = b.bucket("logs").id;
+    let (_, rows) = b.admin.get("/history/s3-bucket/logs").await;
+    let revision = &rows["items"][0]["revision"];
+    let task = b.done(b.admin.delete("/buckets/logs").await).await;
+    assert_eq!(state(&task), OK, "{task}");
+    let body = json!({ "revision": revision, "dry_run": true });
+    let path = format!("/history/s3-bucket/{id}/restore");
+    let (status, plan) = b.admin.post(&path, body).await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert!(plan.to_string().contains("objects_not_restored"), "{plan}");
 }
 
 /// 관리자는 쓰는 크기를 적고, 손으로 바꾼 정책과 제한을 되돌려 감사에 한 번 남긴다. 스펙대로면 아무것도 다시 쓰지 않는다.

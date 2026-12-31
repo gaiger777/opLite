@@ -98,10 +98,11 @@ fn names(out: &[u8], key: &str) -> Result<Vec<String>, CephError> {
         .collect())
 }
 
-/// 게이트웨이의 `rgw_frontends`: HTTPS만, TLS 1.2 이상. 인증서 파일이 바뀌면 다시 켜지 않고 읽는다.
+/// 게이트웨이의 `rgw_frontends`: HTTPS만, TLS 1.2 이상. IPv4만 듣는다: `fe80::…%eth0`에서 온 요청은 주소를 읽지 못해 키의 허용 주소를
+/// 지나친다. 인증서 파일이 바뀌면 다시 켜지 않고 읽는다.
 fn frontends(cert: &str, port: u16) -> String {
     format!(
-        "beast ssl_port={port} ssl_certificate={cert} ssl_private_key={cert} ssl_reload=5 \
+        "beast ssl_endpoint=0.0.0.0:{port} ssl_certificate={cert} ssl_private_key={cert} ssl_reload=5 \
          ssl_options=no_sslv2:no_sslv3:no_tlsv1:no_tlsv1_1"
     )
 }
@@ -704,7 +705,7 @@ mod tests {
         has("config set client.rgw.node1 rgw_dns_name s3.example.com".into());
         has("config set client.rgw.node1 rgw_run_sync_thread false".into());
         has(format!(
-            "config set client.rgw.node1 rgw_frontends beast ssl_port=443 ssl_certificate={cert} \
+            "config set client.rgw.node1 rgw_frontends beast ssl_endpoint=0.0.0.0:443 ssl_certificate={cert} \
              ssl_private_key={cert} ssl_reload=5 \
              ssl_options=no_sslv2:no_sslv3:no_tlsv1:no_tlsv1_1"
         ));

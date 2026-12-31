@@ -175,7 +175,7 @@ export function KeysTable({
         rowId={(k) => k.uid}
         rowName={(k) => k.name}
         state={state}
-        empty={t("buckets.noKeys")}
+        empty={t(write ? "buckets.noKeys" : "buckets.noKeysView")}
       />
       {editing && (
         <KeySheet
@@ -199,7 +199,7 @@ export function KeysTable({
               body: { overlap_hours: overlap },
             }),
           );
-          onRotated({ key, overlap });
+          onRotated({ key, overlap, access: rotating!.access ?? "read_write" });
           await refresh();
         }}
       >
@@ -280,10 +280,8 @@ export function KeySheet({
   };
   const expiries: Expiry[] = [
     ...(edit?.expires_at === undefined ? [] : (["keep"] as const)),
-    "never",
-    "30",
-    "90",
-    "365",
+    // 교체된 키는 정해진 때에 삭제되므로 만료를 늘릴 수 없다(서버 `bucket_key_replaced`).
+    ...(edit?.replaced ? [] : (["never", "30", "90", "365"] as const)),
   ];
 
   return (
@@ -320,7 +318,7 @@ export function KeySheet({
               },
             }),
           );
-          onMade?.({ key });
+          onMade?.({ key, access: v.access });
         }
         await queryClient.invalidateQueries({ queryKey: BUCKETS_KEY });
       }}

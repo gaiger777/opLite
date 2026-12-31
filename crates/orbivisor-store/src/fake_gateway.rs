@@ -35,6 +35,8 @@ pub struct FakeBucket {
     pub objects: BTreeMap<(String, String), bool>,
     /// 끝나지 않은 나눠 올리기의 (키, 번호)
     pub uploads: BTreeSet<(String, String)>,
+    /// 지워도 목록에 계속 나오는 키
+    pub stuck: Option<String>,
 }
 
 #[derive(Default)]
@@ -200,6 +202,9 @@ async fn handle(State(shared): State<Arc<Shared>>, req: Request) -> Response {
         if bucket.lock {
             let on = "<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>";
             bucket.documents.insert("versioning".into(), on.into());
+            let on = "<ObjectLockConfiguration><ObjectLockEnabled>Enabled</ObjectLockEnabled>\
+                      </ObjectLockConfiguration>";
+            bucket.documents.insert("object-lock".into(), on.into());
         }
         inner.buckets.insert(name.into(), bucket);
         return StatusCode::OK.into_response();
@@ -211,6 +216,10 @@ async fn handle(State(shared): State<Arc<Shared>>, req: Request) -> Response {
     match (method.as_str(), what) {
         ("HEAD", _) => StatusCode::OK.into_response(),
         ("GET", "versions" | "uploads") => {
+            if let Some(key) = &bucket.stuck {
+                let id = "v1".to_string();
+                bucket.objects.insert((key.clone(), id), false);
+            }
             let max = query.iter().find(|(k, _)| k.starts_with("max-"));
             let max = max.and_then(|(_, v)| v.parse().ok()).unwrap_or(1000);
             xml(bucket.list(what, max))

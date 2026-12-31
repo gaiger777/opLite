@@ -662,10 +662,15 @@ pub async fn create_bucket_key(
     let keys = make_user(&state, bucket.id, made).await?;
     finish(&state, bucket.id, &uid, |b, at| {
         b.spec.keys[at].access_key = Some(keys.access_key.clone());
+        Ok(())
     })
     .await?;
     audit.detail(format!("s3-bucket key-create {} {name}", bucket.name));
     Ok(hand_over(&state, bucket.id, name, keys).await)
+}
+
+fn removed() -> ApiError {
+    ApiError::conflict("conflict", "the access key was removed meanwhile")
 }
 
 /// 사용자를 만든 키 `uid`를 마무리한다. `f`는 버킷과 그 키의 자리를 받는다. 그사이 버킷이나 키가 지워졌으면 사용자를 지운다.
@@ -673,16 +678,12 @@ async fn finish(
     state: &AppState,
     bucket: Uuid,
     uid: &str,
-    f: impl Fn(&mut S3Bucket, usize),
+    f: impl Fn(&mut S3Bucket, usize) -> Result<(), ApiError>,
 ) -> Result<(), ApiError> {
     let done = change(&state.cluster, bucket, |b| {
         check_kept(b)?;
         let at = b.spec.keys.iter().position(|k| k.uid == uid);
-        let at = at.ok_or_else(|| {
-            ApiError::conflict("conflict", "the access key was removed meanwhile")
-        })?;
-        f(b, at);
-        Ok(())
+        f(b, at.ok_or_else(removed)?)
     })
     .await;
     if done.is_err() {
@@ -726,6 +727,14 @@ pub async fn patch_bucket_key(
     let (bucket, changed) = change(&state.cluster, bucket.id, |b| {
         check_ready(b)?;
         let k = find_key(b, &name)?;
+        // 교체로 물러난 키는 끝이 있어야 한다. 없으면 저절로 지워지지 않아 다음 교체도 막는다.
+        let latest = now_ms() + u64::from(MAX_OVERLAP_HOURS) * HOUR_MS;
+        if k.replaced && req.expires_at.is_some_and(|t| t.is_none_or(|t| t > latest)) {
+            return Err(ApiError::conflict(
+                "bucket_key_replaced",
+                "a replaced access key must expire within 7 days",
+            ));
+        }
         k.access = req.access.unwrap_or(k.access);
         k.expires_at = req.expires_at.unwrap_or(k.expires_at);
         k.disabled = req.disabled.unwrap_or(k.disabled);
@@ -815,24 +824,33 @@ pub async fn rotate_bucket_key(
         name: format!("{name}{NEW}"),
         uid: BucketKey::new_uid(),
         access_key: None,
-        expires_at: old
-            .expires_at
-            .map(|at| now + at.saturating_sub(old.created_at)),
         created_by: principal.name,
         created_at: now,
         ..old.clone()
     };
-    let uid = made.uid.clone();
-    let keys = make_user(&state, bucket.id, made).await?;
+    let (new_uid, old_uid) = (made.uid.clone(), old.uid);
+    let keys = make_user(&state, bucket.id, made.clone()).await?;
     let until = now + u64::from(overlap) * HOUR_MS;
-    finish(&state, bucket.id, &uid, |b, at| {
-        if let Some(k) = b.spec.keys.iter_mut().find(|k| k.uid == old.uid) {
-            k.name.clone_from(&old_name);
-            k.replaced = true;
-            k.expires_at = Some(k.expires_at.map_or(until, |t| t.min(until)));
-        }
-        b.spec.keys[at].name.clone_from(&name);
-        b.spec.keys[at].access_key = Some(keys.access_key.clone());
+    finish(&state, bucket.id, &new_uid, |b, at| {
+        // 사용자를 만드는 동안 옛 키를 막거나 좁혔을 수 있다. 새 키는 지금의 옛 키를 따른다.
+        let old = b.spec.keys.iter_mut().find(|k| k.uid == old_uid);
+        let old = old.ok_or_else(removed)?;
+        let new = BucketKey {
+            name: name.clone(),
+            uid: made.uid.clone(),
+            access_key: Some(keys.access_key.clone()),
+            created_by: made.created_by.clone(),
+            created_at: now,
+            expires_at: old
+                .expires_at
+                .map(|at| now + at.saturating_sub(old.created_at)),
+            ..old.clone()
+        };
+        old.name.clone_from(&old_name);
+        old.replaced = true;
+        old.expires_at = Some(old.expires_at.map_or(until, |t| t.min(until)));
+        b.spec.keys[at] = new;
+        Ok(())
     })
     .await?;
     audit.detail(format!(

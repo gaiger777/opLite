@@ -899,6 +899,13 @@ fn restore_doc(
             None,
         ));
     }
+    if live.is_none() && kind == ManifestKind::S3Bucket {
+        warnings.push(Problem::warning(
+            "objects_not_restored",
+            "the bucket comes back empty; its objects and access keys are not restored",
+            None,
+        ));
+    }
     let fake = Live {
         kind,
         id: rec.id,

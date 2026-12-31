@@ -10,6 +10,7 @@ import {
   BUCKETS_KEY,
   bucketSettings,
   type BucketValues,
+  changedSettings,
   NEW_BUCKET,
   validBucketName,
   valuesOf,
@@ -37,7 +38,8 @@ export function BucketSheet({
   const folder = useNewFolder("storage", "storage.allocate");
   const [name, setName] = useState("");
   const [tried, setTried] = useState(false);
-  const [v, setV] = useState<BucketValues>(() => (bucket ? valuesOf(bucket) : NEW_BUCKET));
+  const [start] = useState<BucketValues>(() => (bucket ? valuesOf(bucket) : NEW_BUCKET));
+  const [v, setV] = useState(start);
   const set = (patch: Partial<BucketValues>) => setV((o) => ({ ...o, ...patch }));
   const errors: Record<string, string | undefined> = {
     name: !bucket && !validBucketName(name) ? "buckets.errors.name" : undefined,
@@ -96,17 +98,17 @@ export function BucketSheet({
         if (Object.values(errors).some(Boolean)) {
           return false;
         }
-        const { lock_days, ...rest } = bucketSettings(v);
         if (bucket) {
           const task = await call(
             api.PATCH("/buckets/{key}", {
-              params: { path: { key: bucket.id }, header: { "If-Match": bucket.revision } },
-              body: { ...rest, ...(lock_days !== null && { lock_days }) },
+              params: { path: { key: bucket.id } },
+              body: changedSettings(start, v),
             }),
           );
           trackTask(task, t("tasks.op.bucket-apply", { target: bucket.name }));
         } else {
-          const { quota_bytes, quota_objects, versioning, lifecycle } = rest;
+          const { quota_bytes, quota_objects, versioning, lock_days, lifecycle } =
+            bucketSettings(v);
           const task = await call(
             api.POST("/buckets", {
               body: {

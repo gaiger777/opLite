@@ -2648,7 +2648,7 @@ async fn a_new_port_waits_until_the_addresses_have_left() {
     let id = with_s3(&c, s3(), true).await;
     for (key, value) in [
         ("dns_name", "s3.example.com"),
-        ("frontends", "beast ssl_port=443"),
+        ("frontends", "beast ssl_endpoint=0.0.0.0:443"),
     ] {
         let get = format!("{C}config get client.rgw.node1 rgw_{key}");
         h.fake.reply(&get, CmdOutput::ok(value));
@@ -2685,7 +2685,9 @@ async fn a_new_port_waits_until_the_addresses_have_left() {
         only(&calls, "systemctl stop ceph-radosgw@rgw.node1"),
         only(
             &calls,
-            &format!("{C}config set client.rgw.node1 rgw_frontends beast ssl_port=8443"),
+            &format!(
+                "{C}config set client.rgw.node1 rgw_frontends beast ssl_endpoint=0.0.0.0:8443"
+            ),
         ),
         only(&calls, "systemctl enable --now ceph-radosgw@rgw.node1"),
     ];

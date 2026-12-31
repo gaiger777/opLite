@@ -2,7 +2,7 @@
 import { type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { CreatedKey } from "@/buckets/buckets";
+import type { CreatedKey, KeyAccess } from "@/buckets/buckets";
 import { ConnectionGuide } from "@/buckets/ConnectionGuide";
 import { CopyButton } from "@/components/CopyButton";
 import { focusBack } from "@/components/focusBack";
@@ -21,11 +21,13 @@ export interface Handed {
   key: CreatedKey;
   /** 교체면 옛 키를 이만큼(시간) 더 쓸 수 있다. */
   overlap?: number;
+  /** 쓰기 전용이면 목록 명령을 보이지 않는다. */
+  access: KeyAccess;
 }
 
 export function SecretDialog({
   bucket,
-  handed: { key, overlap },
+  handed: { key, overlap, access },
   returnFocus,
   onClose,
 }: {
@@ -78,10 +80,10 @@ export function SecretDialog({
             <p className="text-sm text-muted-foreground">
               {overlap > 0
                 ? t("buckets.oldKeyFor", { count: overlap, name: `${key.name}-old` })
-                : t("buckets.oldKeyStopped")}
+                : t(key.applied ? "buckets.oldKeyStopped" : "buckets.oldKeyUntilApplied")}
             </p>
           )}
-          <ConnectionGuide bucket={bucket} created={key} />
+          <ConnectionGuide bucket={bucket} created={key} list={access !== "write_only"} />
         </div>
         <DialogFooter>
           <Button onClick={onClose}>{t("buckets.saved")}</Button>

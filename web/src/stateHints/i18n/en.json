@@ -283,8 +283,9 @@
       "failed": "The shared folder could not be prepared, so it cannot be attached to VMs. Check the reason below and the storage pool."
     },
     "bucket": {
-      "failed": "The bucket could not be created, so it cannot be used. Check the reason below and the S3 gateways on the Ceph page. It is retried automatically once fixed.",
-      "notApplied": "The latest settings could not be applied to the gateway. Existing objects keep working. They are retried automatically once the reason below is fixed."
+      "createFailed": "The bucket could not be created, so it cannot be used. Check the reason below and the S3 gateways on the Ceph page. Once fixed, open ‘Edit’ and save to create it again, or delete it.",
+      "deleteFailed": "The bucket was not completely deleted. Its access keys are already stopped. Fix the reason below and delete it again.",
+      "applyFailed": "The latest settings could not be applied to the gateway. Existing objects keep working. They are retried within 10 minutes once the reason below is fixed."
     },
     "bucketKey": {
       "creating": "The key is being created on the gateway. If this lasts more than a minute, check the bucket state.",

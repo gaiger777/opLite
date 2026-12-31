@@ -186,12 +186,24 @@ impl S3Admin {
         })
     }
 
+    /// 객체 잠금을 켜서 만든 버킷인지
+    pub async fn has_lock(&self) -> Result<bool> {
+        Ok(self.document("object-lock").await?.is_some())
+    }
+
+    /// 정책만 맞춘다. 바꿨으면 참이다.
+    pub async fn set_policy(&self, policy: &str) -> Result<bool> {
+        let now = self.document("policy").await?;
+        if now.is_some_and(|p| same_policy(&p, policy)) {
+            return Ok(false);
+        }
+        self.put("policy", policy.into()).await.map(|()| true)
+    }
+
     /// 설정을 맞추고 바꾼 것의 이름을 돌려준다. 이미 같은 것은 쓰지 않는다.
     pub async fn sync(&self, want: &BucketConfig<'_>) -> Result<Vec<&'static str>> {
         let mut changed = Vec::new();
-        let now = self.document("policy").await?;
-        if !now.is_some_and(|p| same_policy(&p, want.policy)) {
-            self.put("policy", want.policy.into()).await?;
+        if self.set_policy(want.policy).await? {
             changed.push("policy");
         }
         let now = self.document("versioning").await?.unwrap_or_default();
@@ -274,9 +286,9 @@ impl S3Admin {
         String::from_utf8(r.body.to_vec()).map_err(|_| S3AdminError::Refused(UNREADABLE.into()))
     }
 
-    /// 객체와 옛 버전, 삭제 표시, 끝나지 않은 나눠 올리기를 한 쪽 지우고 지운 수를 돌려준다. 0이면 비었다. 잠긴 버전이 있으면 오류다.
-    pub async fn clear_page(&self) -> Result<usize> {
-        let uploads = self.uploads(PAGE).await?;
+    /// 객체와 옛 버전, 삭제 표시, 끝나지 않은 나눠 올리기를 한 쪽 지우고 그 목록을 돌려준다. 비었으면 빈 목록이다. 잠긴 버전이 있으면 오류다.
+    pub async fn clear_page(&self) -> Result<Vec<(String, String)>> {
+        let mut uploads = self.uploads(PAGE).await?;
         for (key, id) in &uploads {
             self.delete_one(key, ("uploadId", id)).await?;
         }
@@ -310,7 +322,8 @@ impl S3Admin {
                 )));
             }
         }
-        Ok(uploads.len() + versions.len())
+        uploads.extend(versions);
+        Ok(uploads)
     }
 
     async fn delete_one(&self, key: &str, id: (&str, &str)) -> Result<()> {
@@ -445,7 +458,7 @@ mod tests {
         let (gw, cert) = gateway().await;
         let a = admin(&gw, &cert);
         a.create(true).await.unwrap();
-        assert!(a.exists().await.unwrap());
+        assert!(a.exists().await.unwrap() && a.has_lock().await.unwrap());
         let spec = BucketSpec {
             versioning: true,
             lock_days: Some(30),
@@ -516,7 +529,7 @@ mod tests {
         assert!(!a.is_empty().await.unwrap());
         let mut pages = Vec::new();
         loop {
-            match a.clear_page().await.unwrap() {
+            match a.clear_page().await.unwrap().len() {
                 0 => break,
                 n => pages.push(n),
             }

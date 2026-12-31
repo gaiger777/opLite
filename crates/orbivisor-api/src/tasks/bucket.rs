@@ -30,9 +30,12 @@ const CLEAR_ROUNDS: u32 = 3;
 pub(super) async fn perform(ctx: &Ctx, task: &Task) -> Result<(), String> {
     let result = run(ctx, task).await;
     let error = result.as_ref().err().cloned();
+    let delete = matches!(task.spec.op, TaskOp::BucketDelete { .. });
     let recorded = update_status(&ctx.cluster, task.spec.target, |s| {
+        // 물린 지우기는 Task에만 실패로 남는다. 버킷은 그대로 쓸 수 있다.
+        let error = error.clone().filter(|_| !delete || s.deleting || !s.ready);
         let changed = s.error != error;
-        s.error = error.clone();
+        s.error = error;
         changed
     });
     if let Err(e) = recorded.await {
@@ -112,14 +115,23 @@ impl Buckets<'_> {
     async fn create(&self, id: Uuid) -> Result<(), String> {
         let bucket = self.now(id).await?.ok_or(GONE)?;
         let gateway = self.open(&bucket.name).await?;
-        if !gateway.exists().await.map_err(text)? {
-            let lock = bucket.spec.lock_days.is_some();
+        let lock = bucket.spec.lock_days.is_some();
+        let mut exists = gateway.exists().await.map_err(text)?;
+        if exists && !bucket.status.ready {
+            if !gateway.is_empty().await.map_err(text)? {
+                return Err(format!(
+                    "Ceph already has a bucket {:?} with objects in it; it is left as it is",
+                    bucket.name
+                ));
+            }
+            // 객체 잠금은 만들 때만 켤 수 있다. 빈 버킷이면 다시 만든다.
+            if gateway.has_lock().await.map_err(text)? != lock {
+                gateway.delete().await.map_err(text)?;
+                exists = false;
+            }
+        }
+        if !exists {
             gateway.create(lock).await.map_err(text)?;
-        } else if !bucket.status.ready && !gateway.is_empty().await.map_err(text)? {
-            return Err(format!(
-                "Ceph already has a bucket {:?} with objects in it; it is left as it is",
-                bucket.name
-            ));
         }
         self.apply(id, None).await?;
         self.record(id, |s| !std::mem::replace(&mut s.ready, true))
@@ -151,9 +163,16 @@ impl Buckets<'_> {
             }
             // 한 번 걸고 나면 `known`은 옛것이다.
             let done = self.apply_once(&bucket, &mut stopped, known.take());
-            changed.extend(done.await?);
+            let done = done.await;
             let next = self.now(id).await?.ok_or(GONE)?;
-            if next.spec == bucket.spec && !next.status.deleting {
+            let last = next.spec == bucket.spec && !next.status.deleting;
+            match done {
+                Ok(names) => changed.extend(names),
+                Err(e) if last => return Err(e),
+                // 옛 스펙을 반쯤 적었을 수 있다. 지금의 스펙으로 이어서 맞춘다.
+                Err(e) => tracing::warn!(bucket = %next.name, error = %e, "applying again"),
+            }
+            if last {
                 break;
             }
             bucket = next;
@@ -219,22 +238,24 @@ impl Buckets<'_> {
         let Some(bucket) = self.now(id).await? else {
             return Ok(());
         };
-        let purge = purge && bucket.spec.lock_days.is_none();
-        let gateway = match self.check_delete(&bucket, purge).await {
+        if bucket.status.error.is_some() {
+            self.record(id, |s| s.error.take().is_some()).await?;
+        }
+        let purge = purge && bucket.spec.lock_days.is_none() && bucket.status.ready;
+        let checked = match bucket.status.ready {
+            true => self.check_delete(&bucket, purge).await,
+            false => self.check_unready(&bucket).await,
+        };
+        let gateway = match checked {
             Ok(gateway) => gateway,
-            // 아직 아무것도 바꾸지 않았다.
-            Err(e) => {
-                self.release(id).await?;
-                return Err(e);
-            }
+            Err(e) => return self.release(id, e).await,
         };
         if let Some(gateway) = gateway {
             // 지우는 동안 새로 올리지 못하게 어느 키도 통과하지 못하는 정책을 건다.
-            sync(&gateway, &bucket, &[]).await?;
+            let wall = bucket_policy(&bucket.name, &[], now_ms());
+            gateway.set_policy(&wall).await.map_err(text)?;
             if !empty_out(&gateway, purge).await? {
-                sync(&gateway, &bucket, &bucket.spec.keys).await?;
-                self.release(id).await?;
-                return Err(S3AdminError::NotEmpty.to_string());
+                return self.release(id, S3AdminError::NotEmpty.to_string()).await;
             }
         }
         for key in &bucket.spec.keys {
@@ -263,9 +284,27 @@ impl Buckets<'_> {
         Ok(Some(gateway))
     }
 
-    /// 지우기를 물린다.
-    async fn release(&self, id: Uuid) -> Result<(), String> {
-        self.record(id, |s| std::mem::take(&mut s.deleting)).await
+    /// 만들기를 끝내지 못한 버킷. 그 안의 객체는 이 기록의 것이 아니므로 비어 있을 때만 지우고, 아니면 기록만 지운다.
+    async fn check_unready(&self, bucket: &S3Bucket) -> Result<Option<S3Admin>, String> {
+        let gateway = self.open(&bucket.name).await?;
+        let ours = match gateway.exists().await {
+            Ok(true) => gateway.is_empty().await.map_err(text)?,
+            // 다른 사용자의 버킷이다.
+            Ok(false) | Err(S3AdminError::Refused(_)) => false,
+            Err(e) => return Err(text(e)),
+        };
+        Ok(ours.then_some(gateway))
+    }
+
+    /// `why` 때문에 지우기를 물린다. 앞서 끊긴 지우기가 걸어 둔 벽도 걷는다.
+    async fn release(&self, id: Uuid, why: String) -> Result<(), String> {
+        self.record(id, |s| std::mem::take(&mut s.deleting)).await?;
+        if self.now(id).await?.is_some_and(|b| b.status.ready)
+            && let Err(e) = self.apply(id, None).await
+        {
+            tracing::warn!(error = %e, "cannot open a bucket again that is not deleted");
+        }
+        Err(why)
     }
 }
 
@@ -293,10 +332,21 @@ async fn sync(
 
 /// 벽을 친 버킷을 지운다. `purge`면 비우면서 지우고, 아니면 비어 있지 않을 때 거짓이다.
 async fn empty_out(gateway: &S3Admin, purge: bool) -> Result<bool, String> {
+    let mut last = Vec::new();
     for _ in 0..CLEAR_ROUNDS {
-        while purge && gateway.clear_page().await.map_err(text)? > 0 {}
-        // 끝나지 않은 나눠 올리기는 지우기를 막지 않으므로 따로 본다.
-        if !purge && !gateway.is_empty().await.map_err(text)? {
+        if purge {
+            loop {
+                let page = gateway.clear_page().await.map_err(text)?;
+                if page.is_empty() {
+                    break;
+                }
+                if page == last {
+                    return Err("the gateway keeps listing objects that were deleted".into());
+                }
+                last = page;
+            }
+        } else if !gateway.is_empty().await.map_err(text)? {
+            // 끝나지 않은 나눠 올리기는 지우기를 막지 않으므로 따로 본다.
             return Ok(false);
         }
         match gateway.delete().await {

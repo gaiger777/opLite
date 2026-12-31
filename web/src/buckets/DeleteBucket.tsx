@@ -30,13 +30,17 @@ export function DeleteBucketDialog({
   const objects = bucket?.status.objects ?? 0;
   const keys = bucket?.spec.keys?.length ?? 0;
   const locked = bucket?.spec.lock_days !== undefined;
+  // 생성하지 못한 버킷은 이미 있던 객체를 지우지 않는다(서버도 `purge`를 따르지 않는다).
+  const made = !!bucket?.status.ready || !!bucket?.status.deleting;
   return (
     <ConfirmDialog
       open={bucket !== null}
       onOpenChange={(o) => !o && close()}
       returnFocus={returnFocus}
       title={t("buckets.deleteTitle", { name: bucket?.name })}
-      description={t(locked ? "buckets.deleteLocked" : "buckets.deleteHint")}
+      description={t(
+        !made ? "buckets.deleteUnready" : locked ? "buckets.deleteLocked" : "buckets.deleteHint",
+      )}
       confirmLabel={t("common.delete")}
       typeToConfirm={bucket?.name}
       impact={[
@@ -57,7 +61,6 @@ export function DeleteBucketDialog({
             params: {
               path: { key: b.id },
               query: { purge },
-              header: { "If-Match": b.revision },
             },
           }),
         );
@@ -66,7 +69,7 @@ export function DeleteBucketDialog({
         onStarted?.();
       }}
     >
-      {!locked && (
+      {made && !locked && (
         <label className="flex items-start gap-2 text-sm">
           <input
             type="checkbox"
