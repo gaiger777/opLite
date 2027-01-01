@@ -635,7 +635,11 @@ impl FtManager {
             }
             Some(Contact::Lost) => self.set_gate(&guest, Gate::Closed).await,
             Some(Contact::Claim) => {
-                let reason = self.claiming(vm);
+                let lost = self.claiming(vm);
+                // 유지보수하는 주가 넘긴 것은 잃은 것이 아니다.
+                let handed =
+                    ft.primary != self.cluster.id().0 && self.drains(ft.primary).unwrap_or(false);
+                let reason = if handed { FtReason::Drained } else { lost };
                 self.claim(&guest, &ft, reason).await
             }
             _ => Ok(()),
@@ -734,6 +738,7 @@ impl FtManager {
     async fn alone(&self, vm: Uuid, free: &FtState) -> Result<FtStatus, FtReason> {
         let me = self.cluster.id().0;
         let deadline = Instant::now() + SETTLE_WAIT;
+        let mut step = Ok(());
         loop {
             let ft = self.ft(vm).map_err(FtReason::failed)?;
             let ft = ft.ok_or_else(|| FtReason::failed("the VM is gone"))?;
@@ -752,11 +757,12 @@ impl FtManager {
                 }
                 _ => {}
             }
-            let step = self.go_on(vm).await;
+            // 걸음 하나가 기한보다 오래 걸릴 수 있으므로, 다 되었는지 본 뒤에 기한을 본다.
             if Instant::now() >= deadline {
                 step.map_err(FtReason::failed)?;
                 return Err(FtReason::failed("cannot clear the pair of the VM in time"));
             }
+            step = self.go_on(vm).await;
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }

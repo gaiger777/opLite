@@ -93,7 +93,9 @@ pub(crate) fn guarded_vms(
         .into_iter()
         .filter(|v| {
             let here = v.status.node.or(v.spec.node) == Some(node);
-            let ft = v.status.ft.as_ref();
+            // 이중화를 끈 VM에는 짝이 없는 기록만 남는다.
+            let paired = v.spec.ft.is_some() || v.status.ft_busy();
+            let ft = v.status.ft.as_ref().filter(|_| paired);
             (here && v.spec.ha_active())
                 || ft.is_some_and(|ft| ft.primary == node || ft.secondary == Some(node))
         })
@@ -789,6 +791,26 @@ pub async fn create_volume_group(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use orbivisor_types::ft::{FtStatus, VmFt};
+    use orbivisor_types::vm::Vm;
+
+    /// 이중화를 끈 VM에 남은 기록은 그 노드를 붙들지 않는다. VM은 그 뒤 다른 노드로 옮겨 갔을 수 있다.
+    #[tokio::test]
+    async fn a_record_left_after_fault_tolerance_guards_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let cluster = crate::tasks::tests::one_node_cluster(dir.path()).await;
+        let node = cluster.id().0;
+        let spec = serde_json::json!({
+            "cpu": { "sockets": 1, "cores": 1 }, "memory_mib": 64, "firmware": "uefi", "machine": "virt",
+        });
+        for (name, ft) in [("off", None), ("on", Some(VmFt::default()))] {
+            let mut vm: Vm = Resource::new(name, serde_json::from_value(spec.clone()).unwrap());
+            vm.spec.ft = ft;
+            vm.status.ft = Some(FtStatus::new(node));
+            cluster.create(&vm).await.unwrap();
+        }
+        assert_eq!(guarded_vms(&cluster, node).unwrap(), ["on"]);
+    }
 
     /// 감사 줄(512바이트)에 중계 사용자(`on-behalf-of=` 뒤 200바이트까지)도 들어간다.
     #[test]

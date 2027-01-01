@@ -161,6 +161,28 @@ async fn on(admin: &Client) {
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
+/// 끈 동안 다른 노드로 옮긴 VM을 다시 이중화하면 기록도 지금 노드를 가리킨다. 옛 노드를 가리킨 채면 도는 VM을 진 쪽으로 보고 끝낸다.
+#[tokio::test]
+async fn enabling_after_a_move_points_to_the_node_of_the_vm() {
+    let (env, admin, id) = setup().await;
+    let mut status = vm(&env, id).status;
+    status.ft = Some(FtStatus {
+        epoch: 3,
+        ..FtStatus::new(Uuid::from_u128(2))
+    });
+    let write = env.cluster.update_status::<VmSpec>(id, &status);
+    write.await.unwrap();
+    let want = FtStatus {
+        epoch: 4,
+        ..FtStatus::new(env.node)
+    };
+    // 이 노드의 기록은 다시 쓰지 않는다.
+    for _ in 0..2 {
+        on(&admin).await;
+        assert_eq!(vm(&env, id).status.ft, Some(want.clone()));
+    }
+}
+
 /// 함께 쓸 수 없는 것을 이름으로 알린다: 스펙에 보이는 것과, 볼륨과 스냅샷에서만 보이는 것
 #[tokio::test]
 async fn conflicts_are_named() {

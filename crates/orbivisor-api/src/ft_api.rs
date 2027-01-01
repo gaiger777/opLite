@@ -317,6 +317,10 @@ pub async fn enable_ft(
     Json(wish): Json<VmFt>,
 ) -> Result<(HeaderMap, Json<Vm>), ApiError> {
     require_feature(&state.cluster, VM_FT)?;
+    let vm = lookup::<VmSpec>(&state.cluster, &key)?;
+    if strayed(&vm) {
+        rehome(&state.cluster, vm.id).await?;
+    }
     let restart = std::sync::atomic::AtomicBool::new(false);
     let (mut headers, vm) = write_spec(&state, &key, None, false, |current| {
         check_idle(&state.cluster, current)?;
@@ -335,6 +339,23 @@ pub async fn enable_ft(
     }
     audit.detail(format!("vm ft {} on", vm.name));
     Ok((headers, Json(vm)))
+}
+
+/// 이중화를 끈 동안 다른 노드로 옮겨, 남은 기록이 옛 노드를 가리키는지
+fn strayed(vm: &Vm) -> bool {
+    let primary = vm.status.ft.as_ref().map(|ft| ft.primary);
+    !holds(vm) && primary.is_some() && vm.spec.node.is_some() && primary != vm.spec.node
+}
+
+/// 기록을 지금 노드로 고친다. 그대로 이중화를 켜면 그 노드의 관리자가 도는 VM을 진 쪽으로 보고 끝낸다.
+async fn rehome(cluster: &Cluster, vm: Uuid) -> Result<(), ApiError> {
+    let moved = rewrite(cluster, vm, |vm, ft| match vm.spec.node {
+        Some(node) if strayed(vm) => {
+            step(ft, node, ft.epoch, &FtEvent::Rehome).map_err(|e| cannot(vm, e))
+        }
+        _ => Ok(ft.clone()),
+    });
+    moved.await.map(drop)
 }
 
 /// 무중단 이중화를 끈다. 이중화한 적이 있으면 짝을 풀고 보조의 디스크를 지우는 Task(`vm-ft-disable`, 202)를, 없으면 VM(200)을 돌려준다. VM은 켜진
@@ -365,12 +386,18 @@ pub async fn disable_ft(
         .await?;
         return Ok(Json(public_vm(vm)).into_response());
     };
-    // 도는 시작이 있으면 곧 손을 떼게 먼저 푼다. 나머지는 주 노드의 Task가 한다.
-    if ft.state != (FtState::Paused { task: None }) {
-        change(&state.cluster, vm.id, FtEvent::Pause { task: None }).await?;
-    }
-    let task = create_task(&state.cluster, TaskOp::VmFtDisable, vm.id, ft.primary).await?;
+    let primary = let_go(&state.cluster, vm.id, ft).await?;
+    let task = create_task(&state.cluster, TaskOp::VmFtDisable, vm.id, primary).await?;
     Ok((StatusCode::ACCEPTED, Json(task)).into_response())
+}
+
+/// 도는 시작이 있으면 곧 손을 떼게 먼저 푼다. 나머지를 할 주 노드를 돌려준다.
+async fn let_go(cluster: &Cluster, vm: Uuid, ft: &FtStatus) -> Result<Uuid, ApiError> {
+    if ft.state == (FtState::Paused { task: None }) {
+        return Ok(ft.primary);
+    }
+    let vm = change(cluster, vm, FtEvent::Pause { task: None }).await?;
+    Ok(vm.status.ft.map_or(ft.primary, |ft| ft.primary))
 }
 
 /// 이중화를 잠시 푼다. VM은 지금 도는 노드에서 혼자 돌고, `ft/resume`까지 다시 이중화하지 않는다. 이미 풀었으면 409 `ft_state`다.
@@ -480,6 +507,9 @@ pub async fn take_over_ft(
     audit.detail(format!("vm ft {} take-over", vm.name));
     let cluster = &state.cluster;
     let vm = rewrite(cluster, vm.id, |vm, ft| {
+        if !holds(vm) {
+            return Err(off(vm));
+        }
         let refuse = |why: &str| {
             Err(ApiError::conflict(
                 "ft_state",
@@ -535,6 +565,9 @@ fn cannot(vm: &Vm, e: FtRefusal) -> ApiError {
 /// 사용자가 시킨 `ev`를 주 노드를 대신해 적는다.
 async fn change(cluster: &Cluster, vm: Uuid, ev: FtEvent) -> Result<Vm, ApiError> {
     rewrite(cluster, vm, |vm, ft| {
+        if !holds(vm) {
+            return Err(off(vm));
+        }
         // 여기서 풀면 보조가 이어 갈 수 없게 되고, 남은 것은 돌아오지 않을 노드의 디스크뿐이다.
         if ft.state == FtState::Protected && !online(cluster, ft.primary)? {
             return Err(ApiError::conflict(
@@ -562,9 +595,6 @@ async fn rewrite(
             vm.ok_or_else(|| ApiError::not_found("the VM is gone"))
         };
         let current = read()?;
-        if !holds(&current) {
-            return Err(off(&current));
-        }
         let mut status = current.status.clone();
         let ft = match (status.ft.take(), current.spec.node) {
             (Some(ft), _) => ft,
@@ -592,6 +622,40 @@ async fn rewrite(
 mod tests {
     use super::*;
     use crate::tasks::tests::one_node_cluster;
+
+    /// 끄는 사이 다른 노드가 이어 갔으면, 읽어 둔 옛 기록이 아니라 지금의 주 노드에 시킨다.
+    #[tokio::test]
+    async fn turning_off_goes_to_the_node_that_took_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let cluster = one_node_cluster(dir.path()).await;
+        let (old, new) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let spec = serde_json::json!({
+            "cpu": { "sockets": 1, "cores": 1 }, "memory_mib": 64, "firmware": "uefi", "machine": "virt",
+            "ft": {},
+        });
+        let mut vm: Vm = Resource::new("web", serde_json::from_value(spec).unwrap());
+        cluster.create(&vm).await.unwrap();
+        vm.status.ft = Some(FtStatus {
+            epoch: 5,
+            state: FtState::Solo {
+                node: new,
+                reason: FtReason::PeerLost,
+            },
+            ..FtStatus::new(new)
+        });
+        let write = cluster.update_status::<VmSpec>(vm.id, &vm.status);
+        write.await.unwrap();
+        let mut stale = FtStatus::new(old);
+        (stale.epoch, stale.state) = (4, FtState::Protected);
+        assert_eq!(let_go(&cluster, vm.id, &stale).await.unwrap(), new);
+        // 이미 풀려 있으면 더 쓰지 않는다.
+        let now = cluster.get::<VmSpec>(vm.id).unwrap().unwrap();
+        let ft = now.status.ft.unwrap();
+        assert_eq!(ft.state, FtState::Paused { task: None });
+        assert_eq!(let_go(&cluster, vm.id, &ft).await.unwrap(), new);
+        let again = cluster.get::<VmSpec>(vm.id).unwrap().unwrap();
+        assert_eq!(again.revision, now.revision);
+    }
 
     /// 막을 Task는 VM으로 왔든, 디스크·보조의 볼륨·그 스냅샷으로 왔든, 여러 VM의 하나로 왔든 막는다. 백업은 Task가 스스로 풀고 한다.
     #[tokio::test]

@@ -253,7 +253,9 @@ async fn replicas(cluster: &Cluster, vm: &Vm, node: Uuid) -> Result<Vec<Uuid>, S
 
 /// 쓰지 않는 이름 `<디스크>-ft`. 넘어간 적이 있어 디스크가 이미 그런 이름이면 겹쳐 붙이지 않는다.
 fn free_name(cluster: &Cluster, disk: &str) -> Result<String, String> {
-    let base = disk.split_once("-ft").map_or(disk, |(base, _)| base);
+    let ours = |(_, n): &(&str, &str)| n.bytes().all(|b| b.is_ascii_digit());
+    let base = disk.rsplit_once("-ft").filter(ours);
+    let base = base.map_or(disk, |(base, _)| base);
     let names = (1..).map(|n| match n {
         1 => format!("{base}-ft"),
         n => format!("{base}-ft{n}"),
@@ -291,8 +293,15 @@ pub(crate) fn held(ft: &FtStatus) -> impl Iterator<Item = Uuid> {
 }
 
 /// 보조로 만들었는데 기록도 VM도 쓰지 않는 볼륨을, 그것이 있는 노드에서 지운다. 그 노드가 꺼져 있으면 돌아온 뒤에 지워진다.
+/// 그 사이 다른 노드가 이어 갔으면 그 노드가 막 만들어 아직 적지 않은 것일 수 있으므로 두고 간다.
 pub(crate) async fn drop_unused(cluster: &Cluster, vm: Uuid) -> Result<(), String> {
+    // 볼륨을 먼저 읽는다. 이어 간 노드가 만든 볼륨이 보이면 이어 갔다는 기록도 보인다.
+    let (_, volumes) = cluster.list::<VolumeSpec>().map_err(|e| e.to_string())?;
     let current = cluster.get::<VmSpec>(vm).map_err(|e| e.to_string())?;
+    let ft = current.as_ref().and_then(|vm| vm.status.ft.as_ref());
+    if ft.is_some_and(|ft| ft.primary != cluster.id().0) {
+        return Ok(());
+    }
     let mut used: HashSet<Uuid> = HashSet::new();
     let mut named: HashSet<String> = HashSet::new();
     if let Some(current) = &current {
@@ -302,7 +311,6 @@ pub(crate) async fn drop_unused(cluster: &Cluster, vm: Uuid) -> Result<(), Strin
         named.extend(disks.map(|d| d.volume.clone()));
     }
     let id = vm.to_string();
-    let (_, volumes) = cluster.list::<VolumeSpec>().map_err(|e| e.to_string())?;
     let (_, tasks) = cluster.list::<TaskSpec>().map_err(|e| e.to_string())?;
     let going = |v: &Volume| {
         tasks.iter().any(|t| {
@@ -416,10 +424,41 @@ mod tests {
                 .unwrap();
         }
         volume(&cluster, "mine", 1 << 20).await;
+        // 그 사이 다른 노드가 이어 갔으면, 그 노드가 막 만든 볼륨일 수 있으므로 두고 간다.
+        let mine = vm.status.ft.as_mut().unwrap();
+        mine.primary = elsewhere;
+        cluster
+            .update_status::<VmSpec>(vm.id, &vm.status)
+            .await
+            .unwrap();
+        drop_unused(&cluster, vm.id).await.unwrap();
+        assert!(deletes(&cluster).await.is_empty());
+        vm.status.ft.as_mut().unwrap().primary = cluster.id().0;
+        cluster
+            .update_status::<VmSpec>(vm.id, &vm.status)
+            .await
+            .unwrap();
         drop_unused(&cluster, vm.id).await.unwrap();
         assert_eq!(deletes(&cluster).await, [new.id]);
         drop_unused(&cluster, vm.id).await.unwrap();
         assert_eq!(deletes(&cluster).await, [new.id]);
+    }
+
+    /// 넘어간 적이 있는 디스크의 `-ft`는 떼고 붙이지만, 이름 가운데의 `-ft`는 사용자가 지은 것이다.
+    #[tokio::test]
+    async fn only_our_own_suffix_is_cut_from_the_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let cluster = one_node_cluster(dir.path()).await;
+        for (disk, name) in [
+            ("web", "web-ft"),
+            ("web-ft", "web-ft"),
+            ("web-ft12", "web-ft"),
+            ("web-ftp-data", "web-ftp-data-ft"),
+            ("web-ft-data", "web-ft-data-ft"),
+            ("web-ft-data-ft3", "web-ft-data-ft"),
+        ] {
+            assert_eq!(free_name(&cluster, disk).unwrap(), name, "{disk}");
+        }
     }
 
     /// 판이 같아도 우리 패치가 다르면 다른 QEMU다.

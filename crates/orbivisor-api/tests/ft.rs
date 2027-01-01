@@ -479,6 +479,7 @@ struct Fake {
     /// 남은 횟수만큼 짝을 풀지 못한다.
     stuck: Mutex<u32>,
     start: Mutex<Start>,
+    merge_takes: Mutex<Duration>,
     /// 두 노드의 호출을 차례대로, 부른 때의 기록과 함께
     calls: Arc<Mutex<Vec<String>>>,
     cluster: Mutex<Option<Arc<Cluster>>>,
@@ -585,6 +586,8 @@ impl FtDriver for Fake {
             let moved = ft.overlay.is_none() || vm.spec.node == Some(ft.primary);
             assert!(moved, "옮기기 전에 합친다");
         }
+        let takes = *self.merge_takes.lock().unwrap();
+        tokio::time::sleep(takes).await;
         self.edit(vm, "merge", |_| {});
         Ok(())
     }
@@ -1152,6 +1155,8 @@ async fn draining_moves_the_secondary_or_hands_over() {
         (id(2).0, Some(id(2).0))
     );
     assert!(rig.ft(1).last_failover.unwrap().planned);
+    // 장애로 잃은 것이 아니다.
+    assert_eq!(rig.ft(1).state, solo(2, FtReason::Drained));
     until("보조가 이어 가지 않음", || on_b.side(vm).speaks()).await;
     until("진 쪽이 남음", || on_a.side(vm).killed).await;
 
@@ -1214,6 +1219,18 @@ async fn turning_off_lets_the_pair_go() {
     let _beating = two.beating();
     two.protect(std::future::pending()).await.unwrap();
     assert_eq!(two.rig.ft(1).epoch, 2);
+}
+
+/// 합치기가 기다리는 시간보다 오래 걸려도 끝까지 해냈으면 껐다고 답한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn turning_off_waits_for_a_long_merge() {
+    let two = Two::start().await;
+    let vm = two.rig.vm;
+    let _beating = two.beating();
+    two.protect(std::future::pending()).await.unwrap();
+    *two.on_a.merge_takes.lock().unwrap() = Duration::from_secs(31);
+    two.a.turn_off(vm).await.unwrap();
+    assert_eq!(two.rig.vm(1).spec.ft, None);
 }
 
 /// 진 주의 디스크는 스펙에서 빠져 작업자가 찾지 못하므로, 물러난 관리자가 놓는다.

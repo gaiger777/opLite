@@ -1809,11 +1809,13 @@ impl Worker {
             }
         }
         // 무중단 이중화 VM은 기록이 이 노드의 것이라고 할 때만 켠다(계획 177). 상대가 이어 가고 있으면 두 벌이 된다.
-        if vm.spec.ft.is_some() || vm.status.ft.is_some() {
+        // 이중화를 끈 VM에는 짝이 없는 기록만 남는다. 이 노드의 것이면 보통 VM처럼 켠다(옮겨 왔으면 관리자가 이 노드의 것으로 고친다).
+        let off = vm.spec.ft.is_none() && !vm.status.ft_busy();
+        let here = |ft: &FtStatus| off && ft.primary == self.config.node;
+        if vm.spec.ft.is_some() || !vm.status.ft.as_ref().is_none_or(here) {
             let ready = match &self.config.ft {
                 Some(guard) => guard.before_start(&spec).await,
-                // 이중화를 끈 VM에는 짝이 없는 기록만 남는다.
-                None if vm.spec.ft.is_none() && !vm.status.ft_busy() => Ok(()),
+                None if off => Ok(()),
                 None => Err("this node cannot run fault tolerant VMs".into()),
             };
             if let Err(reason) = ready {

@@ -288,6 +288,35 @@ async fn a_vm_with_fault_tolerance_off_starts_anywhere() {
     }
 }
 
+/// 이중화를 끈 VM은 보통 VM이다. 관리자가 있는 노드에서도 묻지 않고 켠다(관리자는 과반이 있어야 답한다). 합칠 것이 남았거나, 다른 노드에서
+/// 옮겨 와 기록을 고쳐야 하면 묻는다.
+#[tokio::test]
+async fn a_vm_with_fault_tolerance_off_does_not_ask_the_guard() {
+    let guard = Arc::new(Guard::default());
+    *guard.refuse.lock().unwrap() = vec!["no quorum".into(); 1000];
+    let g = guard.clone();
+    let env = Env::start_with(|c| c.ft = Some(g)).await;
+    let other = uuid::Uuid::now_v7();
+    for (asks, merge_left, primary, name) in [
+        (false, false, env.node, "off"),
+        (true, true, env.node, "left"),
+        (true, false, other, "moved"),
+    ] {
+        let mut vm = vm(name, env.node);
+        let mut ft = FtStatus::new(primary);
+        ft.overlay = merge_left.then(|| FtOverlay {
+            node: ft.primary,
+            disks: vec![],
+        });
+        vm.status.ft = Some(ft);
+        env.create(&vm).await;
+        settle().await;
+        let runs = env.get(vm.id).status.phase == VmPhase::Running;
+        assert_eq!(runs, !asks, "{name}");
+        assert_eq!(guard.asked.lock().unwrap().contains(&vm.id), asks);
+    }
+}
+
 /// 기록은 관리자의 것이다. 켜기 직전에 바뀐 기록을 작업자가 걸음 처음에 읽은 것으로 되돌리지 않는다.
 #[tokio::test]
 async fn the_worker_never_writes_the_record_back() {
