@@ -144,7 +144,7 @@ it("offers a reload inside the shell when a page chunk is gone after a deploy", 
   const user = userEvent.setup();
   renderApp("/settings");
   // 설정 목차의 라이선스(사이드바에는 따로 없다)
-  await user.click(await screen.findByRole("link", { name: "License" }));
+  await user.click(await screen.findByRole("link", { name: "License" }, { timeout: LAZY_PAGE_MS }));
   expect(
     await screen.findByRole("heading", { level: 1, name: "A new version is available" }),
   ).toBeInTheDocument();
