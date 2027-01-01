@@ -15,6 +15,7 @@ use crate::node::{
     API_TOKEN_POLICY, CoreScheduling, DISK_ENCRYPTION, ImaMode, KernelLockdown, Node, NodeSecurity,
     SelinuxMode,
 };
+use crate::os_patch::old_file;
 use crate::settings::SettingsSpec;
 use crate::vm::{Firmware, Vm};
 
@@ -171,6 +172,8 @@ pub struct BaselineInput<'a> {
     pub tokens_without_expiry: usize,
     /// 저장된 비밀 잠그기를 켰고 평문이 남은 기록과 평문 CA 키가 없는지(계획 172)
     pub secrets_sealed: bool,
+    /// 지금(unix 초). 오래된 패치 파일로 확인한 결과를 가린다.
+    pub now: u64,
 }
 
 /// 항목 하나를 판단한 것: 결과와 설명. `fail`은 `warn` 항목이면 `warn`이 된다.
@@ -235,7 +238,7 @@ pub fn evaluate(input: &BaselineInput) -> SecurityBaseline {
                 let trust = input.trust.get(&node.id).copied();
                 let verdict = match c.id {
                     "container-node" => container_node(input.vms, node),
-                    id => node_check(id, input.settings, trust, node),
+                    id => node_check(id, input.settings, trust, node, input.now),
                 };
                 push(c, &node.name, verdict);
             }
@@ -371,6 +374,7 @@ fn node_check(
     settings: &SettingsSpec,
     trust: Option<TrustVerdict>,
     node: &Node,
+    now: u64,
 ) -> Verdict {
     let s = &node.status;
     let sec = s.security.as_ref();
@@ -500,6 +504,9 @@ fn node_check(
             (Some(p), _) if p.reboot_required => fail("installed patches need a reboot"),
             (Some(p), _) if p.advisories_missing => {
                 unknown("the patch source has no security advisories")
+            }
+            (Some(p), _) if p.source_made.as_deref().is_some_and(|m| old_file(m, now)) => {
+                unknown("the patch file was made more than 30 days ago")
             }
             (Some(_), _) => pass(),
             (None, Some(u)) if u.checked_at.is_some() && u.error.is_none() => {
@@ -701,6 +708,9 @@ mod tests {
     use crate::vm::VmSpec;
     use BaselineResult::*;
 
+    /// 2027-01-01T00:00:00Z
+    const NOW: u64 = 1_798_761_600;
+
     fn node(name: &str, status: NodeStatus) -> Node {
         let spec: NodeSpec = serde_json::from_value(serde_json::json!({
             "address": "127.0.0.1:7443"
@@ -846,6 +856,7 @@ mod tests {
             trust: &trust,
             tokens_without_expiry: 0,
             secrets_sealed: true,
+            now: NOW,
         })
         .items
         .into_iter()
@@ -919,6 +930,7 @@ mod tests {
             trust: &BTreeMap::new(),
             tokens_without_expiry: 0,
             secrets_sealed: true,
+            now: NOW,
         })
         .items;
         let of = |name: &str| {
@@ -1204,9 +1216,21 @@ mod tests {
                 advisories_missing: true,
                 ..Default::default()
             },
+            // 만든 지 30일이 지난 패치 파일은 그 뒤의 공지를 모른다
+            OsPatchReport {
+                source_made: Some("2026-12-01T00:00:00Z".into()),
+                ..Default::default()
+            },
         ] {
             assert_eq!(patched(unknown), Unknown);
         }
+        assert_eq!(
+            patched(OsPatchReport {
+                source_made: Some("2026-12-03T00:00:00Z".into()),
+                ..Default::default()
+            }),
+            Pass
+        );
         let mut status = good_status();
         status.os_patches = Some(OsPatchReport::default());
         assert_eq!(result_of(&node_results(&s, status), "updates"), Unknown);
@@ -1288,6 +1312,7 @@ mod tests {
             trust: &BTreeMap::new(),
             tokens_without_expiry: 0,
             secrets_sealed: true,
+            now: NOW,
         })
         .items
         .into_iter()
@@ -1369,6 +1394,7 @@ mod tests {
                 trust: &BTreeMap::new(),
                 tokens_without_expiry: without,
                 secrets_sealed: true,
+                now: NOW,
             })
             .items
             .into_iter()
@@ -1420,6 +1446,7 @@ mod tests {
                 trust: &BTreeMap::new(),
                 tokens_without_expiry: 0,
                 secrets_sealed: true,
+                now: NOW,
             })
             .items
             .into_iter()
@@ -1468,6 +1495,7 @@ mod tests {
             trust: &BTreeMap::new(),
             tokens_without_expiry: 0,
             secrets_sealed: true,
+            now: NOW,
         });
         let rows: Vec<(&str, &str, BaselineResult)> = got
             .items
@@ -1511,6 +1539,7 @@ mod tests {
                 trust: &BTreeMap::new(),
                 tokens_without_expiry: 0,
                 secrets_sealed: true,
+                now: NOW,
             })
             .items[0]
                 .result
@@ -1539,6 +1568,7 @@ mod tests {
                 trust: &BTreeMap::new(),
                 tokens_without_expiry: 0,
                 secrets_sealed: true,
+                now: NOW,
             });
             let item = got
                 .items
@@ -1579,6 +1609,7 @@ mod tests {
                 trust: &BTreeMap::new(),
                 tokens_without_expiry: 0,
                 secrets_sealed: true,
+                now: NOW,
             });
             let item = got
                 .items
@@ -1649,6 +1680,7 @@ mod tests {
                 trust: &BTreeMap::new(),
                 tokens_without_expiry: 0,
                 secrets_sealed: true,
+                now: NOW,
             })
             .items
             .into_iter()

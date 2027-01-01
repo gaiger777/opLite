@@ -266,6 +266,15 @@ pub struct OsPatchReport {
     pub error: Option<String>,
 }
 
+/// 패치 파일로 확인한 결과를 최신으로 볼 수 있는 기간(초). 웹 `patches/model.ts`의 `FRESH_FILE`과 같다.
+const FRESH_FILE: i64 = 30 * 24 * 3600;
+
+/// 패치 파일이 오래되었다([`OsPatchReport::source_made`]에서 30일): 그 뒤에 나온 공지를 모른다.
+pub fn old_file(made: &str, now: u64) -> bool {
+    made.parse::<jiff::Timestamp>()
+        .is_ok_and(|made| now as i64 - made.as_second() > FRESH_FILE)
+}
+
 impl OsPatchReport {
     /// 찾은 공지로 만든 보고. 수를 센 뒤 자른다.
     pub fn found(manager: PackageManager, mut list: Vec<OsAdvisory>, now: u64) -> Self {

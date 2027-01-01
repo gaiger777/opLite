@@ -67,5 +67,6 @@ pub async fn get_security_baseline(
                     && c.spec.secrets.as_ref().is_some_and(|s| s.current.is_some())
             })
             && !state.cluster.secret_key_use()?.contains_key(""),
+        now: crate::auth::unix_now(),
     })))
 }

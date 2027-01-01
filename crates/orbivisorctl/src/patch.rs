@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 use clap::{Args, Subcommand, ValueEnum};
+use orbivisor_types::os_patch::old_file;
 use serde_json::{Value, json};
 
 use crate::cli::unix_time;
@@ -135,10 +136,14 @@ fn state(r: &Value) -> &'static str {
     let waiting: u64 = (counts.into_iter().flat_map(|c| c.values()))
         .filter_map(Value::as_u64)
         .sum();
+    let now = jiff::Timestamp::now().as_second() as u64;
     match (waiting > 0, r["reboot_required"] == true) {
         (true, _) => "patches available",
         (false, true) => "reboot needed",
         (false, false) if r["advisories_missing"] == true => "unknown (no advisories)",
+        (false, false) if r["source_made"].as_str().is_some_and(|m| old_file(m, now)) => {
+            "unknown (old patch file)"
+        }
         (false, false) => "up to date",
     }
 }
@@ -555,9 +560,11 @@ mod tests {
         let never = json!({});
         let blind = json!({ "checked_at": 1, "counts": {}, "advisories_missing": true });
         let failed = json!({ "checked_at": 1, "error": "x" });
+        let old = json!({ "checked_at": 1, "counts": {}, "source_made": "2026-01-01T00:00:00Z" });
         let fine = json!({ "checked_at": 1, "counts": {} });
-        let rows = [never, blind, failed, fine].map(|r| (json!("n"), r));
-        assert_eq!(unknown(&rows), 3);
+        assert_eq!(state(&old), "unknown (old patch file)");
+        let rows = [never, blind, failed, old, fine].map(|r| (json!("n"), r));
+        assert_eq!(unknown(&rows), 4);
     }
 
     #[tokio::test]
