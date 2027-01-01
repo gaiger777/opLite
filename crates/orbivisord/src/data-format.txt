@@ -653,3 +653,5 @@
 1 de63eec611f2449d92c973fe137069514b72f74baa4fac8938abfcc716494bc9
 # 0.1.69: VM 호스트 신뢰 응답(VmTrustView)의 verdict·blocked_code(저장하지 않는 응답 자료형, 선택 칸) — 같은 번호
 1 fa9a4a65967432d9de4279d8d3c24881aaf86081a6215ff9982f4673b95492d8
+# 0.1.70: 정책 시뮬레이션 응답(FlowSimulation)의 partly_observed_nics(저장하지 않는 응답 자료형, 선택 칸) — 같은 번호
+1 3368b7f8989b1c0f98a2be93c385691497d5b49bb36ef18689526169d0c8f379
