@@ -10,7 +10,7 @@ use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::container::console::{Console, Input};
+use crate::container::console::{Console, Input, Typed};
 
 /// 실행 디렉터리에서 보는 이가 붙는 소켓
 pub(super) const SOCKET: &str = "con.sock";
@@ -41,6 +41,7 @@ async fn pump(
     log: &mut Option<File>,
 ) {
     let mut buf = [0u8; 4096];
+    let mut typed = Typed::default();
     loop {
         tokio::select! {
             ready = serial.readable() => {
@@ -56,11 +57,11 @@ async fn pump(
                     Ok(_) | Err(_) => return,
                 }
             }
+            ready = serial.writable(), if !typed.next().is_empty() => {
+                typed.wrote(ready.and_then(|()| serial.try_write(typed.next())));
+            }
             Some(input) = input.recv() => match input {
-                // 게스트가 읽지 않아 차 있으면 버린다. 기다리면 출력도 멈춘다.
-                Input::Keys(keys) => {
-                    let _ = serial.try_write(&keys);
-                }
+                Input::Keys(keys) => typed.add(&keys),
                 // 직렬 포트에는 화면 크기가 없다.
                 Input::Size { .. } => {}
             }
@@ -118,6 +119,28 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(5), refused)
             .await
             .expect("the console stops listening");
+    }
+
+    /// 게스트가 늦게 읽어도 크게 붙여넣은 글이 잘리지 않고, 그동안 출력도 나온다.
+    #[tokio::test]
+    async fn a_large_paste_arrives_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let (serial, listen) = (dir.path().join("tty.sock"), dir.path().join(SOCKET));
+        let qemu = UnixListener::bind(&serial).unwrap();
+        let task = attach(serial, &listen, None).unwrap();
+        let (mut guest, _) = qemu.accept().await.unwrap();
+        let mut viewer = UnixStream::connect(&listen).await.unwrap();
+        let text: Vec<u8> = (0..400_000u32).map(|i| b'a' + (i % 23) as u8).collect();
+        for part in text.chunks(50_000) {
+            viewer.write_u8(0).await.unwrap();
+            viewer.write_u16(part.len() as u16).await.unwrap();
+            viewer.write_all(part).await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        guest.write_all(b"busy").await.unwrap();
+        assert_eq!(read(&mut viewer, 4).await, b"busy");
+        assert!(read(&mut guest, text.len()).await == text);
+        task.abort();
     }
 
     /// 보는 이도 게스트도 읽지 않을 때 출력이 계속 흐른다.

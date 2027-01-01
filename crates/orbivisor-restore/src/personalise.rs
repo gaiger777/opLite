@@ -44,6 +44,7 @@ WantedBy=multi-user.target
 /// 컨테이너에서는 돌지 않는 서비스. snapd는 스냅 이미지를 마운트하지 못하고, 끌 때 30초를 기다리게 한다.
 const MASKED: [&str; 3] = ["snapd.service", "snapd.socket", "snapd.seeded.service"];
 /// 자기 커널을 쓰는 컨테이너에서 실패하는 서비스. 이미지의 udev 규칙이 가상 디스크에 멀티패스를 띄우는데 그 모듈이 없다.
+/// 새로 만드는 것은 나중에 강한 격리로 올릴 수 있으므로 늘 가린다.
 const OWN_KERNEL_MASKED: [&str; 2] = ["multipathd.service", "multipathd.socket"];
 
 const SYSTEM_UNITS: &str = "usr/lib/systemd/system";
@@ -55,6 +56,11 @@ Name=eth*
 
 [Network]
 DHCP=yes
+";
+
+/// 주소를 기다리는 시간. 그대로 두면 받지 못할 때 로그인 화면이 2분 뒤에 뜬다.
+const NETWORK_WAIT: &str = "[Service]
+TimeoutStartSec=20
 ";
 
 /// `/etc/hosts`를 이어 쓰는 크기의 상한
@@ -97,7 +103,7 @@ pub fn personalise(root: &Path, req: &Settings) -> io::Result<()> {
             put(&name, text, 0o644)?;
         }
     }
-    if req.own_kernel {
+    if req.own_kernel || req.fresh {
         mask(root, &OWN_KERNEL_MASKED)?;
     }
     if !req.fresh {
@@ -123,6 +129,11 @@ pub fn personalise(root: &Path, req: &Settings) -> io::Result<()> {
     put(
         "etc/systemd/network/99-orbivisor-default.network",
         OTHER_NICS,
+        0o644,
+    )?;
+    put(
+        "etc/systemd/system/systemd-networkd-wait-online.service.d/orbivisor.conf",
+        NETWORK_WAIT,
         0o644,
     )?;
     if root
@@ -333,6 +344,9 @@ mod tests {
         // 컨테이너에서는 되지 않고 끄기만 30초 늦춘다.
         let masked = fs::read_link(root.join("etc/systemd/system/snapd.service")).unwrap();
         assert_eq!(masked, Path::new("/dev/null"));
+        // 주소를 받지 못해도 로그인 화면을 2분 기다리게 하지 않는다.
+        let wait = read("etc/systemd/system/systemd-networkd-wait-online.service.d/orbivisor.conf");
+        assert_eq!(wait, "[Service]\nTimeoutStartSec=20\n");
     }
 
     /// 복제하거나 되살린 루트: 이름과 id, 준 네트워크만 바꾸고 사용자가 고친 것은 둔다.
@@ -398,10 +412,10 @@ mod tests {
         }
     }
 
-    /// 자기 커널이 있으면 멀티패스도 가린다. 복제한 것도 같다.
+    /// 새로 만드는 것은 나중에 강한 격리로 올릴 수 있으므로 멀티패스도 가린다. 복제한 것은 자기 커널이 있을 때만이다.
     #[test]
-    fn multipath_is_masked_only_with_an_own_kernel() {
-        for (own_kernel, fresh) in [(false, true), (true, true), (true, false)] {
+    fn multipath_is_masked_where_it_would_fail() {
+        for (own_kernel, fresh) in [(false, false), (false, true), (true, true), (true, false)] {
             let dir = tempfile::tempdir().unwrap();
             system(dir.path());
             let unit = "systemd/system/multipathd.service";
@@ -413,7 +427,7 @@ mod tests {
             };
             personalise(dir.path(), &settings).unwrap();
             let masked = fs::read_link(dir.path().join("etc").join(unit)).is_ok();
-            assert_eq!(masked, own_kernel, "{fresh}");
+            assert_eq!(masked, own_kernel || fresh, "{own_kernel} {fresh}");
         }
     }
 

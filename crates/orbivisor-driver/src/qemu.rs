@@ -14014,7 +14014,7 @@ echo \"$@\" > '{}'\nexit 1\n",
             .unwrap();
         assert_eq!(
             q.warning().unwrap(),
-            "guest agent did not freeze file systems (guest agent error (GenericError): fsfreeze is not supported); the snapshot is crash-consistent"
+            "the file systems were not frozen (guest agent error (GenericError): fsfreeze is not supported); the snapshot is crash-consistent"
         );
         // 실패한 freeze 뒤에도 녹여 둔다.
         assert_eq!(

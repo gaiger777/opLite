@@ -240,7 +240,7 @@ impl Quiesced {
     pub fn warning(&self) -> Option<String> {
         match self {
             Quiesced::Skipped(why) => Some(format!(
-                "guest agent did not freeze file systems ({why}); the snapshot is crash-consistent"
+                "the file systems were not frozen ({why}); the snapshot is crash-consistent"
             )),
             Quiesced::Hooks { failed_thaw, .. } if !failed_thaw.is_empty() => Some(format!(
                 "guest post-thaw hooks failed ({}); check the application in the guest",

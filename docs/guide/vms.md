@@ -757,7 +757,7 @@ channel; turn on guest_agent and restart the VM`) 에이전트가 답하지 않�
 - 스냅샷·백업의 상태 `consistency`가 결과를 적는다(웹은 만든 시각 옆 배지): `app`(게스트의 얼리기 훅이 모두 성공한 뒤 얼림),
   `file-system`(얼림), `crash`(못 얼림 — 전원이 끊긴 것과 같음). 꺼진 VM·메모리 스냅샷·계획 160 전의 것에는 없다. DB는
   [데이터베이스 VM](guest-tools.md#데이터베이스-vm)을 본다.
-- 얼리지 못하면(에이전트 없음, 75초 시간 초과, 훅 실패, 오류) Task를 실패시키지 않고 경고 `guest agent did not freeze file systems
+- 얼리지 못하면(에이전트 없음, 75초 시간 초과, 훅 실패, 오류) Task를 실패시키지 않고 경고 `the file systems were not frozen
   (…); the snapshot is crash-consistent`를 남긴다.
 - `post-thaw` 훅이 실패하면 스냅샷은 성공이고 경고 `guest post-thaw hooks failed (…); check the application in the guest`가 남는다.
 - 녹이기는 실패해도 다시 해 보고, orbivisord가 그사이 죽어도 다시 붙을 때 표시 파일(`{run_dir}/vm/{id}/fsfrozen`)을 보고

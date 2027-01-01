@@ -26,6 +26,8 @@ use tokio::sync::{broadcast, mpsc};
 const HISTORY: usize = 64 << 10;
 /// 느린 쪽이 밀려도 되는 출력 조각 수. 넘으면 그쪽만 끊는다.
 const BACKLOG: usize = 256;
+/// 안에서 아직 읽지 않은 입력의 상한
+const UNREAD: usize = 1 << 20;
 /// 화면의 가장 큰 열과 줄
 const MAX_SIZE: u16 = 1000;
 
@@ -53,6 +55,33 @@ impl Input {
                 }
             }
             _ => Err(io::ErrorKind::InvalidData.into()),
+        }
+    }
+}
+
+/// 안에서 아직 읽지 않은 입력. 안에서 읽는 만큼만 들어가므로, 나머지를 여기 두고 출력을 계속 읽는다.
+#[derive(Default)]
+pub(crate) struct Typed(VecDeque<u8>);
+
+impl Typed {
+    /// 상한을 넘으면 새로 온 것을 버린다.
+    pub fn add(&mut self, keys: &[u8]) {
+        if self.0.len() + keys.len() <= UNREAD {
+            self.0.extend(keys);
+        }
+    }
+
+    /// 다음에 쓸 것
+    pub fn next(&self) -> &[u8] {
+        self.0.as_slices().0
+    }
+
+    /// [`Self::next`]를 쓴 결과. 쓰지 못하는 곳이면 버린다.
+    pub fn wrote(&mut self, result: io::Result<usize>) {
+        match result {
+            Ok(n) => drop(self.0.drain(..n)),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+            Err(_) => self.0.clear(),
         }
     }
 }
@@ -162,6 +191,7 @@ pub(super) async fn pump(
     let register = |pty| unsafe { AsyncFd::register(pty) }.map_err(io::Error::from);
     let mut pty = register(pty)?;
     let mut buf = [0u8; 4096];
+    let mut typed = Typed::default();
     loop {
         let closed = tokio::select! {
             ready = pty.readable() => {
@@ -179,12 +209,14 @@ pub(super) async fn pump(
                     Err(_would_block) => closed,
                 }
             }
+            ready = pty.writable(), if !typed.next().is_empty() => {
+                let wrote = ready?.try_io(|p| Ok(rustix::io::write(p.as_fd(), typed.next())?));
+                typed.wrote(wrote.unwrap_or_else(|_| Err(io::ErrorKind::WouldBlock.into())));
+                false
+            }
             Some(input) = input.recv() => {
                 match input {
-                    // 안에서 읽지 않아 차 있으면 버린다. 기다리면 출력도 멈춘다.
-                    Input::Keys(keys) => {
-                        let _ = rustix::io::write(pty.as_fd(), &keys);
-                    }
+                    Input::Keys(keys) => typed.add(&keys),
                     Input::Size { cols, rows } => {
                         let size = Winsize { ws_col: cols, ws_row: rows, ws_xpixel: 0, ws_ypixel: 0 };
                         let _ = rustix::termios::tcsetwinsize(pty.as_fd(), size);
@@ -286,9 +318,8 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    /// 로그인 화면이 다시 뜨는 사이 안쪽이 잠깐 닫혀도 이어서 받고, 노는 동안 같은 스레드의 다른 일을 굶기지 않는다.
-    #[test]
-    fn the_terminal_may_close_and_open_again() {
+    /// 새 pty의 두 끝
+    fn pty() -> (OwnedFd, std::fs::File) {
         use std::os::fd::FromRawFd;
         use std::ptr::{null, null_mut};
         let (mut master, mut slave) = (0, 0);
@@ -298,12 +329,58 @@ mod tests {
             0
         );
         // SAFETY: 방금 받은, 나만 가진 fd다.
-        let (master, slave) = unsafe {
+        unsafe {
             (
                 OwnedFd::from_raw_fd(master),
                 std::fs::File::from_raw_fd(slave),
             )
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    /// 안에서 늦게 읽어도 크게 붙여넣은 글이 잘리지 않고, 그동안 출력도 나온다.
+    #[tokio::test]
+    async fn a_large_paste_arrives_whole() {
+        use std::io::Read as _;
+        let (pty, mut slave) = pty();
+        let mut raw = rustix::termios::tcgetattr(&slave).unwrap();
+        raw.make_raw();
+        rustix::termios::tcsetattr(&slave, rustix::termios::OptionalActions::Now, &raw).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (console, _) = Console::listen(&dir.path().join("c.sock")).unwrap();
+        let (keys, mut input) = mpsc::channel(8);
+        let text: Vec<u8> = (0..200_000u32).map(|i| b'a' + (i % 23) as u8).collect();
+        for part in text.chunks(50_000) {
+            keys.send(Input::Keys(part.to_vec())).await.unwrap();
+        }
+        let inside = std::thread::spawn(move || {
+            slave.write_all(b"busy").unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+            let mut got = vec![0; 200_000];
+            slave.read_exact(&mut got).unwrap();
+            got
+        });
+        let mut log = Vec::new();
+        let done = async {
+            while !inside.is_finished() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
         };
+        let late = tokio::time::sleep(Duration::from_secs(10));
+        tokio::select! {
+            r = pump(pty, &console, &mut input, &mut log) => panic!("{r:?}"),
+            () = done => {}
+            () = late => panic!("the paste was cut"),
+        }
+        assert!(inside.join().unwrap() == text);
+        assert_eq!(log, b"busy");
+    }
+
+    #[cfg(target_os = "linux")]
+    /// 로그인 화면이 다시 뜨는 사이 안쪽이 잠깐 닫혀도 이어서 받고, 노는 동안 같은 스레드의 다른 일을 굶기지 않는다.
+    #[test]
+    fn the_terminal_may_close_and_open_again() {
+        let (master, slave) = pty();
         let name = std::fs::read_link(format!("/proc/self/fd/{}", slave.as_raw_fd())).unwrap();
         let (done, result) = std::sync::mpsc::channel();
         std::thread::spawn(move || {

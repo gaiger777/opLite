@@ -1208,7 +1208,7 @@ async fn lvm_snapshot_freezes_the_guest_around_the_pause() {
     succeeded(&task);
     assert_eq!(
         task["status"]["error"],
-        "guest agent did not freeze file systems (pre-freeze hook failed: db); the snapshot is crash-consistent",
+        "the file systems were not frozen (pre-freeze hook failed: db); the snapshot is crash-consistent",
         "{task}"
     );
     assert_eq!(

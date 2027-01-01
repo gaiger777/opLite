@@ -261,7 +261,7 @@ async fn disk_snapshots_freeze_the_guest_and_warn_when_they_cannot() {
     succeeded(&task);
     assert_eq!(
         task["status"]["error"],
-        "guest agent did not freeze file systems (fsfreeze is busy); the snapshot is crash-consistent",
+        "the file systems were not frozen (fsfreeze is busy); the snapshot is crash-consistent",
         "{task}"
     );
 
