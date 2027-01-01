@@ -4059,7 +4059,7 @@ pub(super) fn os_patch_findings(
         let found = (report.map(|r| r.counts)).filter(|c| c.urgent() + c.unrated > 0);
         let waits = report.filter(|r| r.reboot_required).map(|_| {
             format!(
-                "Node {} has to be restarted to finish its updates (Protection > Security patches).",
+                "Node {} has to be restarted to finish its updates (Administration > Security check & patches).",
                 n.name
             )
         });
@@ -4069,7 +4069,7 @@ pub(super) fn os_patch_findings(
                 n => n.to_string(),
             };
             format!(
-                "Node {} has {what} security updates to install (Protection > Security patches, or \
+                "Node {} has {what} security updates to install (Administration > Security check & patches, or \
                  orbivisorctl patch nodes).",
                 n.name
             )

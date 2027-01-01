@@ -34,9 +34,6 @@ function open(items = ITEMS, score = 40) {
   server.use(
     http.get(apiUrl("/security-baseline"), () => HttpResponse.json({ score, items })),
     http.get(apiUrl("/key-providers"), () => HttpResponse.json({ revision: 1, items: [] })),
-    // 알려진 취약점 칸(계획 143-5b, 관리자)
-    http.get(apiUrl("/advisories"), () => HttpResponse.json({ key: true, count: 0 })),
-    http.get(apiUrl("/advisories/findings"), () => HttpResponse.json({ items: [] })),
   );
   return renderPage(<SecurityPage />, { path: "/security" });
 }
@@ -81,6 +78,27 @@ it("opens the fix text and a link to the lockdown settings from a failing chip",
     "href",
     "/settings#card-lockdown",
   );
+});
+
+it("leads from missing security patches to the patches page, where known vulnerabilities are", async () => {
+  open([item("updates", "node", "node-a", "warn", "35 security advisories are not installed")]);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Updates installed: Warning" }));
+  expect(await screen.findByRole("link", { name: "Open security patches" })).toHaveAttribute(
+    "href",
+    "/patches",
+  );
+  expect(screen.queryByText("Known vulnerabilities")).toBeNull();
+});
+
+// 상태값이 조건을 채우지 못하면 까닭과 할 일이 보여야 한다(사용자 2026-12-30). 폐쇄망의 첫 모습이 바로 이것이다
+it("says why a check is unknown and what to do", async () => {
+  open([item("updates", "node", "node-a", "unknown", "the last check did not finish")]);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Updates installed: Unknown" }));
+  expect(await screen.findByText("Found: the last check did not finish")).toBeInTheDocument();
+  expect(screen.getByText(/upload an OS patch file and check with it/)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Open security patches" })).toBeInTheDocument();
 });
 
 it("hides passing checks with only problems and opens the encrypt dialog for a VM", async () => {

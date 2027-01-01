@@ -41,7 +41,7 @@ orbivisorctl advisories list                                         # 가져온
 orbivisorctl advisories findings                                     # 노드·구성 요소·지금 판·고친 판·CVE·심각도
 ```
 
-웹은 **보안 점검**의 "알려진 취약점" 카드(노드별 줄, 권고 파일 올리기). 높음 이상이 걸리면 노드마다 경보 `security_advisory`가 한 건 뜬다.
+웹은 **보안 패치**의 **구성 요소** 탭(노드별 줄, 권고 파일 올리기). 높음 이상이 걸리면 노드마다 경보 `security_advisory`가 한 건 뜬다.
 권고는 인터넷에서 저절로 받지 않는다(망 분리 사이트) — 업데이트와 같은 길로 파일을 받아 가져온다. 서명 확인 키는 빌드에 박힌 릴리스 키이고,
 설정 `[security] advisory_public_key = "<16진 32바이트>"`가 있으면 그것을 쓴다(개발·시험 빌드). 둘 다 없으면 가져오기를 거절한다.
 파일 꼴은 `{"generated_at": "<RFC 3339>", "items": [{"id", "component", "affected", "fixed", "severity", "summary"}…]}`이고, 서명은
@@ -53,7 +53,7 @@ orbivisorctl advisories findings                                     # 노드·�
 
 ## OS 보안 패치(호스트와 게스트, 계획 199, 기능 `os-patching`)
 
-웹 **관리 › 보안 패치**(`/patches`, 관리자만)나 `orbivisorctl patch …`로 노드(호스트 OS)와 VM(게스트 OS)의 보안 업데이트를 찾고 설치한다. dnf(Rocky·Alma·RHEL·
+웹 **보안 점검·패치 › 보안 패치**(`/patches`, 관리자만)나 `orbivisorctl patch …`로 노드(호스트 OS)와 VM(게스트 OS)의 보안 업데이트를 찾고 설치한다. dnf(Rocky·Alma·RHEL·
 Oracle)와 apt(Debian·Ubuntu)를 쓰는 Linux만 된다. dnf5를 쓰는 Fedora는 공지의 꼴이 달라 아직 지원하지 않는다("확인 실패"로 보인다). Windows 게스트는 Windows Update나 WSUS로 패치한다.
 
 ### 확인
@@ -138,7 +138,7 @@ orbivisorctl patch install db-1 --source orbivisor-patch-debian-13-x86-64-202612
 |---|---|---|---|---|
 | OS 패치 파일 `orbivisor-patch-<OS>-<날짜>.iso` | 노드와 VM의 OS에 깔지 않은 보안 패치(CVE·심각도) | 노드와 VM의 OS 패키지 | 아래 순서로 직접 만든다(OS와 주 버전마다 하나) | 보안 패치 › **패치 파일 업로드** |
 | 업데이트 파일 `orbivisor-<버전>.orbu` | 없음 | Orbivisor 데몬·웹 콘솔·명령줄 도구 | 릴리스와 함께 나온다 | [설정 › 업데이트](#업데이트-파일로-올리기) |
-| 권고 파일 `advisories.json`·`advisories.json.sig` | 노드에서 도는 구성 요소(QEMU·커널·OVS·OVN 등)의 알려진 취약점 | 없음(점검만) | 릴리스와 함께 나온다 | 보안 점검 › 알려진 취약점 |
+| 권고 파일 `advisories.json`·`advisories.json.sig` | 노드에서 도는 구성 요소(QEMU·커널·OVS·OVN 등)의 알려진 취약점 | 없음(점검만) | 릴리스와 함께 나온다 | 보안 패치 › 구성 요소 |
 
 패치 파일은 필요한 패키지와 보안 공지를 담은 ISO 하나다. **ISO 저장소에 한 번만 올리면** 노드는 다른 노드에서 받아 읽기 전용으로 마운트하고, 게스트에는 읽기
 전용 디스크로 잠깐 연결한다 — 게스트에 네트워크가 없어도 된다. 사내 미러(Satellite·Nexus 등)가 있으면 노드와 게스트의 저장소 설정을 미러로 바꾸면 되고

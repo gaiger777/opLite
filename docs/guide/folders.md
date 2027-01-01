@@ -380,7 +380,7 @@ orbivisorctl token list                        # SCOPE 열
   `token_expiry_too_long`, `expires_at`과 `no_expiry`를 함께 주면 **400**. 웹 만들기 카드의 "만료"는 없음(허락될 때만)·30일·
   90일(기본)·1년·날짜 직접 고르기, CLI는 `orbivisorctl token create NAME --expires 90d|1y|never|2027-06-30T00:00:00Z`(`token list`에
   EXPIRES 열).
-- **이미 있는 기한 없는 토큰**은 그대로 돈다. 목록의 "만료 없음" 칩과 보안 › 보안 점검의 `api-token-expiry`(기한 없는 토큰이
+- **이미 있는 기한 없는 토큰**은 그대로 돈다. 목록의 "만료 없음" 칩과 보안 점검의 `api-token-expiry`(기한 없는 토큰이
   있거나 정책이 허락하면 경고)가 알린다. 쿠버네티스 자격(계획 88)의 토큰은 예외를 두지 않는다: 이미 늘 만료가 있고
   (`k8s credentials create --expires`, 기본 365일) 그 명령을 다시 하면(`--rotate`) 바뀌므로 자동 교체는 붙이지 않는다.
 - **자동 교체 토큰**(`"rotatable": true` — 원격 연결의 "로그인해 토큰 발급"이 만들고, admin이 원격 연결용으로 만들 때

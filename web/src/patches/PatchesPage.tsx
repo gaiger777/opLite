@@ -27,6 +27,7 @@ import { useClusterFeature } from "@/flows/feature";
 import { errorMessage } from "@/i18n/errors";
 import { isIso } from "@/isos/isos";
 import { AdvisoriesSheet } from "@/patches/AdvisoriesSheet";
+import { ComponentsTab } from "@/patches/ComponentsTab";
 import { FilesTab } from "@/patches/FilesTab";
 import {
   guests,
@@ -53,7 +54,7 @@ import { trackTask } from "@/tasks/tasks";
 /** ISO 업로드 카드(늦게 받는 조각 — 문구와 함께) */
 const ImageCard = lazy(() => import("@/storage/create/load").then((m) => m.loadImageCard()));
 
-const TABS = ["hosts", "guests", "files"] as const;
+const TABS = ["hosts", "guests", "components", "files"] as const;
 type Tab = (typeof TABS)[number];
 
 const need = (s: PatchState) => s === "patches";
@@ -579,6 +580,9 @@ export function PatchesPage() {
                   />
                 }
               />
+            </TabsContent>
+            <TabsContent value="components">
+              <ComponentsTab />
             </TabsContent>
             <TabsContent value="files" className="flex flex-col gap-4">
               {uploading !== null && (

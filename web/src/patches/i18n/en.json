@@ -3,6 +3,7 @@
     "tab": {
       "hosts": "Host OS",
       "guests": "Guest OS",
+      "components": "Components",
       "files": "Patch files"
     },
     "old": "Available after every node is upgraded",
@@ -552,7 +553,7 @@
           "checks": "Whether the versions of the components running on the nodes (Orbivisor, QEMU, kernel, OVS, OVN and others) have known vulnerabilities.",
           "installs": "Nothing (check only). Fix what it finds with an OS patch file or an update file.",
           "get": "Download the two files that come with the Orbivisor release.",
-          "where": "Security check › Known vulnerabilities"
+          "where": "The \"Components\" tab of this screen"
         }
       },
       "how": "Checking and patching with an OS patch file",
@@ -583,6 +584,35 @@
       "changed": "The patch source was changed. The nodes are checking again.",
       "showAll": "Show other ISOs too (installation DVDs)",
       "none": "No patch file is uploaded."
+    },
+    "components": {
+      "title": "Known vulnerabilities",
+      "never": "No advisory file has been imported.",
+      "imported": "Comparing node versions with {{count}} advisories imported at {{at}}.",
+      "upload": "Upload advisory file",
+      "uploadHint": "Choose advisories.json signed with the release key and its signature file. It is imported only if the signature matches.",
+      "uploadSubmit": "Upload",
+      "file": "Advisory file",
+      "signature": "Signature file",
+      "badSignature": "The signature file must be a 64-byte Ed25519 signature or its hex.",
+      "howTo": "How to upload",
+      "howToText": "Get advisories.json and advisories.json.sig from the release and upload them here, or import them with orbivisorctl advisories import. Upgrade affected components one node at a time after draining it. Guide: docs/guide/patching.md.",
+      "noKey": "This node has no advisory key, so uploads are refused. Use a release build or set [security] advisory_public_key in orbivisord.toml.",
+      "none": "No node is affected by an advisory.",
+      "col": {
+        "node": "Node",
+        "component": "Component",
+        "current": "Version",
+        "fixed": "Fixed in",
+        "id": "Advisory",
+        "severity": "Severity"
+      },
+      "severity": {
+        "critical": "Critical",
+        "high": "High",
+        "medium": "Medium",
+        "low": "Low"
+      }
     }
   }
 }

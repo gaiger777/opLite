@@ -1,9 +1,9 @@
-// 계획 143-5b: 보안 점검의 "알려진 취약점" 칸 — 노드별 줄, 올리기 방법(안내서 경로), 파일·서명 올리기, 키 없음 경고, 서명 파일 읽기.
+// 계획 143-5b: 보안 패치의 "구성 요소" 탭 — 노드별 줄, 올리기 방법(안내서 경로), 파일·서명 올리기, 키 없음 경고, 서명 파일 읽기.
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
-import { AdvisoriesCard, signatureHex } from "@/security/AdvisoriesCard";
+import { ComponentsTab, signatureHex } from "@/patches/ComponentsTab";
 import { renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
@@ -29,7 +29,7 @@ function open(summary: object = { key: true, imported_at: 1_766_000_000, count: 
       HttpResponse.json("imported_at" in summary ? FINDINGS : { items: [] }),
     ),
   );
-  return renderPage(<AdvisoriesCard />);
+  return renderPage(<ComponentsTab />);
 }
 
 it("lists affected components per node and explains how to upload", async () => {

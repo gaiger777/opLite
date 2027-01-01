@@ -278,6 +278,7 @@
 - [계획 203: 랜섬웨어 자동 대응](superpowers/specs/2027-01-01-plan203-ransomware-response-design.md) — [백업](guide/backup.md#랜섬웨어-대응)
 - [계획 204: 승인형 AI 운영](superpowers/specs/2027-01-01-plan204-ai-remediation-design.md) — [AI 운영 도우미](guide/assistant.md#경보가-울리면-먼저-조사하기ai-조치-제안)
 - [계획 205: 신뢰 기반 배치](superpowers/specs/2027-01-01-plan205-trust-placement-design.md) — [보안](guide/security.md#신뢰된-호스트에서만-켤-vm)
+- [보안 점검과 보안 패치를 메뉴 하나로](superpowers/specs/2027-01-01-security-menu-merge-design.md) — [업그레이드와 패치](guide/patching.md#폐쇄망-패치-파일)
 - 계획 177: 무중단 이중화(FT, QEMU COLO) — [설계](superpowers/specs/2026-12-27-plan177-ft-design.md), [1부](superpowers/plans/2026-12-27-plan177-ft-1.md), [2부](superpowers/plans/2026-12-27-plan177-ft-2.md), [무중단 이중화](guide/ft.md)
 - [계획 171 검토: 구성원이 넘기는 쓰기를 종류별로 제한하기(구현하지 않음)](superpowers/specs/2026-12-26-plan171-member-writes-review.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)

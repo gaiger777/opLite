@@ -34,7 +34,7 @@ const STEPS = ["step1", "step2", "step3", "step4", "step5"] as const;
 const KINDS = [
   { key: "os" },
   { key: "product", to: "/settings/updates" },
-  { key: "advisories", to: "/security" },
+  { key: "advisories", to: "/patches?tab=components" },
 ] as const;
 const scriptName = (os: string) => `orbivisor-patch-${os}.sh`;
 

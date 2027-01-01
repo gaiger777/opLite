@@ -2015,7 +2015,7 @@
     "patches": {
       "page": {
         "what": "This page finds and installs security updates that are missing on nodes (host OS) and VMs (guest OS). When a vulnerability becomes public, the distribution (Rocky, Debian, Ubuntu and others) releases fixed packages with a security advisory that names the vulnerabilities (CVE) and how severe they are. Orbivisor compares these advisories with the installed packages once a day.",
-        "how": "1. Check \"Recommended actions\" at the top for the task with the highest priority. Without internet access, first prepare a patch file with the steps in the \"Patch files\" tab.\n2. \"Patch nodes\" first shows whether any VM stops. It then drains one node at a time (maintenance mode), patches it, reboots it if needed, and moves the VMs back.\n3. \"Patch VMs\" takes a snapshot of each VM and installs the patches in its guest OS. If something goes wrong, revert to the snapshot.\n4. To be notified of new advisories, add the alert rule \"Security patches to install on a node\".",
+        "how": "1. Check \"Recommended actions\" at the top for the task with the highest priority. Without internet access, first prepare a patch file with the steps in the \"Patch files\" tab.\n2. \"Patch nodes\" first shows whether any VM stops. It then drains one node at a time (maintenance mode), patches it, reboots it if needed, and moves the VMs back.\n3. \"Patch VMs\" takes a snapshot of each VM and installs the patches in its guest OS. If something goes wrong, revert to the snapshot.\n4. Upload an advisory file in the \"Components\" tab to see whether the versions of QEMU, the kernel, OVS and others running on the nodes have known vulnerabilities.\n5. To be notified of new advisories, add the alert rule \"Security patches to install on a node\".",
         "when": "On your monthly maintenance day, and whenever a severe vulnerability becomes public. Regular maintenance can be scheduled for the night.",
         "example": "A kernel vulnerability is announced → 3 nodes show \"Critical 1\" → schedule \"Patch nodes\" for Saturday 02:00 → VMs keep running through live migration while the nodes reboot one after another",
         "caution": "VMs that use local disks or devices of the node cannot move, so they stop while the node reboots. Kernel patches take effect only after a reboot. Patching a guest OS needs the guest agent and Linux with dnf or apt. Even from a patch file, only packages with the distribution's signature are installed.",
@@ -2411,7 +2411,7 @@
         "how": "Each item shows pass, warning, fail or unknown, and adds up to a score.\nSelect an item for its risk and how to resolve it.\nProblems only shows only the items that do not meet the baseline.",
         "when": "After installing, before an audit, and after large changes.",
         "diagram": "baselineCheck",
-        "caution": "A high score does not cover vulnerabilities inside a guest OS. Check the security patches to install on host and guest OSes in \"Security patches\". Without internet access, upload an advisory file for \"Known vulnerabilities\" and an OS patch file for \"Security patches\". The other checks need no file."
+        "caution": "A high score does not cover vulnerabilities inside a guest OS. Check the security patches to install on host and guest OSes in \"Security patches\". The checks on this screen need no file. Without internet access, see the \"Patch files\" tab of \"Security patches\" for the files to upload."
       }
     },
     "aiSettings": {

@@ -129,7 +129,7 @@ it("lists every group's items for admins", async () => {
     "Fleet",
     "Settings",
     "Users & permissions",
-    "Security patches",
+    "Security check & patches",
   ]);
   // 내 토큰·2단계 인증은 사이드바에 없다(사용자 메뉴).
   expect(within(nav).queryByRole("link", { name: /API tokens|two-step/i })).toBeNull();
@@ -267,6 +267,22 @@ it("shows the console without page tabs", async () => {
   shell("/vms/web/console");
   await screen.findByRole("navigation", { name: "Breadcrumb" });
   expect(screen.queryByRole("navigation", { name: / pages$/ })).not.toBeInTheDocument();
+});
+
+// 사용자 2027-01-01: 보안 점검과 보안 패치는 메뉴 하나이고 화면 안 탭으로 오간다
+it("keeps the security check and the security patches in one menu item", async () => {
+  const wide = wideScreen();
+  for (const path of ["/security", "/patches"]) {
+    const { unmount } = shell(path);
+    const tabs = await screen.findByRole("navigation", { name: "Security check & patches pages" });
+    expect(
+      within(tabs)
+        .getAllByRole("link")
+        .map((a) => a.getAttribute("href")),
+    ).toEqual(["/security", "/patches"]);
+    unmount();
+  }
+  wide.mockRestore();
 });
 
 // 사용자 2026-12-31: 관리 묶음의 네 메뉴는 관리자만 — 메뉴에 없고, 주소로 열어도 화면 대신 안내가 나온다
@@ -504,7 +520,7 @@ it("keeps the administration items as icons fixed below the rail", async () => {
     ["", "/fleet"],
     ["", "/settings"],
     ["", "/settings/users"],
-    ["", "/patches"],
+    ["", "/security"],
   ]);
   // 라이선스는 설정 안의 장이다 — 설정 항목이 지금 화면이다.
   expect(within(admin).getByRole("link", { name: "Settings" })).toHaveAttribute(

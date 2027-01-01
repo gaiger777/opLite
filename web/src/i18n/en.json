@@ -505,6 +505,7 @@
       "applySets": "Managed as code",
       "settings": "Settings",
       "users": "Users & permissions",
+      "security": "Security check & patches",
       "fleet": "Fleet"
     },
     "tab": {

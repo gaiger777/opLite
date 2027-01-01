@@ -448,7 +448,7 @@ it("tells which file to upload without internet access, and what each one checks
     ).toEqual(["Checks", "Installs", "How to get it", "Where to upload"]);
   }
   expect(within(cards[1]!).getByRole("link")).toHaveAttribute("href", "/settings/updates");
-  expect(within(cards[2]!).getByRole("link")).toHaveAttribute("href", "/security");
+  expect(within(cards[2]!).getByRole("link")).toHaveAttribute("href", "/patches?tab=components");
   // 같은 OS의 PC가 없으면 컨테이너로 만든다. 구독이 있어야 하는 RHEL은 명령이 없다
   expect(
     await screen.findByText(
@@ -461,6 +461,25 @@ it("tells which file to upload without internet access, and what each one checks
   expect(screen.getByRole("heading", { name: /Check with the file$/ })).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: /See the result and patch$/ })).toBeInTheDocument();
   await expectNoAxeViolations(container);
+});
+
+it("keeps the known vulnerabilities of components in a tab", async () => {
+  serve({ nodes: [node("node-a", report())] });
+  server.use(
+    http.get(apiUrl("/advisories"), () => HttpResponse.json({ key: true, count: 0 })),
+    http.get(apiUrl("/advisories/findings"), () => HttpResponse.json({ items: [] })),
+  );
+  renderPage(<PatchesPage />, { path: "/patches" });
+  const tabs = await screen.findAllByRole("tab");
+  expect(tabs.map((x) => x.textContent)).toEqual([
+    "Host OS",
+    "Guest OS",
+    "Components",
+    "Patch files",
+  ]);
+  await userEvent.setup().click(tabs[2]!);
+  expect(await screen.findByRole("heading", { name: "Known vulnerabilities" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Upload advisory file" })).toBeInTheDocument();
 });
 
 it("says why the buttons are off, and hides them from viewers", async () => {

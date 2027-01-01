@@ -518,14 +518,6 @@ export const GROUPS: NavGroup[] = [
             admin: true,
             keywords: "nav.keyProvidersKeywords",
           },
-          // 보안 기준 점검(계획 104 §4.3): 클러스터·노드 항목은 `cluster.read`, VM 항목은 볼 수 있는 VM만(서버가 거른다)
-          {
-            to: "/security",
-            help: "securityBaseline",
-            key: "nav.securityBaseline",
-            admin: true,
-            keywords: "nav.securityBaselineKeywords",
-          },
         ],
       },
       {
@@ -546,13 +538,29 @@ export const GROUPS: NavGroup[] = [
           },
         ],
       },
-      // 노드와 게스트 OS의 보안 업데이트(계획 199)
-      one("patches", "nav.patches", {
-        to: "/patches",
-        help: "patches",
-        admin: true,
-        keywords: "nav.patchesKeywords",
-      }),
+      // 점검과 패치는 한 메뉴의 두 화면이다(사용자 2027-01-01 — 설정 안의 보안 점검과 겹쳤음)
+      {
+        id: "patches",
+        key: "nav.menu.security",
+        pages: [
+          // 보안 기준 점검(계획 104 §4.3): 클러스터·노드 항목은 `cluster.read`, VM 항목은 볼 수 있는 VM만(서버가 거른다)
+          {
+            to: "/security",
+            help: "securityBaseline",
+            key: "nav.securityBaseline",
+            admin: true,
+            keywords: "nav.securityBaselineKeywords",
+          },
+          // 노드와 게스트 OS의 보안 업데이트(계획 199)
+          {
+            to: "/patches",
+            help: "patches",
+            key: "nav.patches",
+            admin: true,
+            keywords: "nav.patchesKeywords",
+          },
+        ],
+      },
     ],
   },
   {

@@ -3,6 +3,7 @@
     "tab": {
       "hosts": "호스트 OS",
       "guests": "게스트 OS",
+      "components": "구성 요소",
       "files": "패치 파일"
     },
     "old": "모든 노드를 업그레이드하면 사용할 수 있습니다",
@@ -552,7 +553,7 @@
           "checks": "노드에서 실행 중인 구성 요소(Orbivisor, QEMU, 커널, OVS, OVN 등)의 버전에 알려진 취약점이 있는지 확인합니다.",
           "installs": "없음(점검 전용). 발견된 취약점은 OS 패치 파일이나 업데이트 파일로 해결합니다.",
           "get": "Orbivisor 릴리스와 함께 제공되는 파일 두 개를 다운로드합니다.",
-          "where": "보안 점검 › 알려진 취약점"
+          "where": "이 화면의 \"구성 요소\" 탭"
         }
       },
       "how": "OS 패치 파일로 점검하고 패치하는 방법",
@@ -583,6 +584,35 @@
       "changed": "패치 원본을 변경했습니다. 노드가 다시 확인하고 있습니다.",
       "showAll": "다른 ISO도 표시(배포판 설치 DVD)",
       "none": "업로드한 패치 파일이 없습니다."
+    },
+    "components": {
+      "title": "알려진 취약점",
+      "never": "가져온 권고 파일이 없습니다.",
+      "imported": "{{at}}에 가져온 권고 {{count}}개와 노드 버전을 비교합니다.",
+      "upload": "권고 파일 업로드",
+      "uploadHint": "릴리스 키로 서명한 advisories.json과 해당 서명 파일을 선택하세요. 서명이 일치해야 가져옵니다.",
+      "uploadSubmit": "업로드",
+      "file": "권고 파일",
+      "signature": "서명 파일",
+      "badSignature": "서명 파일은 Ed25519 서명 64바이트 또는 그 16진수 문자열이어야 합니다.",
+      "howTo": "업로드 방법",
+      "howToText": "릴리스와 함께 제공된 advisories.json과 advisories.json.sig를 다운로드해 여기에 업로드하거나 orbivisorctl advisories import로 가져옵니다. 영향받는 구성 요소는 노드를 하나씩 비우고 업그레이드합니다. 안내서 docs/guide/patching.md.",
+      "noKey": "이 노드에 권고 확인 키가 없어 업로드할 수 없습니다. 릴리스 빌드를 사용하거나 orbivisord.toml의 [security] advisory_public_key를 설정하세요.",
+      "none": "권고의 영향을 받는 노드가 없습니다.",
+      "col": {
+        "node": "노드",
+        "component": "구성 요소",
+        "current": "현재 버전",
+        "fixed": "수정된 버전",
+        "id": "권고",
+        "severity": "심각도"
+      },
+      "severity": {
+        "critical": "심각",
+        "high": "높음",
+        "medium": "중간",
+        "low": "낮음"
+      }
     }
   }
 }

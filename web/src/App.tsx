@@ -229,6 +229,17 @@ export const appRoutes: RouteObject[] = [
                   return { Component: m.ExportsPage };
                 },
               },
+              // 보안 기준 점검(계획 104): 화면과 문구를 열 때 받는다
+              {
+                path: "security",
+                lazy: async () => {
+                  const [m] = await Promise.all([
+                    import("@/security/SecurityPage"),
+                    import("@/security/strings").then((s) => s.loadSecurityStrings()),
+                  ]);
+                  return { Component: m.SecurityPage };
+                },
+              },
               {
                 path: "patches",
                 lazy: async () => {
@@ -575,17 +586,6 @@ export const appRoutes: RouteObject[] = [
                         import("@/encryption/strings").then((s) => s.loadKeyProviderStrings()),
                       ]);
                       return { Component: m.KeyProvidersPage };
-                    },
-                  },
-                  // 보안 기준 점검(계획 104): 화면과 문구를 열 때 받는다
-                  {
-                    path: "security",
-                    lazy: async () => {
-                      const [m] = await Promise.all([
-                        import("@/security/SecurityPage"),
-                        import("@/security/strings").then((s) => s.loadSecurityStrings()),
-                      ]);
-                      return { Component: m.SecurityPage };
                     },
                   },
                   // 라이선스(계획 119 — 설정 목차의 한 항목, 옛 `/settings/subscription`은 넘기기)

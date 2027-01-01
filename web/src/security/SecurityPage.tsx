@@ -19,8 +19,6 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Label } from "@/components/ui/label";
-import { usePermissions } from "@/auth/usePermissions";
-import { AdvisoriesCard } from "@/security/AdvisoriesCard";
 import { VmEncryptDialog } from "@/vms/VmEncryptDialog";
 
 type Schemas = components["schemas"];
@@ -116,6 +114,8 @@ function FixAction({ item, onEncrypt }: { item: BaselineItem; onEncrypt(name: st
       return link("/settings/tokens", "tokens");
     case "default-key-provider":
       return link("/settings/key-providers", "keyProviders");
+    case "updates":
+      return link("/patches", "patches");
     case "host-trust":
       return link("/settings#card-host-trust", "hostTrust");
     case "vm-secure-boot":
@@ -142,7 +142,7 @@ function FixAction({ item, onEncrypt }: { item: BaselineItem; onEncrypt(name: st
   }
 }
 
-/** 항목 칩 하나. 실패·경고는 눌러 고칠 것을 연다. */
+/** 항목 칩 하나. 실패·경고·알 수 없음은 눌러 까닭과 할 일을 연다. */
 function CheckChip({ item, onEncrypt }: { item: BaselineItem; onEncrypt(name: string): void }) {
   const { t } = useTranslation();
   const title = t(`securityBaseline.check.${item.check}.title`, { defaultValue: item.check });
@@ -152,7 +152,7 @@ function CheckChip({ item, onEncrypt }: { item: BaselineItem; onEncrypt(name: st
       {title}
     </StatusChip>
   );
-  if (!problem(item)) {
+  if (item.result === "pass") {
     return (
       <li
         aria-label={t("securityBaseline.chipLabel", { check: title, result })}
@@ -218,8 +218,6 @@ export function SecurityPage() {
   const [tab, setTab] = useState<TargetKind | null>(null);
   const [onlyProblems, setOnlyProblems] = useState(false);
   const [encrypting, setEncrypting] = useState<Vm | null>(null);
-  // 알려진 취약점(계획 143-5b)은 루트 `cluster.admin`만
-  const admin = usePermissions().has("cluster.admin");
 
   if (!baseline.data) {
     return (
@@ -325,7 +323,6 @@ export function SecurityPage() {
           );
         })}
       </Tabs>
-      {admin && <AdvisoriesCard />}
       {encrypting && (
         <VmEncryptDialog
           vm={encrypting}

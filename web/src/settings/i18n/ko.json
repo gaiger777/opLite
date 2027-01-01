@@ -228,7 +228,6 @@
       "securityShort": "로그인 방식과 2단계 인증 정책",
       "certificatesShort": "ACME로 받는 TLS 인증서",
       "keyProvidersShort": "디스크 암호화 키 공급자: 내장·KMIP, 복구 키, 키 교체",
-      "baselineShort": "노드·VM·클러스터 설정의 보안 점수와 해결할 항목",
       "subscriptionShort": "라이선스 키·사용량·enterprise 업데이트"
     },
     "guide": {

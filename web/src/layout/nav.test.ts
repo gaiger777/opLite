@@ -167,6 +167,7 @@ it.each([
   ["/settings/realms", "admin", "users"],
   ["/settings/license", "admin", "settings"],
   ["/patches", "admin", "patches"],
+  ["/security", "admin", "patches"],
   ["/settings/tokens", "account", "tokens"],
   ["/settings/account", "account", "account"],
 ])("puts %s in %s › %s", (pathname, groupId, itemId) => {

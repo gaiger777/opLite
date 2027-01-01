@@ -181,13 +181,6 @@ function useEntries(): Entry[] {
       keywords: t("nav.keyProvidersKeywords"),
     },
     {
-      id: "baseline",
-      to: "/security",
-      name: t("nav.securityBaseline"),
-      description: t("settingsUi.pages.baselineShort"),
-      keywords: t("nav.securityBaselineKeywords"),
-    },
-    {
       id: "subscription",
       to: "/settings/license",
       name: t("nav.subscription"),

@@ -228,7 +228,6 @@
       "securityShort": "Sign-in methods and the two-factor policy",
       "certificatesShort": "TLS certificates from ACME",
       "keyProvidersShort": "Key providers for disk encryption: built-in or KMIP, recovery key, key rotation",
-      "baselineShort": "Security score of nodes, VMs and cluster settings, and what to fix",
       "subscriptionShort": "License keys, usage and enterprise updates"
     },
     "guide": {

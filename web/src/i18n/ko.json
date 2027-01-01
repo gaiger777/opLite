@@ -505,6 +505,7 @@
       "applySets": "코드로 관리",
       "settings": "설정",
       "users": "사용자·권한",
+      "security": "보안 점검·패치",
       "fleet": "전체 클러스터"
     },
     "tab": {

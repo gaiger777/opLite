@@ -1,4 +1,4 @@
-// 보안 점검의 "알려진 취약점" 칸(계획 143-5b): 가져온 권고 파일(가져온 때·항목 수)과 노드마다 걸린 구성 요소(지금 판·고친 판·
+// 보안 패치의 "구성 요소" 탭: 알려진 취약점(계획 143-5b, 사용자 2027-01-01에 보안 점검에서 옮김): 가져온 권고 파일(가져온 때·항목 수)과 노드마다 걸린 구성 요소(지금 판·고친 판·
 // 권고 id·심각도). 제목 줄 오른쪽에 "올리기 방법"(절차 글과 안내서 경로)과 "권고 파일 올리기"(파일과 서명 파일을 골라
 // `POST /advisories`). 모두 루트 `cluster.admin`이므로 관리자에게만 그린다(화면이 거른다).
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -36,7 +36,7 @@ export function signatureHex(bytes: Uint8Array): string | null {
   return /^[0-9a-fA-F]{128}$/.test(text) ? text.toLowerCase() : null;
 }
 
-export function AdvisoriesCard() {
+export function ComponentsTab() {
   const { t } = useTranslation();
   const [uploading, setUploading] = useState(false);
   const summary = useQuery({
@@ -52,37 +52,37 @@ export function AdvisoriesCard() {
   const items = findings.data?.items ?? [];
   const description =
     s?.imported_at == null
-      ? t("securityBaseline.advisories.never")
-      : t("securityBaseline.advisories.imported", {
+      ? t("patches.components.never")
+      : t("patches.components.imported", {
           at: new Date(s.imported_at * 1000).toLocaleString(),
           count: s.count,
         });
   return (
     <Section
-      title={t("securityBaseline.advisories.title")}
+      title={t("patches.components.title")}
       description={summary.data ? description : undefined}
       actions={
         <>
           <HowTo />
           <Button size="sm" onClick={() => setUploading(true)}>
-            {t("securityBaseline.advisories.upload")}
+            {t("patches.components.upload")}
           </Button>
         </>
       }
     >
       {s && !s.key && (
-        <p className="text-[13px] text-warning-fg">{t("securityBaseline.advisories.noKey")}</p>
+        <p className="text-[13px] text-warning-fg">{t("patches.components.noKey")}</p>
       )}
       {s?.imported_at != null &&
         (items.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t("securityBaseline.advisories.none")}</p>
+          <p className="text-sm text-muted-foreground">{t("patches.components.none")}</p>
         ) : (
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b text-left text-xs text-muted-foreground">
                 {(["node", "component", "current", "fixed", "id", "severity"] as const).map((c) => (
                   <th key={c} scope="col" className="py-2 pr-3 font-medium whitespace-nowrap">
-                    {t(`securityBaseline.advisories.col.${c}`)}
+                    {t(`patches.components.col.${c}`)}
                   </th>
                 ))}
               </tr>
@@ -106,7 +106,7 @@ export function AdvisoriesCard() {
                   </td>
                   <td className="py-2">
                     <StatusChip tone={TONE[f.severity]}>
-                      {t(`securityBaseline.advisories.severity.${f.severity}`)}
+                      {t(`patches.components.severity.${f.severity}`)}
                     </StatusChip>
                   </td>
                 </tr>
@@ -126,11 +126,11 @@ function HowTo() {
     <Popover>
       <PopoverTrigger asChild>
         <Button size="sm" variant="outline">
-          {t("securityBaseline.advisories.howTo")}
+          {t("patches.components.howTo")}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80 text-[13px]">
-        <p>{t("securityBaseline.advisories.howToText")}</p>
+        <p>{t("patches.components.howToText")}</p>
       </PopoverContent>
     </Popover>
   );
@@ -144,9 +144,9 @@ function UploadDialog({ onClose }: { onClose(): void }) {
   const [badSig, setBadSig] = useState(false);
   return (
     <FormDialog
-      title={t("securityBaseline.advisories.upload")}
-      description={t("securityBaseline.advisories.uploadHint")}
-      submitLabel={t("securityBaseline.advisories.uploadSubmit")}
+      title={t("patches.components.upload")}
+      description={t("patches.components.uploadHint")}
+      submitLabel={t("patches.components.uploadSubmit")}
       submitDisabled={!file || !sig}
       onClose={onClose}
       onSubmit={async () => {
@@ -162,7 +162,7 @@ function UploadDialog({ onClose }: { onClose(): void }) {
         await queries.invalidateQueries({ queryKey: ADVISORIES_KEY });
       }}
     >
-      <Field id="advisories-file" label={t("securityBaseline.advisories.file")}>
+      <Field id="advisories-file" label={t("patches.components.file")}>
         {(a11y) => (
           <FilePicker
             id="advisories-file"
@@ -175,8 +175,8 @@ function UploadDialog({ onClose }: { onClose(): void }) {
       </Field>
       <Field
         id="advisories-sig"
-        label={t("securityBaseline.advisories.signature")}
-        error={badSig ? t("securityBaseline.advisories.badSignature") : undefined}
+        label={t("patches.components.signature")}
+        error={badSig ? t("patches.components.badSignature") : undefined}
       >
         {(a11y) => (
           <FilePicker
