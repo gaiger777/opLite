@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ComposerStyle } from "@/composer/style";
 import { cn } from "@/lib/utils";
 
 /** 고를 것 하나 */
@@ -235,6 +236,7 @@ export function ChoiceList({
   );
   return (
     <div className="flex min-w-0 flex-col gap-2">
+      <ComposerStyle />
       {search && (
         <SearchBox
           id={`${base}-q`}
@@ -334,47 +336,50 @@ export function ChoiceCards({
     },
   });
   return (
-    <div
-      ref={list}
-      role="listbox"
-      aria-label={label}
-      // 그림 속 글이 읽히게 그림이 있는 카드는 넓게 둔다.
-      className={cn("cx-cards", choices.some((c) => c.picture) && "cx-cards-pic")}
-      onKeyDown={keys}
-    >
-      {choices.map((c) => (
-        <div
-          key={c.id}
-          id={optionId(c)}
-          role="option"
-          aria-selected={c.current === true}
-          aria-disabled={c.reason ? true : undefined}
-          tabIndex={c.id === current ? 0 : -1}
-          data-autofocus={focus && c.id === current ? "" : undefined}
-          data-label={c.label}
-          onFocus={() => setActive(c.id)}
-          onClick={() => pick(c)}
-          className="cx-card"
-        >
-          {/* 그림은 꾸밈 — 이름은 종류 이름과 설명이 맡는다 */}
-          {c.picture && <span aria-hidden>{c.picture}</span>}
-          <span className="flex items-center gap-2 font-medium">
-            {c.icon}
-            <span className="min-w-0 flex-1 truncate">{c.label}</span>
-            {c.current && <Check aria-hidden className="size-4 shrink-0 text-brand" />}
-          </span>
-          {c.description && <span className="cx-opt-detail">{c.description}</span>}
-          {(c.reason ?? c.when) && (
-            <span
-              className={cn("cx-opt-detail", !c.reason && "italic")}
-              data-level={c.reason ? "warn" : undefined}
-            >
-              {c.reason ?? c.when}
+    <>
+      <ComposerStyle />
+      <div
+        ref={list}
+        role="listbox"
+        aria-label={label}
+        // 그림 속 글이 읽히게 그림이 있는 카드는 넓게 둔다.
+        className={cn("cx-cards", choices.some((c) => c.picture) && "cx-cards-pic")}
+        onKeyDown={keys}
+      >
+        {choices.map((c) => (
+          <div
+            key={c.id}
+            id={optionId(c)}
+            role="option"
+            aria-selected={c.current === true}
+            aria-disabled={c.reason ? true : undefined}
+            tabIndex={c.id === current ? 0 : -1}
+            data-autofocus={focus && c.id === current ? "" : undefined}
+            data-label={c.label}
+            onFocus={() => setActive(c.id)}
+            onClick={() => pick(c)}
+            className="cx-card"
+          >
+            {/* 그림은 꾸밈 — 이름은 종류 이름과 설명이 맡는다 */}
+            {c.picture && <span aria-hidden>{c.picture}</span>}
+            <span className="flex items-center gap-2 font-medium">
+              {c.icon}
+              <span className="min-w-0 flex-1 truncate">{c.label}</span>
+              {c.current && <Check aria-hidden className="size-4 shrink-0 text-brand" />}
             </span>
-          )}
-        </div>
-      ))}
-    </div>
+            {c.description && <span className="cx-opt-detail">{c.description}</span>}
+            {(c.reason ?? c.when) && (
+              <span
+                className={cn("cx-opt-detail", !c.reason && "italic")}
+                data-level={c.reason ? "warn" : undefined}
+              >
+                {c.reason ?? c.when}
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
+    </>
   );
 }
 
@@ -430,6 +435,7 @@ export function MultiPick({
   const nameOf = (id: string) => items.find((x) => x.id === id)?.label ?? id;
   return (
     <div className="flex min-w-0 flex-col gap-2">
+      <ComposerStyle />
       {onAll && (
         <label className="flex items-center gap-2 text-sm">
           <input

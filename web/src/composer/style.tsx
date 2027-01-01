@@ -57,7 +57,11 @@ export const COMPOSER_STYLE = `
 @media(prefers-reduced-motion:reduce){.cx-panel,.cx-hit,.cx-add,.cx-chev{transition:none}}
 `;
 
-/** 작성기 모양 — 흐름의 모양보다 먼저 그린다. */
+/** 작성기 모양. 여러 곳에서 그려도 문서 머리에 한 번만 들어가고(React의 `href`), 몸 안에 그리는 흐름의 모양보다 앞선다. */
 export function ComposerStyle() {
-  return <style>{COMPOSER_STYLE}</style>;
+  return (
+    <style href="composer" precedence="low">
+      {COMPOSER_STYLE}
+    </style>
+  );
 }

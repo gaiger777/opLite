@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { ApiError } from "@/api/client";
 import { Canvas, neighbour } from "@/composer/Canvas";
-import { MultiPick } from "@/composer/Choices";
+import { ChoiceCards, MultiPick } from "@/composer/Choices";
 import { useCreateKey } from "@/composer/CreateBar";
 import { record, undo, UNDO_LIMIT, useUndoKey } from "@/composer/history";
 import { panelState } from "@/composer/Panel";
@@ -253,4 +253,18 @@ describe("MultiPick", () => {
     await user.click(screen.getByRole("switch", { name: "All" }));
     expect(screen.queryByRole("listbox")).toBeNull();
   });
+});
+
+// 작성기 밖(서랍·설정)에서도 고르기 조각이 제 모양을 가진다. 여러 개여도 한 번만 넣는다.
+it("brings the style of the choices along, once", () => {
+  render(
+    <>
+      <MultiPick label="VMs" items={[{ id: "a", label: "a" }]} value={["a"]} onChange={() => {}} />
+      <ChoiceCards label="Mode" choices={[{ id: "x", label: "x", onChoose: () => {} }]} />
+    </>,
+  );
+  const styles = [...document.querySelectorAll("style")].filter((s) =>
+    s.textContent.includes(".cx-tag{"),
+  );
+  expect(styles).toHaveLength(1);
 });
