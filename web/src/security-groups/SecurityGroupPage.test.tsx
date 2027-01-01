@@ -352,6 +352,7 @@ it("simulates the edited rules before saving", async () => {
       return HttpResponse.json(
         simulation([{ group: "ssh", would_block: [simulatedFlow({ count: 9 })] }], {
           unobserved_nics: 2,
+          partly_observed_nics: 1,
           incomplete_nodes: ["node2"],
         }),
       );
@@ -364,6 +365,7 @@ it("simulates the edited rules before saving", async () => {
     /With this change 9 connections from the past 7 days would be blocked/,
   );
   expect(line).toHaveTextContent("2 unobserved NICs are unknown.");
+  expect(line).toHaveTextContent("1 NIC was observed for only part of this period.");
   expect(line).toHaveTextContent("Some nodes did not answer");
   expect(body).toMatchObject({ groups: [{ name: "ssh", spec: { mode: "enforce" } }] });
   expect(body).toHaveProperty("window");

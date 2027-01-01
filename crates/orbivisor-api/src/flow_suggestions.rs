@@ -725,6 +725,10 @@ pub struct FlowSimulation {
     pub window: Window,
     #[serde(flatten)]
     pub result: Simulation,
+    /// 기간의 일부만 관측된 NIC 수
+    #[serde(default)]
+    #[schema(default)]
+    pub partly_observed_nics: u32,
     /// 답하지 못한 노드(그 노드에 기록된 흐름은 빠짐)
     pub incomplete_nodes: Vec<String>,
     /// 노드 답·보관 상한으로 기록 일부가 빠짐
@@ -797,6 +801,10 @@ pub(crate) async fn simulate_change(
             .await
             .map_err(|e| ApiError::conflict("flows_unavailable", e))?
     };
+    let partly = observed
+        .values()
+        .filter(|s| !crate::rehearsals::covers(s, window))
+        .count();
     let records: Vec<FlowRecord> = rows.rows.into_iter().map(|r| r.record).collect();
     let mut result = simulate(&SimulateInput {
         before,
@@ -815,6 +823,7 @@ pub(crate) async fn simulate_change(
     Ok(FlowSimulation {
         window,
         result,
+        partly_observed_nics: partly as u32,
         incomplete_nodes: rows.incomplete_nodes,
         truncated: rows.truncated || rows.truncated_before.is_some(),
     })

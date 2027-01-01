@@ -628,8 +628,10 @@ function HitsCells({
 function SimulateLine({ result }: { result: FlowSimulation }) {
   const { t } = useTranslation();
   const blocked = blockedCount(result);
+  const partly = result.partly_observed_nics ?? 0;
   const unsure =
     result.unobserved_nics > 0 ||
+    partly > 0 ||
     result.unknown > 0 ||
     result.truncated ||
     result.incomplete_nodes.length > 0;
@@ -642,6 +644,7 @@ function SimulateLine({ result }: { result: FlowSimulation }) {
         ? t("flows.sg.simulateBlocked", { count: blocked, days: HITS_DAYS })
         : t("flows.sg.simulateClean", { days: HITS_DAYS })}{" "}
       {result.unobserved_nics > 0 && t("flows.simulate.unknown", { count: result.unobserved_nics })}{" "}
+      {partly > 0 && t("flows.simulate.partly", { count: partly })}{" "}
       {(result.truncated || result.incomplete_nodes.length > 0) && t("flows.simulate.partial")}
     </p>
   );

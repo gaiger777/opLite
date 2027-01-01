@@ -337,6 +337,8 @@
       "opened_other": "{{count}} newly allowed.",
       "unknown_one": "{{count}} unobserved NIC is unknown.",
       "unknown_other": "{{count}} unobserved NICs are unknown.",
+      "partly_one": "{{count}} NIC was observed for only part of this period.",
+      "partly_other": "{{count}} NICs were observed for only part of this period.",
       "show": "Show them",
       "partial": "Some nodes did not answer or records were cut, so the counts may be low."
     },

@@ -904,9 +904,13 @@ async fn suggestion(
 /// 돌려 보기 요약: 셈한 흐름·모름, 그룹마다 막힐·풀릴 수와 막힐 흐름 표
 pub(crate) fn write_simulation(out: &mut (dyn Write + Send), s: &Value) -> anyhow::Result<()> {
     let n = |k: &str| s[k].as_u64().unwrap_or(0);
+    let partly = match n("partly_observed_nics") {
+        0 => String::new(),
+        k => format!(", {k} only in part"),
+    };
     writeln!(
         out,
-        "{} NICs ({} not observed), {} flows / {} connections judged, {} unknown",
+        "{} NICs ({} not observed{partly}), {} flows / {} connections judged, {} unknown",
         n("nics"),
         n("unobserved_nics"),
         n("flows"),
@@ -1340,7 +1344,7 @@ mod tests {
         assert!(parse(&["suggestion", "manifest", "s", "--mode", "enforce"]).is_ok());
 
         let sim = json!({
-            "nics": 2, "unobserved_nics": 1, "flows": 5, "connections": 900, "unknown": 0,
+            "nics": 2, "unobserved_nics": 1, "partly_observed_nics": 1, "flows": 5, "connections": 900, "unknown": 0,
             "would_block": 1, "newly_allowed": 0, "incomplete_nodes": [],
             "groups": [{ "group": "sg-web", "would_block_flows": 1, "would_block_connections": 800,
                 "newly_allowed_flows": 0, "newly_allowed_connections": 0,
@@ -1350,7 +1354,9 @@ mod tests {
         write_simulation(&mut buf, &sim).unwrap();
         let text = String::from_utf8(buf).unwrap();
         assert!(
-            text.starts_with("2 NICs (1 not observed), 5 flows / 900 connections judged"),
+            text.starts_with(
+                "2 NICs (1 not observed, 1 only in part), 5 flows / 900 connections judged"
+            ),
             "{text}"
         );
         assert!(text.contains("would block 1 flows"), "{text}");

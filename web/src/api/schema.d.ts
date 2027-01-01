@@ -20280,6 +20280,11 @@ export interface components {
         FlowSimulation: components["schemas"]["Simulation"] & {
             /** @description 답하지 못한 노드(그 노드에 기록된 흐름은 빠짐) */
             incomplete_nodes: string[];
+            /**
+             * Format: int32
+             * @description 기간의 일부만 관측된 NIC 수
+             */
+            partly_observed_nics?: number;
             /** @description 노드 답·보관 상한으로 기록 일부가 빠짐 */
             truncated: boolean;
             window: components["schemas"]["Window"];

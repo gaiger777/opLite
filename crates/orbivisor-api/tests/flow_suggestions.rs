@@ -810,6 +810,24 @@ async fn a_suggestion_is_simulated_applied_and_enforced() {
     assert_eq!(sim["groups"][0]["group"], "sg-empty", "{sim}");
     assert_eq!(sim["groups"][0]["would_block_connections"], 810, "{sim}");
     assert_eq!(sim["groups"][0]["would_block"][0]["count"], 800, "{sim}");
+    assert_eq!(sim["partly_observed_nics"], 0, "{sim}");
+    // 관측은 8일 전에 시작했다: 열흘을 물으면 앞의 이틀은 모른다.
+    let (status, sim) = admin
+        .post(
+            "/security-groups/-simulate",
+            json!({
+                "window": { "from": now() - 10 * DAY, "to": now() },
+                "nics": [{ "vm": w1, "nic": 0, "security_groups": ["sg-empty"] }],
+                "groups": [{ "name": "sg-empty", "spec": { "rules": [] } }],
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{sim}");
+    assert_eq!(
+        (&sim["unobserved_nics"], &sim["partly_observed_nics"]),
+        (&json!(0), &json!(1)),
+        "{sim}"
+    );
     let (status, body) = admin
         .post(
             "/security-groups/-simulate",

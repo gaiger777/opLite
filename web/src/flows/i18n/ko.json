@@ -337,6 +337,8 @@
       "opened_other": "새로 허용됨 {{count}}개.",
       "unknown_one": "관측되지 않은 NIC {{count}}개는 확인할 수 없습니다.",
       "unknown_other": "관측되지 않은 NIC {{count}}개는 확인할 수 없습니다.",
+      "partly_one": "NIC {{count}}개는 이 기간의 일부만 관측했습니다.",
+      "partly_other": "NIC {{count}}개는 이 기간의 일부만 관측했습니다.",
       "show": "차단될 흐름 보기",
       "partial": "응답하지 않은 노드가 있거나 기록이 잘려 실제보다 적게 집계되었을 수 있습니다."
     },

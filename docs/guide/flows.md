@@ -156,7 +156,8 @@ orbivisorctl security-group simulate sg-db -f db.json --since 7d      # 파일�
 ```
 
 기록된 흐름 한 줄마다 **그 NIC 쪽 판정**을 지금 정책과 바뀐 정책으로 셈한다(순수 함수 — 100만 줄 0.3초). 답 `FlowSimulation`은 `would_block`(막힐 줄)·
-`newly_allowed`(풀릴 줄)·`unknown`(판정할 수 없는 줄)·`unobserved_nics`(관측 안 된 NIC — 그 NIC는 "알 수 없음")와 그룹마다 막힐 흐름 100줄. 제안 돌려 보기는
+`newly_allowed`(풀릴 줄)·`unknown`(판정할 수 없는 줄)·`unobserved_nics`(관측 안 된 NIC — 그 NIC는 "알 수 없음")·
+`partly_observed_nics`(기간의 일부만 관측된 NIC)와 그룹마다 막힐 흐름 100줄. 제안 돌려 보기는
 새 그룹을 **집행으로** 셈한다("집행하면 막힐 것"). `POST /flow-suggestions/{key}/simulate`, `POST /security-groups/-simulate {groups, nics, window?}`. 웹은 제안
 상세의 돌려 보기 띠·막힐 흐름 서랍, 그룹 화면의 "저장 전 시뮬레이션". 실험실(VM 다섯, 흐름 수십 줄): 제안 셈 0.25초, 돌려 보기 20~30 ms.
 

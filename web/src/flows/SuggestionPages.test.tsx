@@ -323,7 +323,7 @@ describe("detail", () => {
               },
               { group: "sg-web", would_block: [], newly_allowed: 2 },
             ],
-            { unobserved_nics: 1, truncated: true },
+            { unobserved_nics: 1, partly_observed_nics: 2, truncated: true },
           ),
         );
       }),
@@ -334,6 +334,7 @@ describe("detail", () => {
     const band = await screen.findByText(/4 connections in the window would be blocked/);
     expect(band).toHaveTextContent("2 newly allowed.");
     expect(band).toHaveTextContent("1 unobserved NIC is unknown.");
+    expect(band).toHaveTextContent("2 NICs were observed for only part of this period.");
     expect(band).toHaveTextContent("Some nodes did not answer or records were cut");
     expect(body).toEqual({});
     await user.click(screen.getByRole("button", { name: "Show them" }));

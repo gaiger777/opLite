@@ -599,7 +599,7 @@ fn touched<'a>(before: &'a World, after: &'a World, ends: &[Ends; 2]) -> Touched
 }
 
 /// 기간을 다 덮는 관측인지
-fn covers(s: &ObservedSpan, window: Window) -> bool {
+pub(crate) fn covers(s: &ObservedSpan, window: Window) -> bool {
     s.from <= window.from && s.to >= window.to
 }
 

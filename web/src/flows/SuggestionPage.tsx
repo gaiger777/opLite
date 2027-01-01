@@ -650,6 +650,8 @@ function SimulateBand({ result, onShow }: { result: FlowSimulation; onShow(): vo
         {t("flows.simulate.opened", { count: opened })}{" "}
         {result.unobserved_nics > 0 &&
           t("flows.simulate.unknown", { count: result.unobserved_nics })}{" "}
+        {(result.partly_observed_nics ?? 0) > 0 &&
+          t("flows.simulate.partly", { count: result.partly_observed_nics })}{" "}
         {(result.truncated || result.incomplete_nodes.length > 0) && t("flows.simulate.partial")}
       </span>
       {blocked > 0 && (
