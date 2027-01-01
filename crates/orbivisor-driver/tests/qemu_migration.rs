@@ -598,6 +598,46 @@ async fn inconsistent_bitmaps_are_dropped_and_do_not_block_migration() {
     );
 }
 
+/// 옮겨 온 VM에는 받을 때 켠 능력 `dirty-bitmaps`가 남는다. 디스크에 비트맵이 있으면 QEMU의 `snapshot-save`가 그 비트맵을
+/// 다 보내기를 기다리며 끝나지 않는다(그동안 VM은 멈춰 있고 QMP도 답하지 않는다).
+#[tokio::test]
+async fn a_received_vm_with_a_backup_bitmap_takes_a_memory_snapshot() {
+    let n = nodes().await;
+    let vm = spec(create_disk(n.tmp.path()));
+    n.src.start(&vm, None).await.unwrap();
+    n.src.add_bitmaps(vm.id, "opl-a").await.unwrap();
+    let port = n
+        .dst
+        .start_incoming(&vm, Uuid::now_v7(), HOST, 61060..=61079, &[], None)
+        .await
+        .unwrap()
+        .migration;
+    let target = MigrateTarget {
+        host: HOST.into(),
+        port,
+        tls_hostname: HOST.into(),
+    };
+    n.src.migrate(vm.id, &target, &opts()).await.unwrap();
+    n.dst.incoming_wait(vm.id).await.unwrap();
+    n.dst.finish_incoming(vm.id, None).await.unwrap();
+    assert!(n.src.stop_migrated(vm.id).await.unwrap());
+
+    let pid = n.dst.inspect(vm.id).await.unwrap().unwrap().pid;
+    let save = n.dst.snapshot_save(vm.id, "mem", true, false);
+    let Ok(saved) = tokio::time::timeout(Duration::from_secs(30), save).await else {
+        // 멈춘 QEMU는 QMP로 끝낼 수 없다. 두면 디스크가 찰 때까지 쓴다.
+        let _ = std::process::Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .status();
+        panic!("the memory snapshot did not end within 30s");
+    };
+    saved.unwrap();
+    assert_eq!(status(&n.dst, vm.id).await, Some(RuntimeStatus::Running));
+    let bitmaps = n.dst.backup_bitmaps(vm.id).await.unwrap();
+    assert_eq!(bitmaps[0].bitmaps.len(), 1, "{bitmaps:?}");
+    n.dst.stop(vm.id, StopMode::Force).await.unwrap();
+}
+
 /// 디스크 순서대로 (경로, 형식)인 디스크를 가진 VM. 노드마다 같은 id로 디스크만 다르게 만든다.
 fn spec_with(id: Uuid, disks: &[(PathBuf, ImageFormat)]) -> VmRuntimeSpec {
     let disk = spec(PathBuf::new()).disks.remove(0);

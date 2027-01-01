@@ -2172,6 +2172,15 @@ impl Hypervisor for QemuHypervisor {
             return Err(DriverError::InvalidSpec(format!("VM {id} has no disks")));
         };
         if memory {
+            // 마이그레이션 때 켠 능력은 QEMU에 남는다. `dirty-bitmaps`가 켜져 있고 디스크에 비트맵이 있으면
+            // `snapshot-save`가 끝나지 않는다(QEMU가 비트맵을 다 보냈다고 알리지 않아 저장을 영영 되풀이한다).
+            let caps = handle
+                .qmp
+                .migrate_set_capabilities(&[("dirty-bitmaps", false)]);
+            flatten(
+                tokio::time::timeout(QMP_TIMEOUT, caps).await,
+                "QMP migrate-set-capabilities",
+            )?;
             // 메모리 스냅샷은 그 자체로 게스트의 한 시점이라 얼리지 않는다.
             let save = handle
                 .qmp
