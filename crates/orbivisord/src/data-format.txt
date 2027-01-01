@@ -651,3 +651,5 @@
 1 ed31831040efb44d27d88bdcda8ed9f4cdf02691f166a7387cf77c7b081424f3
 # 계획 205: 신뢰된 호스트 요구(VM placement.trusted_host, 폴더 trusted_hosts), 경보 조건 vm_trust_violated(모두 기능 상수 trust-placement 뒤에서만 생김), 노드 판정과 증명의 부팅 id·TPM 재시작 횟수·위반(옛 노드는 모르는 칸으로 버림), 응답 자료형 — 같은 번호
 1 de63eec611f2449d92c973fe137069514b72f74baa4fac8938abfcc716494bc9
+# 0.1.69: VM 호스트 신뢰 응답(VmTrustView)의 verdict·blocked_code(저장하지 않는 응답 자료형, 선택 칸) — 같은 번호
+1 fa9a4a65967432d9de4279d8d3c24881aaf86081a6215ff9982f4673b95492d8
