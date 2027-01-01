@@ -1636,6 +1636,7 @@ pub(crate) mod tests {
                 "recovery-proof",
                 "ransomware-guard",
                 "ai-remediation",
+                "trust-placement",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1829,6 +1830,7 @@ pub(crate) mod tests {
                 "recovery-proof",
                 "ransomware-guard",
                 "ai-remediation",
+                "trust-placement",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2041,6 +2043,7 @@ pub(crate) mod tests {
                 "recovery-proof",
                 "ransomware-guard",
                 "ai-remediation",
+                "trust-placement",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2473,6 +2476,7 @@ pub(crate) mod tests {
                     "recovery-proof",
                     "ransomware-guard",
                     "ai-remediation",
+                    "trust-placement",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),
