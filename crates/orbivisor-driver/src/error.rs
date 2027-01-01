@@ -57,6 +57,9 @@ pub enum DriverError {
     /// 라이브 복원(계획 68 §11)의 배선·mirror·갈아타기를 하지 못했다.
     #[error("live restore failed: {0}")]
     LiveRestore(String),
+    /// 우리가 만드는 브리지가 이 노드에 아직 없다. 네트워크를 만든 직후일 수 있다.
+    #[error("bridge {0:?} of the network is not ready on this node yet")]
+    BridgeNotReady(String),
     /// VXLAN 네트워크 몇 개를 맞추지 못했다. 내용은 네트워크(VNI)마다의 오류다. 나머지는 맞췄다.
     #[error("VXLAN overlay sync failed: {0}")]
     Overlay(String),
@@ -104,6 +107,7 @@ impl DriverError {
             | DriverError::PoolNotMounted(_)
             | DriverError::PoolNotResponding(_)
             | DriverError::VolumeNotActive(_)
+            | DriverError::BridgeNotReady(_)
             | DriverError::ImageLocked(_) => true,
             DriverError::NotRunning(_)
             | DriverError::InvalidSpec(_)

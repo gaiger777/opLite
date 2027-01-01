@@ -8,7 +8,7 @@ use std::net::IpAddr;
 use std::process::Command;
 use std::time::Duration;
 
-use orbivisor_driver::{DriverError, HostNet, IpRoute, Overlay};
+use orbivisor_driver::{DriverError, HostNet, IpRoute, Overlay, Tap};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -120,6 +120,38 @@ fn overlay(vni: u32, local: IpAddr, peers: &[IpAddr]) -> Overlay {
         peers: peers.to_vec(),
         vteps: Vec::new(),
     }
+}
+
+/// 네트워크를 만든 직후에는 브리지가 아직 없다. tap은 그것이 생기기를 기다린다. 사용자의 브리지는 기다리지 않는다.
+#[tokio::test]
+async fn a_tap_waits_for_the_bridge_of_a_new_network() {
+    let (node, peer, tag, vni) = (Netns::new(), Netns::new(), random_hex(12), random_vni());
+    veth(&node, "u0", &peer, "u0");
+    ip(&["-n", &node.0, "addr", "add", "192.0.2.1/24", "dev", "u0"]);
+    ip(&["-n", &node.0, "link", "set", "u0", "up"]);
+    let net = node.net(&tag);
+    let mut tap = Tap {
+        ifname: "op0123456789n0".into(),
+        bridge: format!("oplv{vni}"),
+        vlan: None,
+        ovn: None,
+        qos: None,
+        queues: 1,
+        veth: None,
+    };
+    let later = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let local = "192.0.2.1".parse().unwrap();
+        net.sync_overlays(&tag, &[overlay(vni, local, &[])]).await
+    };
+    let (made, synced) = tokio::join!(net.create_tap(&tap), later);
+    synced.unwrap();
+    made.unwrap();
+    assert_eq!(link(&node, &tap.ifname).unwrap()["master"], tap.bridge);
+    tap.bridge = "vmbr0".into();
+    let start = std::time::Instant::now();
+    net.create_tap(&tap).await.unwrap_err();
+    assert!(start.elapsed() < Duration::from_secs(1));
 }
 
 #[tokio::test]

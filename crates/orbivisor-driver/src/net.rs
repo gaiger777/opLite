@@ -95,6 +95,8 @@ const OVS_TIMEOUT: &str = "--timeout=10";
 const OVN_INSTALLED_POLL: Duration = Duration::from_millis(250);
 /// OVS의 커널 데이터패스 장치. OVS 포트인 장치의 `master`다.
 const OVS_MASTER: &str = "ovs-system";
+/// 네트워크를 만든 직후 그 브리지가 이 노드에 생기기를 기다리는 시간
+const BRIDGE_WAIT: Duration = Duration::from_secs(10);
 
 /// 이 노드가 가져야 할 VXLAN 네트워크 하나
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -340,18 +342,24 @@ impl IpRoute {
         self.delete_link(ifname).await
     }
 
-    /// tap `tap`을 붙일 Linux 브리지의 기본 VLAN(pvid)과 MTU. 브리지가 없거나 이 클러스터 것이 아니거나 VLAN NIC인데 VLAN
-    /// 인식이 아니면 오류다.
+    /// tap `tap`을 붙일 Linux 브리지의 기본 VLAN(pvid)과 MTU. 우리가 만드는 브리지는 생기기를 잠시 기다린다. 브리지가 없거나 이 클러스터
+    /// 것이 아니거나 VLAN NIC인데 VLAN 인식이 아니면 오류다.
     async fn linux_bridge(&self, tap: &Tap) -> Result<(u16, Option<u32>), DriverError> {
-        let out = self
-            .run("ip", &["-j", "-d", "link", "show", "type", "bridge"])
-            .await?;
-        let bridges = parse_bridges(&out)?;
-        let Some(bridge) = bridges.iter().find(|b| b.info.name == tap.bridge) else {
-            return Err(DriverError::InvalidSpec(format!(
-                "bridge {:?} not found on this node",
-                tap.bridge
-            )));
+        let deadline = tokio::time::Instant::now() + BRIDGE_WAIT;
+        let (out, bridge) = loop {
+            let out = self
+                .run("ip", &["-j", "-d", "link", "show", "type", "bridge"])
+                .await?;
+            let mut bridges = parse_bridges(&out)?.into_iter();
+            match bridges.find(|b| b.info.name == tap.bridge) {
+                Some(bridge) => break (out, bridge),
+                None if is_managed_ifname(&tap.bridge)
+                    && tokio::time::Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+                None => return Err(no_bridge(&tap.bridge)),
+            }
         };
         if foreign_bridges(&out, self.tag.as_deref())?.contains(&tap.bridge) {
             return Err(DriverError::InvalidSpec(format!(
@@ -1366,6 +1374,13 @@ fn args(a: &[&str]) -> Vec<String> {
     a.iter().map(|s| s.to_string()).collect()
 }
 
+fn no_bridge(name: &str) -> DriverError {
+    if is_managed_ifname(name) {
+        return DriverError::BridgeNotReady(name.into());
+    }
+    DriverError::InvalidSpec(format!("bridge {name:?} not found on this node"))
+}
+
 pub(crate) async fn run(
     program: &'static str,
     args: &[impl AsRef<str>],
@@ -1487,6 +1502,15 @@ mod tests {
             qos: None,
             queues: 1,
             veth: None,
+        }
+    }
+
+    /// 우리가 만드는 브리지는 네트워크를 만든 직후 아직 없을 수 있다: 다시 해 볼 오류다. 사용자의 브리지가 없으면 설정이 틀린 것이다.
+    #[test]
+    fn a_managed_bridge_may_still_be_coming() {
+        assert!(no_bridge("oplv1000").is_transient());
+        for name in ["vmbr0", "oplvx", "oplv"] {
+            assert!(!no_bridge(name).is_transient(), "{name}");
         }
     }
 
