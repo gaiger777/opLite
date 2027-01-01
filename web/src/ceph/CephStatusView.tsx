@@ -27,6 +27,7 @@ import { CrushSection } from "@/ceph/crush";
 import { FsSection } from "@/ceph/fs";
 import { PoolActions } from "@/ceph/poolPolicy";
 import { ListPending } from "@/components/ListPending";
+import { useRows } from "@/components/Pager";
 import { UsageMeter } from "@/components/UsageMeter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -345,6 +346,7 @@ function Report({ report, admin }: { report: Status; admin: boolean }) {
   const { t } = useTranslation();
   const tone = healthTone(report.health.status);
   const hosts = osdHosts(report);
+  const { rows, pager } = useRows("ceph-hosts", hosts);
   const pgs = pgSummary(report.pgs);
   const recovery = recoveryProgress(report.recovery);
   const loss = nodeLoss(report);
@@ -519,7 +521,7 @@ function Report({ report, admin }: { report: Status; admin: boolean }) {
                 </TableCell>
               </TableRow>
             )}
-            {hosts.map((h) => (
+            {rows.map((h) => (
               <Fragment key={h.host}>
                 <TableRow>
                   <TableCell colSpan={admin ? 7 : 6} className="bg-muted/50 font-medium">
@@ -560,6 +562,7 @@ function Report({ report, admin }: { report: Status; admin: boolean }) {
             ))}
           </TableBody>
         </Table>
+        {pager}
       </section>
       <CrushSection admin={admin} />
       <section className="flex flex-col gap-2">

@@ -396,7 +396,6 @@ export function NetworksPage() {
                 ].join(" ")
           }
           searchLabel={t("networks.search")}
-          pageSize="fit"
           // SDN 네트워크 줄은 서브넷·사용 막대로 두 줄이다
           fit={FIT}
           empty={t("networks.empty")}

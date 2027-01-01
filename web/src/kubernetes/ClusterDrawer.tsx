@@ -259,6 +259,7 @@ export function ClusterDrawer({ cluster, onClose }: { cluster: K8sCluster; onClo
           <Section title={t("kubernetes.drawer.vms")}>
             <DataTable
               id="kubernetes-vms"
+              pageSize={10}
               label={t("kubernetes.drawer.vms")}
               rows={cluster.vms}
               columns={vmColumns}
@@ -272,6 +273,7 @@ export function ClusterDrawer({ cluster, onClose }: { cluster: K8sCluster; onClo
           <Section title={t("kubernetes.drawer.pvs")}>
             <DataTable
               id="kubernetes-pvs"
+              pageSize={10}
               label={t("kubernetes.drawer.pvs")}
               rows={cluster.pvs}
               columns={pvColumns}
@@ -285,6 +287,7 @@ export function ClusterDrawer({ cluster, onClose }: { cluster: K8sCluster; onClo
           <Section title={t("kubernetes.drawer.lbs")}>
             <DataTable
               id="kubernetes-lbs"
+              pageSize={10}
               label={t("kubernetes.drawer.lbs")}
               rows={cluster.lbs}
               columns={lbColumns}

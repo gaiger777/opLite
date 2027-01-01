@@ -311,7 +311,6 @@ export function MigrationsPage() {
             rowName={(row) => row.name}
             state={state}
             search={(row) => row.name}
-            pageSize="fit"
             fit={{ rowHeight: 52 }}
             empty={t("migrations.list.noneHere")}
           />

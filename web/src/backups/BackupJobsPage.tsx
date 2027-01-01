@@ -424,7 +424,6 @@ export function BackupJobsPage() {
         query={jobs}
         state={state}
         search={(job) => `${job.name} ${job.spec.store ?? job.spec.pool ?? ""}`}
-        pageSize="fit"
         fit={FIT}
         empty={t("backupJobs.empty")}
         emptyState={

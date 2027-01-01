@@ -6,6 +6,7 @@ import { useSearchParams } from "react-router";
 import { type NodeFailureSummary, useHaReadiness, useStepPreview } from "@/capacity/api";
 import { ComputedAt, FailureResult, Pending, ReadinessBand, SimError } from "@/capacity/parts";
 import { LEVEL_TONE, strandedCount } from "@/capacity/ReadinessChip";
+import { useRows } from "@/components/Pager";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import {
@@ -58,6 +59,7 @@ export function HaTab() {
       },
       { replace: true },
     );
+  const { rows, pager } = useRows("ha-readiness", report.data?.readiness?.nodes ?? []);
   if (!report.data) {
     return <Pending error={report.error} />;
   }
@@ -100,7 +102,7 @@ export function HaTab() {
                 </TableCell>
               </TableRow>
             )}
-            {readiness.nodes.map((n) => {
+            {rows.map((n) => {
               const expanded = open === n.name;
               const stranded = strandedCount(n);
               const over = [
@@ -177,6 +179,7 @@ export function HaTab() {
             })}
           </TableBody>
         </Table>
+        {pager}
         <p className="text-xs text-muted-foreground">{t("capacityPlan.ha.note")}</p>
       </section>
     </div>

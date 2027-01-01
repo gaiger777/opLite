@@ -390,7 +390,6 @@ export function AuditPage() {
         }
         labelledBy="audit-title"
         keys
-        pageSize="fit"
         fit={phone ? AUDIT_FIT_PHONE : AUDIT_FIT}
         phoneCard={(entry) => (
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">

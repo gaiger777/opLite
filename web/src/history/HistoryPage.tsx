@@ -377,7 +377,6 @@ export function HistoryPage() {
             empty={rows.length > 0 ? t("table.noMatch") : t("history.empty")}
             labelledBy="history-title"
             keys
-            pageSize="fit"
             fit={HISTORY_FIT}
             phoneCard={(entry) => (
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">

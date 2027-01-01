@@ -3,10 +3,9 @@ import { useTranslation } from "react-i18next";
 
 import { useList } from "@/api/live";
 import type { Vm } from "@/api/types";
-import { Pager, usePage } from "@/components/Pager";
 import { Button } from "@/components/ui/button";
 import { useConfigMenu } from "@/declarative/ConfigMenu";
-import { newestFirst, TASK_PAGE_SIZE, TaskTable } from "@/tasks/TaskTable";
+import { newestFirst, TaskTable } from "@/tasks/TaskTable";
 
 /**
  * VM 상세 "기록" 탭(틀 T5): 이 VM의 작업(새것부터)과, 설정이 언제 어떻게 바뀌었는지 보는 "변경 기록" 서랍(케밥의 것과 같다).
@@ -19,7 +18,6 @@ export function HistoryTab({ vm }: { vm: Vm }) {
     () => newestFirst((tasks.data ?? []).filter((task) => task.spec.target === vm.id)),
     [tasks.data, vm.id],
   );
-  const pager = usePage(mine, TASK_PAGE_SIZE);
   return (
     <div className="flex flex-col gap-2 pt-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -30,8 +28,7 @@ export function HistoryTab({ vm }: { vm: Vm }) {
           {t("vms.history.config")}
         </Button>
       </div>
-      <TaskTable tasks={pager.pageItems} labelledBy="vm-tasks" />
-      <Pager {...pager} pageSize={TASK_PAGE_SIZE} total={mine.length} />
+      <TaskTable tasks={mine} labelledBy="vm-tasks" />
       {config.host}
     </div>
   );

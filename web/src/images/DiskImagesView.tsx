@@ -233,7 +233,6 @@ export function DiskImagesView({
         query={volumes}
         state={state}
         search={(v) => `${v.name} ${v.spec.pool}`}
-        pageSize="fit"
         empty={t("imageLib.empty")}
         emptyState={
           <EmptyState

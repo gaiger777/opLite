@@ -11,6 +11,7 @@ import { api, call } from "@/api/client";
 import { SETTINGS_KEY } from "@/api/live";
 import type { Volume } from "@/api/types";
 import { CopyButton } from "@/components/CopyButton";
+import { useRows } from "@/components/Pager";
 import { Section } from "@/components/Section";
 import { Stamp } from "@/components/Stamp";
 import { StatusChip } from "@/components/StatusChip";
@@ -104,6 +105,8 @@ export function FilesTab({
     const image = containerImage(os);
     return image ? [[os, image] as const] : [];
   });
+
+  const { rows, pager } = useRows("patch-files", files);
 
   return (
     <div className="flex flex-col gap-6">
@@ -222,7 +225,7 @@ export function FilesTab({
               <TableCell className="max-sm:hidden">—</TableCell>
               <TableCell>{pick(undefined, "", t("patches.files.repositories"))}</TableCell>
             </TableRow>
-            {files.map((v) => (
+            {rows.map((v) => (
               <TableRow key={v.id}>
                 <TableCell className="font-medium break-all whitespace-normal">{v.name}</TableCell>
                 <TableCell className="text-right tabular-nums max-sm:hidden">
@@ -236,6 +239,7 @@ export function FilesTab({
             ))}
           </TableBody>
         </Table>
+        {pager}
         {files.length === 0 && (
           <p className="text-sm text-muted-foreground">{t("patches.files.none")}</p>
         )}

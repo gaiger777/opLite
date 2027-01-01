@@ -283,6 +283,7 @@ export function BalanceView({
               <Section key={g.name} title={title}>
                 <DataTable
                   id={`storage-balance-${g.name}`}
+                  pageSize={10}
                   label={title}
                   rows={g.places}
                   columns={placeColumns}
@@ -303,6 +304,7 @@ export function BalanceView({
           >
             <DataTable
               id="storage-balance-moves"
+              pageSize={10}
               label={t("storageBalance.moves")}
               rows={s.moves}
               columns={moveColumns}

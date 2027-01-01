@@ -300,7 +300,6 @@ export function HaChecksPage() {
           query={checks}
           state={state}
           search={(check) => check.name}
-          pageSize="fit"
           empty={t("haChecks.empty")}
         />
       )}

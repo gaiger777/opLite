@@ -174,7 +174,6 @@ export function RemotesManagePage() {
         query={remotes}
         state={state}
         search={(remote) => `${remote.name} ${remote.url}`}
-        pageSize="fit"
         empty={t("remotes.empty")}
         emptyState={
           <EmptyState

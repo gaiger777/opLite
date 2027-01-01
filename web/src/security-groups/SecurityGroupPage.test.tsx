@@ -442,3 +442,37 @@ it("checks a connection with the unsaved edits and says which rule decides", asy
     },
   });
 });
+
+it("keeps rule numbers across pages and opens the page of a new or wrong rule", async () => {
+  const rules = Array.from({ length: 12 }, (_, i) => ({
+    direction: "in" as const,
+    action: "accept" as const,
+    protocol: "tcp" as const,
+    ports: String(1000 + i),
+  }));
+  const long = securityGroup("ssh", rules, "SSH");
+  mockLists({ "security-group": [long] });
+  let called = false;
+  server.use(
+    http.patch(apiUrl(`/security-groups/${long.id}`), () => {
+      called = true;
+      return HttpResponse.json(long);
+    }),
+  );
+  open();
+  const user = userEvent.setup();
+  expect(await screen.findByLabelText("Ports of rule 10")).toHaveValue("1009");
+  expect(screen.queryByLabelText("Ports of rule 11")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Add a rule" }));
+  expect(screen.getByLabelText("Ports of rule 11")).toHaveValue("1010");
+  expect(screen.getByLabelText("Ports of rule 13")).toBeInTheDocument();
+  await user.clear(screen.getByLabelText("Ports of rule 11"));
+  await user.type(screen.getByLabelText("Ports of rule 11"), "70000");
+  await user.click(screen.getByRole("button", { name: "Previous" }));
+  expect(screen.queryByLabelText("Ports of rule 11")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(screen.getByLabelText("Ports of rule 11")).toHaveAttribute("aria-invalid", "true");
+  expect(called).toBe(false);
+  await user.click(screen.getByRole("button", { name: "Move rule 11 up" }));
+  expect(screen.getByLabelText("Ports of rule 10")).toHaveValue("70000");
+});

@@ -120,7 +120,6 @@ export function RemotePage() {
         query={vms}
         state={state}
         search={(vm) => vm.name}
-        pageSize="fit"
         empty={t("vms.empty")}
         columns={[
           {

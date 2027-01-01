@@ -155,7 +155,6 @@ export function HaGroupsPage() {
           query={groups}
           state={state}
           search={(group) => `${group.name} ${group.spec.nodes.map((n) => n.node).join(" ")}`}
-          pageSize="fit"
           empty={t("haGroups.empty")}
         />
       )}

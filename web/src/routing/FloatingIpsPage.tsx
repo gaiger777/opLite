@@ -219,7 +219,6 @@ export function FloatingIpsPage() {
         query={fips}
         state={state}
         search={(f) => `${f.spec.address ?? ""} ${f.name} ${f.spec.network} ${f.vm_name ?? ""}`}
-        pageSize="fit"
         empty={t("fip.empty.title")}
         emptyState={
           <EmptyState

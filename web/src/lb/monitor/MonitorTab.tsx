@@ -7,6 +7,7 @@ import { CHART_HEIGHT, ChartSkeleton, MetricChart } from "@/charts/MetricChart";
 import { formatValue, type Range } from "@/charts/metrics";
 import { RangePicker } from "@/charts/RangePicker";
 import type { ChartLine } from "@/charts/TimeChart";
+import { useRows } from "@/components/Pager";
 import { Section } from "@/components/Section";
 import {
   Table,
@@ -226,6 +227,7 @@ function ScaleCharts({
 function MemberTraffic({ members, requests }: { members: LbMemberTraffic[]; requests: boolean }) {
   const { t } = useTranslation();
   const share = shares(members);
+  const { rows, start, pager } = useRows("lb-member-traffic", members);
   return (
     <Section level={3} title={t("lbMonitor.members")}>
       {members.length === 0 ? (
@@ -246,7 +248,7 @@ function MemberTraffic({ members, requests }: { members: LbMemberTraffic[]; requ
             </TableRow>
           </TableHeader>
           <TableBody>
-            {members.map((m, i) => (
+            {rows.map((m, i) => (
               <TableRow key={i} className="tabular-nums">
                 <TableCell className="font-mono text-xs">
                   {m.listener}
@@ -275,10 +277,10 @@ function MemberTraffic({ members, requests }: { members: LbMemberTraffic[]; requ
                     <span aria-hidden className="h-1.5 w-16 overflow-hidden rounded-full bg-muted">
                       <span
                         className="block h-full bg-primary"
-                        style={{ width: `${share[i]! * 100}%` }}
+                        style={{ width: `${share[start + i]! * 100}%` }}
                       />
                     </span>
-                    {Math.round(share[i]! * 100)}%
+                    {Math.round(share[start + i]! * 100)}%
                   </span>
                 </TableCell>
                 <TableCell>{+m.new.toFixed(1)}</TableCell>
@@ -290,6 +292,7 @@ function MemberTraffic({ members, requests }: { members: LbMemberTraffic[]; requ
           </TableBody>
         </Table>
       )}
+      {pager}
     </Section>
   );
 }

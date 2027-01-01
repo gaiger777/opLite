@@ -169,7 +169,6 @@ export function BucketsPage() {
           query={buckets}
           state={state}
           search={(b) => b.name}
-          pageSize="fit"
           empty={t("buckets.empty")}
           emptyState={
             <EmptyState

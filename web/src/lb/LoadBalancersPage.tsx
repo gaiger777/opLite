@@ -322,7 +322,6 @@ export function LoadBalancersPage() {
         }}
         state={state}
         search={(l) => `${l.name} ${l.spec.vip ?? ""} ${l.spec.network}`}
-        pageSize="fit"
         fit={FIT}
         empty={t("lb.empty.title")}
         emptyState={

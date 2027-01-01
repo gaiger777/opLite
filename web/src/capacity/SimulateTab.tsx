@@ -25,6 +25,7 @@ import {
 } from "@/capacity/parts";
 import { InlineField } from "@/components/InlineField";
 import { CopyButton } from "@/components/CopyButton";
+import { useRows } from "@/components/Pager";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -246,6 +247,7 @@ function StepFields({
 /** 단계 하나의 결과(자세히 — 표·목록) */
 export function StepResult({ result }: { result: SimStepResult }) {
   const { t } = useTranslation();
+  const moved = useRows("sim-moved", "drain" in result ? result.drain.moved : []);
   if ("fail" in result) {
     return <FailureResult failure={result.fail} />;
   }
@@ -324,7 +326,7 @@ export function StepResult({ result }: { result: SimStepResult }) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {r.moved.map((m) => (
+            {moved.rows.map((m) => (
               <TableRow key={m.vm}>
                 <TableCell className="font-medium">{m.vm_name}</TableCell>
                 <TableCell>{m.to_name}</TableCell>
@@ -337,6 +339,7 @@ export function StepResult({ result }: { result: SimStepResult }) {
           <p className="text-muted-foreground">{t("capacityPlan.result.nothingToMove")}</p>
         )
       )}
+      {moved.pager}
       <HiddenVms count={r.hidden_vms} className="text-muted-foreground" />
       {blocked.length > 0 && (
         <div className="flex flex-col gap-1">

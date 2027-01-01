@@ -225,7 +225,6 @@ export function IsoView({ header }: { header(actions: React.ReactNode): React.Re
         query={volumes}
         state={state}
         search={(iso) => `${iso.name} ${iso.spec.pool}`}
-        pageSize="fit"
         empty={t("isos.empty")}
         emptyState={
           <EmptyState

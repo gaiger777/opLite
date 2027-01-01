@@ -166,7 +166,6 @@ export function PlansPage() {
         query={plans}
         state={state}
         search={(p) => `${p.name} ${p.spec.source}`}
-        pageSize="fit"
         empty={t("dr.plans.empty")}
         emptyState={
           <EmptyState

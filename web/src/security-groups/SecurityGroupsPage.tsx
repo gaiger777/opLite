@@ -176,7 +176,6 @@ export function SecurityGroupsPage() {
         query={groups}
         state={state}
         search={(group) => `${group.name} ${group.spec.description ?? ""}`}
-        pageSize="fit"
         keys
         empty={t("securityGroups.empty")}
         emptyState={

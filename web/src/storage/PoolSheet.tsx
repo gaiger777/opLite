@@ -372,6 +372,7 @@ function PoolDisks({ pool }: { pool: StoragePool }) {
     <div className="pt-2">
       <DataTable
         id="pool-volumes"
+        pageSize={10}
         label={t("pools.disksOf", { name: pool.name })}
         rows={rows}
         columns={columns}

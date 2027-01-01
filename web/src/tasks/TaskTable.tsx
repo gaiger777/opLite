@@ -18,9 +18,6 @@ import { requesterName, useTaskHref } from "@/tasks/taskLink";
 import { type Named, type TargetLookup, taskTarget } from "@/tasks/target";
 import { describeDetail, describeProgress, describeTask } from "@/tasks/tasks";
 
-/** 한 페이지에 보일 Task 수. API에 페이지 나누기가 없어 모두 받아 화면에서 나눈다. */
-export const TASK_PAGE_SIZE = 50;
-
 /** Task 상태의 색. 도는 Task는 점이 깜박인다. */
 export const TASK_TONE: Record<Task["status"]["state"], StatusTone> = {
   pending: "neutral",

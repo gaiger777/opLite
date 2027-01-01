@@ -504,6 +504,7 @@ function Detail({ s }: { s: FlowSuggestion }) {
       <Section title={t("flows.suggestion.rulesTitle", { count: rules.length })}>
         <DataTable
           id="suggestion-rules"
+          pageSize={10}
           label={t("flows.suggestion.rulesTitle", { count: rules.length })}
           rows={rules}
           columns={ruleColumns}
@@ -534,6 +535,7 @@ function Detail({ s }: { s: FlowSuggestion }) {
         <Section title={t("flows.suggestion.fixesTitle", { count: fixes.length })}>
           <DataTable
             id="suggestion-fixes"
+            pageSize={10}
             label={t("flows.suggestion.fixesTitle", { count: fixes.length })}
             rows={fixes}
             columns={fixColumns}

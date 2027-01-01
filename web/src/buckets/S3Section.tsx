@@ -222,6 +222,7 @@ function Status({ view, admin }: { view: S3View; admin: boolean }) {
       )}
       <DataTable
         id="s3-gateways"
+        pageSize={10}
         label={t("buckets.s3.gateways")}
         rows={gateways}
         columns={columns}

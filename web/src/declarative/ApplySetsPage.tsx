@@ -207,7 +207,6 @@ export function ApplySetsPage() {
           rowHref={href}
           state={state}
           search={(set) => `${set.name} ${set.spec.description ?? ""}`}
-          pageSize="fit"
           empty={t("declarative.sets.empty")}
         />
       )}

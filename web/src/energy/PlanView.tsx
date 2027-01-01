@@ -3,6 +3,7 @@
 import { useTranslation } from "react-i18next";
 
 import type { components } from "@/api/schema";
+import { useRows } from "@/components/Pager";
 import { StatusChip } from "@/components/StatusChip";
 import {
   Table,
@@ -60,6 +61,7 @@ export function PlanView({
   const { t } = useTranslation();
   const name = (id: string) => names.get(id) ?? id;
   const skipped = plan.skipped ?? [];
+  const { rows, pager } = useRows("dpm-skipped", skipped);
   const wake = plan.wake ?? [];
   return (
     <div className="flex min-w-0 flex-col gap-3 text-sm">
@@ -98,7 +100,7 @@ export function PlanView({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {skipped.map((s) => (
+              {rows.map((s) => (
                 <TableRow key={s.node} data-skip={s.code}>
                   <TableCell className="font-medium whitespace-nowrap">{name(s.node)}</TableCell>
                   <TableCell className="whitespace-normal">
@@ -113,6 +115,7 @@ export function PlanView({
           </Table>
         </div>
       )}
+      {pager}
     </div>
   );
 }

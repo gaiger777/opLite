@@ -250,7 +250,6 @@ export function ActivityPage() {
             ))}
           </ToggleGroup>
         }
-        pageSize="fit"
         peek={(row) => <ActivityDetail row={row} tasks={taskById} names={names} />}
         dock
         keys

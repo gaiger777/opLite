@@ -11,6 +11,7 @@ import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import { usePermissions } from "@/auth/usePermissions";
 import { ListPending } from "@/components/ListPending";
+import { useRows } from "@/components/Pager";
 import { Section } from "@/components/Section";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
@@ -39,6 +40,7 @@ export function PowerTab() {
   const dpm = useDpm();
   const [applying, setApplying] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { rows, pager } = useRows("power-nodes", dpm.data?.nodes ?? []);
   if (!dpm.data) return <ListPending error={dpm.error} />;
   const d = dpm.data;
   const board = d.board;
@@ -157,7 +159,7 @@ export function PowerTab() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {d.nodes.map((n) => (
+                {rows.map((n) => (
                   <TableRow key={n.node} data-node-phase={n.phase}>
                     <TableCell className="font-medium whitespace-nowrap">
                       <Link
@@ -202,6 +204,7 @@ export function PowerTab() {
             </Table>
           </div>
         )}
+        {pager}
       </Section>
       <Section title={t("energy.tab.actions")} card>
         {actions.length === 0 ? (

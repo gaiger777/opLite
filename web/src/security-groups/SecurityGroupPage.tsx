@@ -12,6 +12,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
 import { InfoButton } from "@/components/InfoButton";
 import { ListPending } from "@/components/ListPending";
+import { useRows } from "@/components/Pager";
 import { ResourceHeader } from "@/components/ResourceHeader";
 import { TerraformChip, useConfigMenu } from "@/declarative/ConfigMenu";
 import { useVisit } from "@/components/PinButton";
@@ -94,6 +95,13 @@ function RulesEditor({ group, groupNames }: { group: SecurityGroup; groupNames: 
   // 읽은 revision. 그 사이 다른 사람이 바꿨으면 저장이 실패한다(If-Match).
   const [revision, setRevision] = useState(group.revision);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const paged = useRows("security-group-rules", rows);
+  /** 오류를 달고, 규칙에 단 것이면 첫 규칙이 있는 페이지로 간다 */
+  const showErrors = (found: Record<string, string>) => {
+    setErrors(found);
+    const at = Object.keys(found).flatMap((key) => /^rules\.(\d+)\./.exec(key)?.[1] ?? []);
+    if (at.length > 0) paged.show(Math.min(...at.map(Number)));
+  };
   const [failure, setFailure] = useState<{ message: string; conflict: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   // 규칙 맞은 수(계획 89-5 끝점 — 관측된 NIC에서만 센다). 시간 칸으로 잘라 화면을 다시 그려도 같은 질의다.
@@ -115,7 +123,7 @@ function RulesEditor({ group, groupNames }: { group: SecurityGroup; groupNames: 
   /** 저장 전 돌려 보기(89-7 `POST /security-groups/-simulate`): 이 바뀜으로 지난 7일 흐름 중 무엇이 막히나 */
   async function simulate() {
     const found = validateRules(rows);
-    setErrors(found);
+    showErrors(found);
     if (Object.keys(found).length > 0) {
       return;
     }
@@ -159,7 +167,7 @@ function RulesEditor({ group, groupNames }: { group: SecurityGroup; groupNames: 
     if (description.length > MAX_DESCRIPTION) {
       found.description = "securityGroups.errors.description";
     }
-    setErrors(found);
+    showErrors(found);
     if (Object.keys(found).length > 0) {
       return;
     }
@@ -318,7 +326,8 @@ function RulesEditor({ group, groupNames }: { group: SecurityGroup; groupNames: 
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {rows.map((row, i) => {
+                {paged.rows.map((row, at) => {
+                  const i = paged.start + at;
                   const portsError = errors[`rules.${i}.ports`];
                   const remoteError = errors[`rules.${i}.remote`];
                   return (
@@ -466,7 +475,10 @@ function RulesEditor({ group, groupNames }: { group: SecurityGroup; groupNames: 
                             size="icon-sm"
                             aria-label={t("securityGroups.moveUp", n(i))}
                             disabled={i === 0}
-                            onClick={() => changeRows(moveRule(rows, i, -1))}
+                            onClick={() => {
+                              changeRows(moveRule(rows, i, -1));
+                              paged.show(i - 1);
+                            }}
                           >
                             <ArrowUp />
                           </Button>
@@ -476,7 +488,10 @@ function RulesEditor({ group, groupNames }: { group: SecurityGroup; groupNames: 
                             size="icon-sm"
                             aria-label={t("securityGroups.moveDown", n(i))}
                             disabled={i === rows.length - 1}
-                            onClick={() => changeRows(moveRule(rows, i, 1))}
+                            onClick={() => {
+                              changeRows(moveRule(rows, i, 1));
+                              paged.show(i + 1);
+                            }}
                           >
                             <ArrowDown />
                           </Button>
@@ -497,13 +512,17 @@ function RulesEditor({ group, groupNames }: { group: SecurityGroup; groupNames: 
               </TableBody>
             </Table>
           )}
+          {paged.pager}
           {write && rows.length > 0 && rows.length < MAX_RULES && (
             <div>
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => changeRows([...rows, emptyRule()])}
+                onClick={() => {
+                  changeRows([...rows, emptyRule()]);
+                  paged.show(rows.length);
+                }}
               >
                 <Plus />
                 {t("securityGroups.addRule")}

@@ -225,6 +225,7 @@ export function ProofSheet({
             <TabsContent value="vms">
               <DataTable
                 id="recovery-proof-vms"
+                pageSize={10}
                 label={t("recoveryProofs.vms")}
                 rows={coverage.data?.vms ?? []}
                 columns={vmColumns}
@@ -242,6 +243,7 @@ export function ProofSheet({
               </code>
               <DataTable
                 id="recovery-proof-reports"
+                pageSize={10}
                 label={t("recoveryProofs.report.tab")}
                 rows={reports.data ?? []}
                 columns={reportColumns}

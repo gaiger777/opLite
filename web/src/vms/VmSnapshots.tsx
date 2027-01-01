@@ -1,5 +1,5 @@
 import { Camera } from "lucide-react";
-import { lazy, type RefObject, Suspense, useId, useRef, useState } from "react";
+import { lazy, type RefObject, Suspense, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -10,6 +10,7 @@ import { useVmCan } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ConsistencyBadge } from "@/components/ConsistencyBadge";
 import { ListPending } from "@/components/ListPending";
+import { useRows } from "@/components/Pager";
 import { ReasonButton, ReasonList } from "@/components/Reason";
 import { TableMessage } from "@/components/TableMessage";
 import { Badge } from "@/components/ui/badge";
@@ -54,6 +55,13 @@ export function VmSnapshots({ vm }: { vm: Vm }) {
   const mine = (snapshots.data ?? []).filter((s) => s.spec.vm === vm.id);
   const rows = snapshotTree(mine);
   const names = new Map(mine.map((s) => [s.id, s.spec.name]));
+  const paged = useRows("vm-snapshots", rows);
+  // 나무는 오래된 것부터라 방금 만든 것이 마지막 페이지에 있다. "현재" 스냅샷이 있는 페이지를 보인다.
+  const current = rows.findIndex(({ snapshot }) => snapshot.id === vm.status.snapshot);
+  useEffect(() => {
+    if (current >= 0) paged.show(current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current]);
   // 서버는 시작·정지 중인 VM의 스냅샷 작업을 받지 않는다(vm_busy).
   const busy = isBusy(vm);
   // 스냅샷이 없는 풀(공유 LVM)이나 풀 종류가 담지 못하는 형식의 디스크가 있거나 방식이 섞이면 만들 수
@@ -189,7 +197,7 @@ export function VmSnapshots({ vm }: { vm: Vm }) {
           {rows.length === 0 && (
             <TableMessage colSpan={columns} query={snapshots} empty={t("snapshots.empty")} />
           )}
-          {rows.map(({ snapshot, depth }) => {
+          {paged.rows.map(({ snapshot, depth }) => {
             const ready = snapshot.status.phase === "ready";
             const { name } = snapshot.spec;
             const parent = depth > 0 ? names.get(snapshot.spec.parent ?? "") : undefined;
@@ -297,6 +305,7 @@ export function VmSnapshots({ vm }: { vm: Vm }) {
           })}
         </TableBody>
       </Table>
+      {paged.pager}
       <ConfirmDialog
         open={confirmOpen && confirm?.action === "revert"}
         onOpenChange={setConfirmOpen}

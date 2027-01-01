@@ -683,3 +683,16 @@ it("explains an empty picker when there is no VM to back up", async () => {
     "status",
   );
 });
+
+it("goes to the page of the parent backup", async () => {
+  const full = backup("web-full", web, 1);
+  const between = Array.from({ length: 60 }, (_, i) => backup(`mid-${i}`, web, i + 2));
+  const inc = backup("web-inc", web, 99, { status: { parent: full.id } });
+  mockLists({ vm: [web], backup: [full, ...between, inc] });
+  renderPage(<BackupsPage />);
+  const table = await screen.findByRole("table", { name: "Backups" });
+  const row = (await within(table).findByText("web-inc")).closest("tr")!;
+  expect(within(table).queryByRole("cell", { name: "web-full" })).not.toBeInTheDocument();
+  await userEvent.click(within(row).getByRole("link", { name: "web-full" }));
+  expect(document.getElementById(`backup-${full.id}`)).toBeInTheDocument();
+});

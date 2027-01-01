@@ -156,7 +156,6 @@ export function GroupsPage() {
         query={groups}
         state={groupState}
         search={(g) => `${g.name} ${g.spec.description ?? ""}`}
-        pageSize="fit"
         empty={t("groupEditor.empty")}
         emptyState={
           <EmptyState

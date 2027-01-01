@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 import { call, useApi } from "@/api/client";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useRows } from "@/components/Pager";
 import { useOpener } from "@/components/RowActions";
 import { Section } from "@/components/Section";
 import { Stamp } from "@/components/Stamp";
@@ -128,6 +129,7 @@ function AutoscaleState({ lb }: { lb: LoadBalancer }) {
     ...(memory_percent === undefined ? [] : [t("lbAutoscale.memoryAt", { n: memory_percent })]),
   ].join(t("lbAutoscale.or"));
   const at = (secs: number) => new Date(secs * 1000);
+  const { rows, pager } = useRows("autoscale-clones", clones);
   return (
     <div className="flex flex-col gap-4">
       <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
@@ -185,7 +187,7 @@ function AutoscaleState({ lb }: { lb: LoadBalancer }) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {clones.map((c) => (
+            {rows.map((c) => (
               <TableRow key={c.name}>
                 <TableCell>
                   {c.vm ? (
@@ -214,6 +216,7 @@ function AutoscaleState({ lb }: { lb: LoadBalancer }) {
           </TableBody>
         </Table>
       )}
+      {pager}
       {events.length > 0 && (
         <Section level={3} title={t("lbAutoscale.events")}>
           <ul className="flex flex-col gap-1 text-sm">

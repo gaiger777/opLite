@@ -229,7 +229,6 @@ export function CatalogView({ header }: { header(actions: React.ReactNode): Reac
             test: (entry, value) => entry.arch === value,
           },
         ]}
-        pageSize="fit"
         fit={FIT}
         empty={t("images.empty")}
         emptyState={

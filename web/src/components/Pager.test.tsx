@@ -1,7 +1,7 @@
 import { act, render, renderHook, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-import { Pager, usePage } from "@/components/Pager";
+import { Pager, usePage, useRows } from "@/components/Pager";
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
 
@@ -74,4 +74,35 @@ it("draws nothing without items", () => {
   render(<Paged total={0} />);
   expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
+});
+
+function Small({ total }: { total: number }) {
+  const { rows, start, show, pager } = useRows("small", range(total));
+  return (
+    <>
+      <p>
+        rows {rows[0]}–{rows.at(-1)} from {start}
+      </p>
+      <button onClick={() => show(24)}>show 25</button>
+      {pager}
+    </>
+  );
+}
+
+it("pages a small table like the shared one and remembers the rows per page", async () => {
+  const { unmount } = render(<Small total={10} />);
+  // 짧은 표에는 아무것도 없다
+  expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+  unmount();
+  const first = render(<Small total={30} />);
+  expect(screen.getByText("rows 1–10 from 0")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "show 25" }));
+  expect(screen.getByText("rows 21–30 from 20")).toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Rows per page" }), "50");
+  expect(screen.getByText("rows 1–30 from 0")).toBeInTheDocument();
+  // 한 쪽에 다 보여도 다시 고를 수 있다
+  expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+  first.unmount();
+  render(<Small total={30} />);
+  expect(screen.getByText("rows 1–30 from 0")).toBeInTheDocument();
 });

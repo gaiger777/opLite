@@ -239,3 +239,36 @@ it("counts VMs the caller cannot see without naming them (review 1)", async () =
   ).toBeVisible();
   expect(screen.queryByText("No HA VMs to move from here.")).not.toBeInTheDocument();
 });
+
+it("lists the VMs that cannot start before the ones that move", async () => {
+  const uid = (n: number) => `01900000-0000-7000-8000-${String(n).padStart(12, "0")}`;
+  renderPage(
+    <FailureResult
+      failure={{
+        failed: ["node-b"],
+        moves: Array.from({ length: 12 }, (_, i) => ({
+          vm: uid(i),
+          vm_name: `moves-${i}`,
+          from: uid(91),
+          from_name: "node-b",
+          to: uid(90),
+          to_name: "node-a",
+        })),
+        stranded: [
+          {
+            vm: uid(50),
+            vm_name: "stuck",
+            from: uid(91),
+            from_name: "node-b",
+            reason: "no node has enough free memory",
+          },
+        ],
+        not_ha: [],
+        nodes_after: [],
+      }}
+    />,
+  );
+  const rows = within(await screen.findByRole("table")).getAllByRole("row");
+  expect(rows).toHaveLength(11);
+  expect(rows[1]).toHaveTextContent("stuck");
+});

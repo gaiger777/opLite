@@ -391,6 +391,68 @@ it("splits a long list into pages and keeps selections from other pages", async 
   expect(screen.getByText("bulk:vm-0,vm-3,vm-4,vm-5")).toBeInTheDocument();
 });
 
+it("pages long lists without being asked, except grouped ones", async () => {
+  const many: Row[] = Array.from({ length: 200 }, (_, i) => ({
+    id: String(i),
+    name: `vm-${i}`,
+    size: i,
+    kind: "a",
+  }));
+  const table = (groups: boolean) => (
+    <DataTable
+      id="plain"
+      label="Plain"
+      rows={many}
+      columns={COLUMNS}
+      rowId={(r) => r.id}
+      empty="-"
+      rowGroups={groups ? { of: (r) => r.kind, order: ["a"], label: (key) => key } : undefined}
+    />
+  );
+  const { unmount } = renderPage(table(false));
+  expect(within(await screen.findByRole("table")).getAllByRole("row").length).toBeLessThan(40);
+  expect(screen.getByRole("navigation", { name: "Pages" })).toHaveTextContent("of 200");
+  unmount();
+  renderPage(table(true));
+  expect(within(await screen.findByRole("table")).getAllByRole("row").length).toBeGreaterThan(200);
+  expect(screen.queryByRole("navigation", { name: "Pages" })).not.toBeInTheDocument();
+});
+
+it("goes to the page of the row another row links to", async () => {
+  const many: Row[] = Array.from({ length: 30 }, (_, i) => ({
+    id: String(i),
+    name: `vm-${i}`,
+    size: i,
+    kind: "a",
+  }));
+  function Linked() {
+    const [reveal, setReveal] = useState<{ id: string }>();
+    return (
+      <>
+        <button onClick={() => setReveal({ id: "25" })}>parent</button>
+        <DataTable
+          id="linked"
+          rows={many}
+          columns={COLUMNS}
+          rowId={(r) => r.id}
+          empty="-"
+          pageSize={10}
+          reveal={reveal}
+        />
+      </>
+    );
+  }
+  renderPage(<Linked />);
+  expect(await screen.findByText("vm-0")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "parent" }));
+  expect(screen.getByText("vm-25")).toBeInTheDocument();
+  // 다른 쪽으로 갔다가 같은 링크를 다시 눌러도 간다
+  await userEvent.click(screen.getByRole("button", { name: "Previous" }));
+  expect(screen.queryByText("vm-25")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "parent" }));
+  expect(screen.getByText("vm-25")).toBeInTheDocument();
+});
+
 describe("plan 85 list rules", () => {
   const many = (n: number): Row[] =>
     Array.from({ length: n }, (_, i) => ({

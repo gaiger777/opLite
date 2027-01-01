@@ -11,6 +11,7 @@ import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
+import { useRows } from "@/components/Pager";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -95,13 +96,15 @@ export function MigrationPage() {
   const [busy, setBusy] = useState(false);
   const [preflight, setPreflight] = useState<PreflightVm[] | null>(null);
 
+  const rows = [...(items.data ?? [])].sort((a, b) =>
+    a.spec.target_name.localeCompare(b.spec.target_name),
+  );
+  const paged = useRows("vmware-migration-vms", rows);
+
   if (!migration) {
     return <ListPending error={migrationQuery.error} />;
   }
   const write = perms.has("vm.create");
-  const rows = [...(items.data ?? [])].sort((a, b) =>
-    a.spec.target_name.localeCompare(b.spec.target_name),
-  );
   const chosen = rows.filter((i) => selected.includes(i.id));
   const opened = rows.find((i) => i.id === open);
   const phase = migration.status.phase;
@@ -322,8 +325,13 @@ export function MigrationPage() {
                 <TableHead className="w-8">
                   <Checkbox
                     aria-label={t("vmware.migration.selectAll")}
-                    checked={rows.length > 0 && selected.length === rows.length}
-                    onCheckedChange={(c) => setSelected(c === true ? rows.map((r) => r.id) : [])}
+                    checked={rows.length > 0 && paged.rows.every((r) => selected.includes(r.id))}
+                    onCheckedChange={(c) => {
+                      // 공용 표처럼 지금 페이지의 VM이다.
+                      const shown = paged.rows.map((r) => r.id);
+                      const others = selected.filter((id) => !shown.includes(id));
+                      setSelected(c === true ? [...others, ...shown] : others);
+                    }}
                   />
                 </TableHead>
               )}
@@ -349,7 +357,7 @@ export function MigrationPage() {
                 </TableCell>
               </TableRow>
             ) : (
-              rows.map((item) => {
+              paged.rows.map((item) => {
                 const progress = copyProgress(item);
                 const delta = lastDelta(item);
                 const target = item.status.target_vm
@@ -444,6 +452,7 @@ export function MigrationPage() {
           </TableBody>
         </Table>
       </div>
+      {paged.pager}
       {opened && (
         <VmDrawer item={opened} actions={actionsFor(opened)} onClose={() => setOpen(null)} />
       )}

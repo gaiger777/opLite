@@ -561,7 +561,6 @@ export function PatchesPage() {
                 query={nodeList}
                 state={nodesTable}
                 search={(n) => n.name}
-                pageSize="fit"
                 empty={t("patches.hostsEmpty")}
               />
             </TabsContent>
@@ -576,7 +575,6 @@ export function PatchesPage() {
                 query={vmList}
                 state={vmsTable}
                 search={(vm) => vm.name}
-                pageSize="fit"
                 bulk={
                   mine.length > 0
                     ? (picked, clear) => (

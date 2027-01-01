@@ -215,7 +215,6 @@ export function TokensPage() {
         query={tokens}
         state={state}
         search={(token) => `${token.name} ${admin ? owner(token) : ""}`}
-        pageSize="fit"
         defaultSort={{ id: "created", desc: true }}
         empty={t("tokens.empty")}
         emptyState={

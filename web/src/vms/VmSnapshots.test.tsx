@@ -618,3 +618,22 @@ it("takes a snapshot with the time as its name in one Enter from outside the tab
   expect(body).toEqual({ name, description: "", memory: true });
   expect(name).toMatch(/^\d{8}-\d{4}$/);
 });
+
+it("opens the page of the current snapshot, the newest at the end of a long list", async () => {
+  const many = Array.from({ length: 25 }, (_, i) =>
+    snapshot(`s${String(i).padStart(2, "0")}`, web, i + 1),
+  );
+  const at = { ...web, status: { ...web.status, snapshot: many.at(-1)!.id } };
+  mockLists({
+    vm: [at],
+    node: [NODE],
+    volume: [volume("web-root", "local")],
+    snapshot: many,
+  });
+  open(at);
+  const table = await screen.findByRole("table", { name: "Snapshots" });
+  expect(await within(table).findByText("s24")).toBeInTheDocument();
+  expect(within(table).queryByText("s00")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Previous" }));
+  expect(within(table).getByText("s10")).toBeInTheDocument();
+});

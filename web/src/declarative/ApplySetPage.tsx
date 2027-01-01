@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileDown, History, Pencil, Undo2 } from "lucide-react";
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, type ReactNode, Suspense, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
@@ -10,6 +10,7 @@ import { useList } from "@/api/live";
 import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ListPending } from "@/components/ListPending";
+import { useRows } from "@/components/Pager";
 import { ReasonButton, ReasonList, ReasonMenuItem } from "@/components/Reason";
 import { ResourceHeader } from "@/components/ResourceHeader";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
@@ -318,6 +319,25 @@ function Applies({ setId }: { setId: string }) {
   );
 }
 
+/** `useRows`를 그 자리에서(행이 읽기를 기다리는 이른 반환 뒤에 정해져 훅을 바로 쓸 수 없다) */
+function PagedRows<T>({
+  id,
+  items,
+  children,
+}: {
+  id: string;
+  items: readonly T[];
+  children(rows: readonly T[]): ReactNode;
+}) {
+  const { rows, pager } = useRows(id, items);
+  return (
+    <>
+      {children(rows)}
+      {pager}
+    </>
+  );
+}
+
 /**
  * 코드로 관리(YAML) 묶음 하나(계획 73 §12.5·§13, 계획 77-7 — 진단 §3.5): 무엇을 관리하나·마지막 적용(결과), 파일과 다르면
  * 두 길(파일 값으로 복원 — 저장한 파일 값을 다시 적용 / 지금 값을 파일 값으로 삼기 — `adopt`), 관리하는 리소스(링크·상태·고르기),
@@ -525,64 +545,70 @@ export function ApplySetPage() {
         <h2 id="set-resources" className="text-base font-medium">
           {t("declarative.set.resources")}
         </h2>
-        <div className="overflow-x-auto">
-          <Table aria-label={t("declarative.set.objectsOf", { name: s.name })}>
-            <TableHeader>
-              <TableRow>
-                {adoptable && (
-                  <TableHead>
-                    <span className="sr-only">{t("declarative.set.choose")}</span>
-                  </TableHead>
-                )}
-                <TableHead>{t("history.kind")}</TableHead>
-                <TableHead>{t("common.name")}</TableHead>
-                <TableHead>{t("common.state")}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((row) => {
-                const state = rowState(row, checked);
-                const now = renamedTo(row, liveOf(row as AppliedObject, live, row.item?.name));
-                const href =
-                  state === "missing" ? undefined : kindHref(row.kind, row.id, now ?? row.name);
-                return (
-                  <TableRow key={row.id}>
+        <PagedRows id="apply-set-objects" items={rows}>
+          {(shown) => (
+            <div className="overflow-x-auto">
+              <Table aria-label={t("declarative.set.objectsOf", { name: s.name })}>
+                <TableHeader>
+                  <TableRow>
                     {adoptable && (
-                      <TableCell>
-                        {candidates.includes(row) && (
-                          <Checkbox
-                            aria-label={t("declarative.set.chooseNamed", { name: row.name })}
-                            checked={chosen.has(row.id)}
-                            onCheckedChange={(v) => pick(row.id, v === true)}
-                          />
-                        )}
-                      </TableCell>
+                      <TableHead>
+                        <span className="sr-only">{t("declarative.set.choose")}</span>
+                      </TableHead>
                     )}
-                    <TableCell className="text-muted-foreground">{kindName(row.kind, t)}</TableCell>
-                    <TableCell className="font-medium break-all">
-                      {href ? (
-                        <Link to={href} className="underline-offset-4 hover:underline">
-                          {row.name}
-                        </Link>
-                      ) : (
-                        row.name
-                      )}
-                      {now !== undefined && <Renamed from={row.name} to={now} />}
-                    </TableCell>
-                    <TableCell>
-                      <StatusChip
-                        tone={TONE[state]}
-                        hint={state !== "same" && stateHint(`apply.${state}`)}
-                      >
-                        {t(`declarative.state.${state}`)}
-                      </StatusChip>
-                    </TableCell>
+                    <TableHead>{t("history.kind")}</TableHead>
+                    <TableHead>{t("common.name")}</TableHead>
+                    <TableHead>{t("common.state")}</TableHead>
                   </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </div>
+                </TableHeader>
+                <TableBody>
+                  {shown.map((row) => {
+                    const state = rowState(row, checked);
+                    const now = renamedTo(row, liveOf(row as AppliedObject, live, row.item?.name));
+                    const href =
+                      state === "missing" ? undefined : kindHref(row.kind, row.id, now ?? row.name);
+                    return (
+                      <TableRow key={row.id}>
+                        {adoptable && (
+                          <TableCell>
+                            {candidates.includes(row) && (
+                              <Checkbox
+                                aria-label={t("declarative.set.chooseNamed", { name: row.name })}
+                                checked={chosen.has(row.id)}
+                                onCheckedChange={(v) => pick(row.id, v === true)}
+                              />
+                            )}
+                          </TableCell>
+                        )}
+                        <TableCell className="text-muted-foreground">
+                          {kindName(row.kind, t)}
+                        </TableCell>
+                        <TableCell className="font-medium break-all">
+                          {href ? (
+                            <Link to={href} className="underline-offset-4 hover:underline">
+                              {row.name}
+                            </Link>
+                          ) : (
+                            row.name
+                          )}
+                          {now !== undefined && <Renamed from={row.name} to={now} />}
+                        </TableCell>
+                        <TableCell>
+                          <StatusChip
+                            tone={TONE[state]}
+                            hint={state !== "same" && stateHint(`apply.${state}`)}
+                          >
+                            {t(`declarative.state.${state}`)}
+                          </StatusChip>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </PagedRows>
       </section>
       <section
         id="compare"

@@ -311,6 +311,7 @@ export function PlacementPage() {
           <Section title={t("placement.nodes")}>
             <DataTable
               id="placement-nodes"
+              pageSize={10}
               label={t("placement.nodes")}
               rows={s.nodes}
               columns={nodeColumns}
@@ -325,6 +326,7 @@ export function PlacementPage() {
           <Section title={t(auto ? "placement.applied" : "placement.recommendations")}>
             <DataTable
               id="placement-moves"
+              pageSize={10}
               label={t(auto ? "placement.applied" : "placement.recommendations")}
               rows={moves}
               columns={moveColumns}

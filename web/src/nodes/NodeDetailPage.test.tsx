@@ -394,6 +394,26 @@ describe("moving the node's VMs to another node at once (plan 148)", () => {
     expect(within(row).queryByRole("checkbox")).not.toBeInTheDocument();
   });
 
+  it("selects the VMs of the shown page only", async () => {
+    const many = Array.from({ length: 12 }, (_, i) =>
+      vm(`vm-${String(i).padStart(2, "0")}`, "running"),
+    );
+    mockLists({ node: [arm, nodeB], vm: many });
+    renderPage(<NodeDetailPage />, vmsTab);
+    const table = await screen.findByRole("table", { name: "Virtual machines" });
+    await within(table).findByRole("link", { name: "vm-00" });
+    const all = () => within(table).getByRole("checkbox", { name: "Select all" });
+    await userEvent.click(all());
+    const bar = screen.getByRole("region", { name: "Bulk actions" });
+    expect(bar).toHaveTextContent("10 selected");
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(all()).not.toBeChecked();
+    await userEvent.click(all());
+    expect(bar).toHaveTextContent("12 selected");
+    await userEvent.click(all());
+    expect(bar).toHaveTextContent("10 selected");
+  });
+
   it("selects all, excludes this node from the targets and migrates the running ones", async () => {
     const web = vm("web", "running");
     const app = vm("app", "running");

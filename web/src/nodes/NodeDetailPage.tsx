@@ -15,7 +15,7 @@ import { RangePicker } from "@/charts/RangePicker";
 import { useTimeRange } from "@/charts/useTimeRange";
 import { DetailTabsList } from "@/components/DetailTabsList";
 import { ListPending } from "@/components/ListPending";
-import { Pager, usePage } from "@/components/Pager";
+import { useRows } from "@/components/Pager";
 import { NodeCpuSection } from "@/cpu/NodeCpuSection";
 import { NodeGpuTab } from "@/gpu/tabs";
 import { useConfigMenu } from "@/declarative/ConfigMenu";
@@ -39,7 +39,7 @@ import { NodeOverview, useNodeTasks, vmsOn } from "@/nodes/NodeOverview";
 import { NodeDhcpSection } from "@/nodes/NodeDhcpSection";
 import { NodeSdnSection } from "@/nodes/NodeSdnSection";
 import { hasSecurityTab, NodeSecurityTab } from "@/nodes/NodeSecurity";
-import { TASK_PAGE_SIZE, TaskTable } from "@/tasks/TaskTable";
+import { TaskTable } from "@/tasks/TaskTable";
 import { BULK_PRIVILEGE, bulkPossible } from "@/vms/bulk";
 import { VmBulkDialog } from "@/vms/VmBulkDialog";
 import { ftCopyCells } from "@/vms/ft/copyRow";
@@ -305,7 +305,10 @@ function NodeVms({ node }: { node: Node }) {
     else next.delete(vm.id);
     setSelected(next);
   };
-  const all = here.length > 0 && chosen.length === here.length;
+  const { rows, pager } = useRows("node-vms", [...here, ...copies]);
+  // 모두 고르기는 공용 표처럼 지금 페이지의 VM이다.
+  const shown = rows.filter((vm) => !copies.includes(vm));
+  const all = shown.length > 0 && shown.every((vm) => selected.has(vm.id));
   return (
     <section aria-labelledby="node-vms" className="flex flex-col gap-2">
       <h2 id="node-vms" className="font-medium">
@@ -353,10 +356,12 @@ function NodeVms({ node }: { node: Node }) {
                 <Checkbox
                   aria-label={t("table.selectAll")}
                   checked={all || (chosen.length > 0 && "indeterminate")}
-                  disabled={here.length === 0}
-                  onCheckedChange={(v) =>
-                    setSelected(new Set(v === true ? here.map((vm) => vm.id) : []))
-                  }
+                  disabled={shown.length === 0}
+                  onCheckedChange={(v) => {
+                    const next = new Set(selected);
+                    shown.forEach((vm) => (v === true ? next.add(vm.id) : next.delete(vm.id)));
+                    setSelected(next);
+                  }}
                 />
               </TableHead>
             )}
@@ -370,7 +375,7 @@ function NodeVms({ node }: { node: Node }) {
           {here.length === 0 && copies.length === 0 && (
             <TableMessage colSpan={selectable ? 5 : 4} query={vms} empty={t("nodes.noVms")} />
           )}
-          {here.map((vm) => (
+          {shown.map((vm) => (
             <TableRow key={vm.id} data-state={selected.has(vm.id) ? "selected" : undefined}>
               {selectable && (
                 <TableCell>
@@ -396,7 +401,7 @@ function NodeVms({ node }: { node: Node }) {
               <TableCell>{formatMib(vm.spec.memory_mib)}</TableCell>
             </TableRow>
           ))}
-          {copies.map((vm) => {
+          {rows.slice(shown.length).map((vm) => {
             const cells = ftCopyCells(t, vm);
             return (
               <TableRow key={`${vm.id}-copy`} className="text-muted-foreground">
@@ -420,6 +425,7 @@ function NodeVms({ node }: { node: Node }) {
           })}
         </TableBody>
       </Table>
+      {pager}
       {bulk && (
         <VmBulkDialog
           action="migrate"
@@ -440,7 +446,6 @@ function NodeHistory({ node }: { node: Node }) {
   const config = useConfigMenu(
     useMemo(() => ({ kind: "node", id: node.id, name: node.name }), [node.id, node.name]),
   );
-  const pager = usePage(mine, TASK_PAGE_SIZE);
   return (
     <div className="flex flex-col gap-2 pt-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -451,8 +456,7 @@ function NodeHistory({ node }: { node: Node }) {
           {t("vms.history.config")}
         </Button>
       </div>
-      <TaskTable tasks={pager.pageItems} labelledBy="node-tasks" />
-      <Pager {...pager} pageSize={TASK_PAGE_SIZE} total={mine.length} />
+      <TaskTable tasks={mine} labelledBy="node-tasks" />
       {config.host}
     </div>
   );

@@ -210,7 +210,6 @@ export function RealmsPage() {
         query={realms}
         state={state}
         search={(realm) => `${realm.name} ${realm.display ?? ""}`}
-        pageSize="fit"
         empty={t("realms.empty")}
         emptyState={
           <EmptyState

@@ -184,7 +184,6 @@ export function TlsCertificatesPage() {
         query={certs}
         state={state}
         search={(c) => `${c.name} ${c.names.join(" ")}`}
-        pageSize="fit"
         empty={t("lbTls.empty")}
         emptyState={
           <EmptyState

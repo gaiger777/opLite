@@ -3,7 +3,10 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useOptionalPrincipal } from "@/auth/AuthProvider";
+import { readCols, ROWS_PER_PAGE, writeCols } from "@/components/data-table/state";
 import { Button } from "@/components/ui/button";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 
 /**
  * `items`를 `pageSize`개씩 나눈다. `page`는 0부터 센다. 항목이 줄어 지금 페이지가 없어지면 마지막
@@ -72,6 +75,7 @@ export function Pager({
           {t("pager.range", { from, to, total })}
         </span>
         <Button
+          type="button"
           variant="outline"
           size="icon-sm"
           aria-label={t("pager.previousPage")}
@@ -82,6 +86,7 @@ export function Pager({
           <ChevronLeft />
         </Button>
         <Button
+          type="button"
           variant="outline"
           size="icon-sm"
           aria-label={t("pager.nextPage")}
@@ -98,6 +103,7 @@ export function Pager({
     <nav aria-label={t("pager.label")} className="flex items-center justify-end gap-2">
       <span className="text-sm text-muted-foreground">{t("pager.range", { from, to, total })}</span>
       <Button
+        type="button"
         variant="outline"
         size="sm"
         aria-disabled={first || undefined}
@@ -107,6 +113,7 @@ export function Pager({
         {t("pager.previous")}
       </Button>
       <Button
+        type="button"
         variant="outline"
         size="sm"
         aria-disabled={last || undefined}
@@ -117,4 +124,60 @@ export function Pager({
       </Button>
     </nav>
   );
+}
+
+/** 한 페이지의 행 수 고르기. `fit`이면 "화면에 맞춤"(값 없음)도 있다. */
+export function RowsPerPage({
+  value,
+  fit = false,
+  onChange,
+}: {
+  value: number | undefined;
+  fit?: boolean;
+  onChange(next: number | undefined): void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <NativeSelect
+      size="sm"
+      aria-label={t("pager.size")}
+      value={value ?? ""}
+      onChange={(e) => onChange(Number(e.target.value) || undefined)}
+    >
+      {fit && <NativeSelectOption value="">{t("pager.sizeFit")}</NativeSelectOption>}
+      {ROWS_PER_PAGE.map((n) => (
+        <NativeSelectOption key={n} value={n}>
+          {t("pager.sizeOf", { n })}
+        </NativeSelectOption>
+      ))}
+    </NativeSelect>
+  );
+}
+
+/**
+ * 공용 표(`DataTable`)를 쓰지 않는 작은 표(상세 탭·서랍)의 행도 공용 표처럼 나눈다: 10개를 넘으면 표 아래에 둘 `pager`에 행 수
+ * 고르기와 넘기기가 있고, 고른 행 수는 `id`마다 기억한다. `start`는 첫 행의 순서, `show`는 그 순서의 행이 있는 페이지로 가기다.
+ */
+export function useRows<T>(id: string, items: readonly T[]) {
+  const user = useOptionalPrincipal()?.user ?? "";
+  const [chosen, setChosen] = useState(() => readCols(user, id).rows);
+  const size = chosen ?? ROWS_PER_PAGE[0]!;
+  const { pageItems, ...paged } = usePage(items, size);
+  return {
+    rows: pageItems,
+    start: paged.page * size,
+    show: (index: number) => paged.setPage(Math.floor(index / size)),
+    pager: items.length > ROWS_PER_PAGE[0]! && (
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <RowsPerPage
+          value={size}
+          onChange={(next) => {
+            setChosen(next);
+            writeCols(user, id, { ...readCols(user, id), rows: next });
+          }}
+        />
+        {paged.pageCount > 1 && <Pager {...paged} pageSize={size} total={items.length} />}
+      </div>
+    ),
+  };
 }

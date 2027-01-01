@@ -10,6 +10,7 @@ import { api, call } from "@/api/client";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CopyButton } from "@/components/CopyButton";
 import { focusBack } from "@/components/focusBack";
+import { useRows } from "@/components/Pager";
 import { Stamp } from "@/components/Stamp";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
@@ -57,6 +58,7 @@ export function ScimDialog({
     queryKey: key,
     queryFn: () => call(api.GET("/realms/{key}/scim", path)),
   });
+  const groups = useRows("scim-groups", scim.data?.groups ?? []);
   const [secret, setSecret] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -180,7 +182,7 @@ export function ScimDialog({
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {view.groups.map((g) => (
+                  {groups.rows.map((g) => (
                     <TableRow key={g.id}>
                       <TableCell className="break-all whitespace-normal">
                         {g.display_name}
@@ -194,6 +196,7 @@ export function ScimDialog({
                 </TableBody>
               </Table>
             )}
+            {groups.pager}
           </div>
         )}
         <DialogFooter>

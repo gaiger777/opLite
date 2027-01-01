@@ -95,6 +95,7 @@ function ReplicatingJobs() {
       </h2>
       <DataTable
         id="remote-replicating-jobs"
+        pageSize={10}
         labelledBy="replicating-jobs"
         rows={list}
         rowId={(job) => job.id}

@@ -35,6 +35,7 @@ import { Pending } from "@/capacity/parts";
 import { InlineField } from "@/components/InlineField";
 import type { ChartLine } from "@/charts/TimeChart";
 import { TimeChart } from "@/charts/lazyTimeChart";
+import { useRows } from "@/components/Pager";
 import { StatusChip } from "@/components/StatusChip";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -155,48 +156,52 @@ function TrendTable({
   // 휴대폰은 하루 증가·주의·범위·R²를 빼고 칸 글을 접는다(표 안 가로 스크롤 대신 — 그 값은 위 카드에도 있다, 계획 85-8)
   const wide = "max-md:hidden";
   const fold = "whitespace-nowrap max-md:whitespace-normal";
+  const { rows: shown, pager } = useRows("capacity-trends", rows);
   return (
-    <Table aria-labelledby={labelledBy}>
-      <TableHeader>
-        <TableRow>
-          <TableHead>{t("capacityPlan.col.resource")}</TableHead>
-          <TableHead>{t("capacityPlan.col.now")}</TableHead>
-          <TableHead className={wide}>{t("capacityPlan.col.slope")}</TableHead>
-          <TableHead className={wide}>{t("capacityPlan.col.warn")}</TableHead>
-          <TableHead>{t("capacityPlan.col.full")}</TableHead>
-          <TableHead className={wide}>{t("capacityPlan.col.range")}</TableHead>
-          <TableHead className={wide}>{t("capacityPlan.col.r2")}</TableHead>
-          <TableHead>{t("capacityPlan.col.status")}</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {rows.map(([name, trend]) => (
-          <TableRow key={name}>
-            <TableCell className="font-medium max-md:whitespace-normal">{name}</TableCell>
-            <TableCell className={cn("tabular-nums", fold)}>{amountText(trend)}</TableCell>
-            <TableCell className={cn("tabular-nums whitespace-nowrap", wide)}>
-              {slopeText(t, trend)}
-            </TableCell>
-            <TableCell className={cn("whitespace-nowrap", wide)}>{day(trend.warn_at)}</TableCell>
-            <TableCell className={fold}>{day(trend.full_at)}</TableCell>
-            <TableCell className={cn("whitespace-nowrap", wide)}>
-              {rangeText(t, trend, i18n.language) ?? "—"}
-            </TableCell>
-            <TableCell className={cn("tabular-nums", wide)}>
-              {trend.r2?.toFixed(2) ?? "—"}
-            </TableCell>
-            <TableCell>
-              <StatusChip
-                tone={statusTone(trend, generatedAt)}
-                hint={trendHint(trend, generatedAt)}
-              >
-                {t(statusKey(trend, generatedAt))}
-              </StatusChip>
-            </TableCell>
+    <div className="flex flex-col gap-2">
+      <Table aria-labelledby={labelledBy}>
+        <TableHeader>
+          <TableRow>
+            <TableHead>{t("capacityPlan.col.resource")}</TableHead>
+            <TableHead>{t("capacityPlan.col.now")}</TableHead>
+            <TableHead className={wide}>{t("capacityPlan.col.slope")}</TableHead>
+            <TableHead className={wide}>{t("capacityPlan.col.warn")}</TableHead>
+            <TableHead>{t("capacityPlan.col.full")}</TableHead>
+            <TableHead className={wide}>{t("capacityPlan.col.range")}</TableHead>
+            <TableHead className={wide}>{t("capacityPlan.col.r2")}</TableHead>
+            <TableHead>{t("capacityPlan.col.status")}</TableHead>
           </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+        </TableHeader>
+        <TableBody>
+          {shown.map(([name, trend]) => (
+            <TableRow key={name}>
+              <TableCell className="font-medium max-md:whitespace-normal">{name}</TableCell>
+              <TableCell className={cn("tabular-nums", fold)}>{amountText(trend)}</TableCell>
+              <TableCell className={cn("tabular-nums whitespace-nowrap", wide)}>
+                {slopeText(t, trend)}
+              </TableCell>
+              <TableCell className={cn("whitespace-nowrap", wide)}>{day(trend.warn_at)}</TableCell>
+              <TableCell className={fold}>{day(trend.full_at)}</TableCell>
+              <TableCell className={cn("whitespace-nowrap", wide)}>
+                {rangeText(t, trend, i18n.language) ?? "—"}
+              </TableCell>
+              <TableCell className={cn("tabular-nums", wide)}>
+                {trend.r2?.toFixed(2) ?? "—"}
+              </TableCell>
+              <TableCell>
+                <StatusChip
+                  tone={statusTone(trend, generatedAt)}
+                  hint={trendHint(trend, generatedAt)}
+                >
+                  {t(statusKey(trend, generatedAt))}
+                </StatusChip>
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      {pager}
+    </div>
   );
 }
 

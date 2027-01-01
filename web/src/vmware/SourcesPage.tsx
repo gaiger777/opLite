@@ -253,7 +253,6 @@ export function SourcesPage() {
           rowName={(source) => source.name}
           state={state}
           search={(source) => `${source.name} ${source.spec.host} ${source.spec.user}`}
-          pageSize="fit"
           empty={t("vmware.sources.empty")}
         />
       )}

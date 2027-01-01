@@ -37,7 +37,7 @@ import {
 } from "@/components/data-table/state";
 import { ViewTabs } from "@/components/data-table/ViewTabs";
 import { ACTION_ICONS } from "@/components/icons";
-import { Pager, usePage } from "@/components/Pager";
+import { Pager, RowsPerPage, usePage } from "@/components/Pager";
 import { useSideColumn } from "@/components/resize";
 import { tableMessage, TableMessage } from "@/components/TableMessage";
 import { Button } from "@/components/ui/button";
@@ -245,11 +245,13 @@ interface Props<T> {
   /** 도구 줄 오른쪽 묶음(열 앞)에 더할 것 — 표의 보기를 바꾸는 스위치 */
   toolbarEnd?: ReactNode;
   /**
-   * 주면 이만큼씩 페이지를 나눈다(계획 77-6 — 긴 목록을 한 쪽에 다 그리지 않게). 단축키·고르기는 지금 페이지 안에서다.
-   * `"fit"`은 창 높이에 맞는 줄 수다(계획 85 — 스크롤 최소). 쪽이 둘 이상이면 넘기기가 표 위(작게)와 아래에 보인다. 사용자가 표 위에서
-   * 행 수를 고르면 그것이 먼저다.
+   * 한 페이지의 줄 수(긴 목록을 한 쪽에 다 그리지 않게 — 묶음 표만 나누지 않는다). 단축키·고르기는 지금 페이지 안에서다.
+   * 기본 `"fit"`은 창 높이에 맞는 줄 수다(계획 85 — 스크롤 최소). 화면의 한 부분인 표(서랍·탭 안)는 수를 준다. 쪽이 둘 이상이면
+   * 넘기기가 표 위(작게)와 아래에 보인다. 사용자가 표 위에서 행 수를 고르면 그것이 먼저다.
    */
   pageSize?: number | "fit";
+  /** 다른 줄의 링크가 가리키는 줄(백업의 부모): 그 줄이 있는 페이지로 간다. 누를 때마다 새 객체를 준다. */
+  reveal?: { id: string };
   /**
    * 거짓이면 줄의 드나듦·차례를 차분하게 만들지 않는다 — 바깥에서 이미 그렇게 만든 줄을 받는 표(쪽을 바깥에서 나누는 작업 목록:
    * 쪽에서 밀려난 줄을 "지워진 줄"로 보지 않게). 열 폭 고정은 그대로다.
@@ -295,7 +297,7 @@ interface Props<T> {
   defaultSort?: Sort;
   /**
    * 줄 묶음(계획 85-7 — 경보 규칙의 노드·VM·백업 …): 묶음마다 머리 줄(이름·수 — 누르면 접고 편다)과 그 아래 줄. 묶음 차례는
-   * `order`, 묶음 안은 지금 정렬 그대로다. 쪽을 나누지 않는다(`pageSize`를 쓰지 않는다). 찾기·거름에 맞는 줄이 없는 묶음은 없다.
+   * `order`, 묶음 안은 지금 정렬 그대로다. 쪽을 나누지 않는다. 찾기·거름에 맞는 줄이 없는 묶음은 없다.
    */
   rowGroups?: RowGroups<T>;
   /**
@@ -489,17 +491,19 @@ export function DataTable<T>(props: Props<T>) {
   const isLive = (row: T) => !departedIds.has(rowId(row));
   const liveSorted = departedIds.size > 0 ? sortedRows.filter(isLive) : sortedRows;
   // 고정 줄은 한 쪽의 줄 수에서 뺀다(창 높이에 맞춘 쪽이 고정 줄만큼 넘치지 않게)
-  const fit = Math.max(
-    FIT_MIN_ROWS,
-    useFitRows(props.pageSize === "fit", props.fit) - (props.pinned?.length ?? 0),
-  );
-  const ownSize = props.pageSize === "fit" ? fit : props.pageSize;
-  const pageSize = props.rowGroups || ownSize === undefined ? undefined : (chosenSize ?? ownSize);
-  const paged = usePage(
-    openRows,
-    pageSize ?? Math.max(openRows.length, 1),
-    JSON.stringify([q, filterValues, sorting]),
-  );
+  const fitting = props.pageSize === undefined || props.pageSize === "fit";
+  const fit = Math.max(FIT_MIN_ROWS, useFitRows(fitting, props.fit) - (props.pinned?.length ?? 0));
+  const ownSize = props.pageSize === undefined || props.pageSize === "fit" ? fit : props.pageSize;
+  const pageSize = props.rowGroups ? Math.max(openRows.length, 1) : (chosenSize ?? ownSize);
+  const paged = usePage(openRows, pageSize, JSON.stringify([q, filterValues, sorting]));
+  const { reveal } = props;
+  useEffect(() => {
+    const at = reveal ? openRows.findIndex((row) => rowId(row) === reveal.id) : -1;
+    if (at >= 0) {
+      paged.setPage(Math.floor(at / pageSize));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reveal]);
   const pageRows = paged.pageItems;
   const rows = departedIds.size > 0 ? pageRows.filter(isLive) : pageRows;
   // 휴대폰 카드는 "열" 메뉴가 없으므로 넓은 화면에서 숨긴 열도 카드에는 보인다(숨긴 채 되살릴 길이 없지 않게)
@@ -844,11 +848,11 @@ export function DataTable<T>(props: Props<T>) {
     setSearchSeen(true);
   }
   const searchable = wantsSearch || (searchSeen && props.search !== undefined);
-  const paging = pageSize !== undefined && paged.pageCount > 1;
+  const paging = paged.pageCount > 1;
   // 가장 작은 선택보다 긴 목록에 보인다. 크게 골라 한 페이지에 다 보여도, 다시 고를 수 있게 남긴다.
   const sizing =
-    paging ||
-    (pageSize !== undefined && (chosenSize !== undefined || sortedRows.length > ROWS_PER_PAGE[0]!));
+    !props.rowGroups &&
+    (paging || chosenSize !== undefined || sortedRows.length > ROWS_PER_PAGE[0]!);
   const toolbar = (searchable ||
     filters.length > 0 ||
     props.toolbar ||
@@ -910,25 +914,14 @@ export function DataTable<T>(props: Props<T>) {
           />
         )}
         {sizing && (
-          <NativeSelect
-            size="sm"
-            aria-label={t("pager.size")}
-            value={chosenSize ?? (props.pageSize === "fit" ? "" : pageSize)}
-            onChange={(e) => {
-              const next = Number(e.target.value) || undefined;
+          <RowsPerPage
+            value={chosenSize ?? (fitting ? undefined : pageSize)}
+            fit={fitting}
+            onChange={(next) => {
               setChosenSize(next);
               writeCols(user, props.id, { ...readCols(user, props.id), rows: next });
             }}
-          >
-            {props.pageSize === "fit" && (
-              <NativeSelectOption value="">{t("pager.sizeFit")}</NativeSelectOption>
-            )}
-            {ROWS_PER_PAGE.map((n) => (
-              <NativeSelectOption key={n} value={n}>
-                {t("pager.sizeOf", { n })}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
+          />
         )}
         {state && props.views && !props.viewTabs && (
           <ViewMenu table={props.id} state={state} defaults={props.views} />

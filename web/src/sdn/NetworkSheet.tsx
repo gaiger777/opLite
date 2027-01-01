@@ -9,6 +9,7 @@ import { putResource } from "@/api/optimistic";
 import { useList } from "@/api/live";
 import type { Network } from "@/api/types";
 import { ListPending } from "@/components/ListPending";
+import { useRows } from "@/components/Pager";
 import { StatusChip } from "@/components/StatusChip";
 import { UsageMeter } from "@/components/UsageMeter";
 import { Button } from "@/components/ui/button";
@@ -369,6 +370,7 @@ export function IpsSection({ network }: { network: Network }) {
   const { t } = useTranslation();
   const ips = useNetworkIps(network);
   const data: NetworkIps | undefined = ips.data;
+  const { rows, pager } = useRows("network-ips", data?.allocations ?? []);
   return (
     <section aria-labelledby="sdn-ips" className="flex flex-col gap-3">
       <h2 id="sdn-ips" className="font-medium">
@@ -428,7 +430,7 @@ export function IpsSection({ network }: { network: Network }) {
                   </TableCell>
                 </TableRow>
               )}
-              {data.allocations.map((a) => (
+              {rows.map((a) => (
                 <TableRow key={`${a.vm}-${a.nic}`}>
                   <TableCell>
                     {/* 라우터 외부 주소·유동 IP 행(계획 66)은 `vm`·`vm_name`이 그 리소스의 것이다. */}
@@ -485,6 +487,7 @@ export function IpsSection({ network }: { network: Network }) {
               ))}
             </TableBody>
           </Table>
+          {pager}
           {/* 다른 폴더 VM의 NIC는 서버가 빼고 수만 준다(리뷰 1 #3). */}
           {!!data.hidden && (
             <p className="text-sm text-muted-foreground">

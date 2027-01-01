@@ -6,6 +6,7 @@ import { api, call } from "@/api/client";
 import type { components } from "@/api/schema";
 import type { Task } from "@/api/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useRows } from "@/components/Pager";
 import { Section } from "@/components/Section";
 import { PHONE_HIDDEN, PHONE_NAME } from "@/sdn/chips";
 import { StatusChip } from "@/components/StatusChip";
@@ -45,6 +46,7 @@ export function LockdownCard({ sdn, admin }: { sdn: SdnView; admin: boolean }) {
   const applied = lockdown?.applied.length ?? 0;
   const firewalls = lockdown?.nodes.filter((n) => n.firewall).length ?? 0;
   const nodes = lockdown?.nodes.length ?? 0;
+  const { rows, pager } = useRows("lockdown-nodes", lockdown?.nodes ?? []);
   // 켜기·끄기가 중간에 멈췄다(Task 실패 — 아직 바꾸는 중이거나 오류, 도는 Task 없음). 같은 값을 다시 보내면 남은 일을
   // 마저 한다(리뷰 1 M6, 끄기는 리뷰 2 웹 m3).
   const running = sdn.tasks.length > 0;
@@ -135,7 +137,7 @@ export function LockdownCard({ sdn, admin }: { sdn: SdnView; admin: boolean }) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {lockdown.nodes.map((n) => (
+              {rows.map((n) => (
                 <TableRow key={n.node}>
                   <TableCell className={PHONE_NAME}>{n.name}</TableCell>
                   <TableCell>
@@ -166,6 +168,7 @@ export function LockdownCard({ sdn, admin }: { sdn: SdnView; admin: boolean }) {
             </TableBody>
           </Table>
         )}
+        {pager}
         {lockdown && (
           <details className="text-sm">
             <summary className="cursor-pointer">{t("sdn.lockdown.sets")}</summary>

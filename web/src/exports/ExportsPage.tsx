@@ -257,7 +257,6 @@ export function ExportsPage() {
         query={exports}
         state={state}
         search={(exp) => `${exp.name} ${vmOf(exp)?.name ?? ""}`}
-        pageSize="fit"
         empty={t("vmExports.empty")}
         emptyState={
           <EmptyState

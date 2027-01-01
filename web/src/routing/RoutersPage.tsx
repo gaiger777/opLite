@@ -14,6 +14,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
 import { InfoButton } from "@/components/InfoButton";
 import { ConfigRowActions } from "@/components/ConfigRowActions";
+import { useRows } from "@/components/Pager";
 import { useOpener } from "@/components/RowActions";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
@@ -238,7 +239,6 @@ export function RoutersPage() {
         query={routers}
         state={state}
         search={(r) => `${r.name} ${r.spec.external?.network ?? ""}`}
-        pageSize="fit"
         fit={FIT}
         empty={t("router.empty.title")}
         emptyState={
@@ -776,6 +776,7 @@ export function routeError(
 function RoutesSection({ router, writes, busy, patch }: SectionProps) {
   const { t } = useTranslation();
   const routes = router.spec.routes ?? [];
+  const paged = useRows("router-routes", routes);
   const [destination, setDestination] = useState("");
   const [nexthop, setNexthop] = useState("");
   const [error, setError] = useState<{ field: string; key: string } | null>(null);
@@ -790,6 +791,7 @@ function RoutesSection({ router, writes, busy, patch }: SectionProps) {
       routes: [...routes, { destination: destination.trim(), nexthop: nexthop.trim() }],
     });
     if (ok) {
+      paged.show(routes.length);
       setDestination("");
       setNexthop("");
     }
@@ -820,7 +822,7 @@ function RoutesSection({ router, writes, busy, patch }: SectionProps) {
               </TableCell>
             </TableRow>
           )}
-          {routes.map((r, i) => (
+          {paged.rows.map((r, i) => (
             <TableRow key={`${r.destination}-${r.nexthop}`}>
               <TableCell className="font-mono text-xs">{r.destination}</TableCell>
               <TableCell className="font-mono text-xs">{r.nexthop}</TableCell>
@@ -831,7 +833,9 @@ function RoutesSection({ router, writes, busy, patch }: SectionProps) {
                     size="icon-sm"
                     disabled={busy}
                     aria-label={t("router.removeRoute", { destination: r.destination })}
-                    onClick={() => void patch({ routes: routes.filter((_, j) => j !== i) })}
+                    onClick={() =>
+                      void patch({ routes: routes.filter((_, j) => j !== paged.start + i) })
+                    }
                   >
                     <X />
                   </Button>
@@ -841,6 +845,7 @@ function RoutesSection({ router, writes, busy, patch }: SectionProps) {
           ))}
         </TableBody>
       </Table>
+      {paged.pager}
       {writes && routes.length < MAX_ROUTES && (
         <div className="flex flex-wrap items-start gap-2">
           <Field

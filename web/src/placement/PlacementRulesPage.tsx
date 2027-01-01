@@ -184,7 +184,6 @@ export function PlacementRulesPage() {
           search={(rule) =>
             `${rule.name} ${(rule.spec.vms ?? []).join(" ")} ${(rule.spec.nodes ?? []).join(" ")}`
           }
-          pageSize="fit"
           empty={t("placementRules.empty")}
         />
       )}

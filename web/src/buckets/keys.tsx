@@ -169,6 +169,7 @@ export function KeysTable({
     <>
       <DataTable
         id="bucket-keys"
+        pageSize={10}
         label={t("buckets.keys")}
         rows={bucket.spec.keys ?? []}
         columns={columns}

@@ -20,6 +20,7 @@ import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
+import { useRows } from "@/components/Pager";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import {
@@ -447,6 +448,7 @@ function Overview({
   const time = useTime();
   const readiness = new Map(report.failover_readiness.map((r) => [r.vm, r]));
   const notReady = report.failover_readiness.filter((r) => !r.ok).length;
+  const { rows, pager } = useRows("dr-protection", report.protection);
   return (
     <>
       {!report.source_registered && (
@@ -486,7 +488,7 @@ function Overview({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {report.protection.map((p) => (
+              {rows.map((p) => (
                 <TableRow key={p.vm}>
                   <TableCell className="font-medium">{p.vm}</TableCell>
                   <TableCell>
@@ -524,6 +526,7 @@ function Overview({
             </TableBody>
           </Table>
         </div>
+        {pager}
       </section>
       {children}
       <section aria-labelledby="dr-tests" className="flex flex-col gap-2">
@@ -573,43 +576,47 @@ function RunsTable({
 }) {
   const { t } = useTranslation();
   const time = useTime();
+  const { rows, pager } = useRows("dr-runs", runs);
   if (runs.length === 0) {
     return <p className="pt-2 text-sm text-muted-foreground">{t("dr.runs.empty")}</p>;
   }
   return (
-    <div className="overflow-x-auto">
-      <Table aria-label={label}>
-        <TableHeader>
-          <TableRow>
-            <TableHead>{t("dr.runs.kind")}</TableHead>
-            <TableHead>{t("common.state")}</TableHead>
-            <TableHead>{t("dr.runs.started")}</TableHead>
-            <TableHead>{t("dr.runs.rto")}</TableHead>
-            {showFailed && <TableHead>{t("dr.runs.failedVms")}</TableHead>}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {runs.map((r) => (
-            <TableRow key={r.id}>
-              <TableCell>
-                <Link to={`/dr-runs/${r.id}`} className="underline-offset-4 hover:underline">
-                  {t(`dr.kind.${r.kind}`)}
-                </Link>
-              </TableCell>
-              <TableCell>
-                <RunStateChip state={r.state} />
-              </TableCell>
-              <TableCell>{time(r.started_at)}</TableCell>
-              <TableCell className="tabular-nums">
-                {r.rto_secs !== undefined ? formatDuration(r.rto_secs) : "—"}
-                {r.prepare_secs !== undefined &&
-                  ` (${t("dr.runs.prepare", { time: formatDuration(r.prepare_secs) })})`}
-              </TableCell>
-              {showFailed && <TableCell>{r.failed_vms.join(", ") || "—"}</TableCell>}
+    <div className="flex flex-col gap-2">
+      <div className="overflow-x-auto">
+        <Table aria-label={label}>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t("dr.runs.kind")}</TableHead>
+              <TableHead>{t("common.state")}</TableHead>
+              <TableHead>{t("dr.runs.started")}</TableHead>
+              <TableHead>{t("dr.runs.rto")}</TableHead>
+              {showFailed && <TableHead>{t("dr.runs.failedVms")}</TableHead>}
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+          </TableHeader>
+          <TableBody>
+            {rows.map((r) => (
+              <TableRow key={r.id}>
+                <TableCell>
+                  <Link to={`/dr-runs/${r.id}`} className="underline-offset-4 hover:underline">
+                    {t(`dr.kind.${r.kind}`)}
+                  </Link>
+                </TableCell>
+                <TableCell>
+                  <RunStateChip state={r.state} />
+                </TableCell>
+                <TableCell>{time(r.started_at)}</TableCell>
+                <TableCell className="tabular-nums">
+                  {r.rto_secs !== undefined ? formatDuration(r.rto_secs) : "—"}
+                  {r.prepare_secs !== undefined &&
+                    ` (${t("dr.runs.prepare", { time: formatDuration(r.prepare_secs) })})`}
+                </TableCell>
+                {showFailed && <TableCell>{r.failed_vms.join(", ") || "—"}</TableCell>}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+      {pager}
     </div>
   );
 }

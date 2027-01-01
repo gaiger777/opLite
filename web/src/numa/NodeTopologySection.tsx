@@ -12,6 +12,7 @@ import { usePermissions } from "@/auth/usePermissions";
 import { Field } from "@/components/Field";
 import { CreateSheet } from "@/components/CreateSheet";
 import { ListPending } from "@/components/ListPending";
+import { useRows } from "@/components/Pager";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -379,39 +380,43 @@ function HostNodes({ info }: { info: NodeTopologyInfo }) {
  */
 function VmsOnNode({ info }: { info: NodeTopologyInfo }) {
   const { t } = useTranslation();
+  const { rows, pager } = useRows("numa-vms", info.vms);
   if (info.vms.length === 0) {
     return null;
   }
   const list = (s: string) => s || "—";
   return (
-    <Table aria-label={t("numa.node.vms")}>
-      <TableHeader>
-        <TableRow>
-          <TableHead>{t("numa.node.vm")}</TableHead>
-          <TableHead>{t("numa.vm.hostNodes")}</TableHead>
-          <TableHead>{t("numa.node.vcpus")}</TableHead>
-          <TableHead>{t("numa.vm.siblings")}</TableHead>
-          <TableHead>{t("numa.vm.emulator")}</TableHead>
-          <TableHead>{t("numa.node.hugepages")}</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {info.vms.map((v) => (
-          <TableRow key={v.vm}>
-            <TableHead scope="row" className="font-normal">
-              {v.vm}
-            </TableHead>
-            <TableCell>{v.host_nodes.length > 0 ? v.host_nodes.join(", ") : "—"}</TableCell>
-            <TableCell className="font-mono text-xs">{list(formatCpuList(v.vcpus))}</TableCell>
-            <TableCell className="font-mono text-xs">{list(v.siblings)}</TableCell>
-            <TableCell className="font-mono text-xs">{list(v.emulator)}</TableCell>
-            <TableCell>
-              {v.page ? t("numa.node.vmPages", { count: v.pages, size: v.page }) : "—"}
-            </TableCell>
+    <div className="flex flex-col gap-2">
+      <Table aria-label={t("numa.node.vms")}>
+        <TableHeader>
+          <TableRow>
+            <TableHead>{t("numa.node.vm")}</TableHead>
+            <TableHead>{t("numa.vm.hostNodes")}</TableHead>
+            <TableHead>{t("numa.node.vcpus")}</TableHead>
+            <TableHead>{t("numa.vm.siblings")}</TableHead>
+            <TableHead>{t("numa.vm.emulator")}</TableHead>
+            <TableHead>{t("numa.node.hugepages")}</TableHead>
           </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+        </TableHeader>
+        <TableBody>
+          {rows.map((v) => (
+            <TableRow key={v.vm}>
+              <TableHead scope="row" className="font-normal">
+                {v.vm}
+              </TableHead>
+              <TableCell>{v.host_nodes.length > 0 ? v.host_nodes.join(", ") : "—"}</TableCell>
+              <TableCell className="font-mono text-xs">{list(formatCpuList(v.vcpus))}</TableCell>
+              <TableCell className="font-mono text-xs">{list(v.siblings)}</TableCell>
+              <TableCell className="font-mono text-xs">{list(v.emulator)}</TableCell>
+              <TableCell>
+                {v.page ? t("numa.node.vmPages", { count: v.pages, size: v.page }) : "—"}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      {pager}
+    </div>
   );
 }
 

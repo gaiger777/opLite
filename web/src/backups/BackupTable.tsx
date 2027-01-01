@@ -205,6 +205,8 @@ export function BackupTable({
   const vms = useList("vm");
   const jobs = useList("backup-job");
   const [restoring, setRestoring] = useState<Backup | null>(null);
+  // 누른 부모·기준 백업: 다른 페이지에 있으면 그 페이지로 간다
+  const [reveal, setReveal] = useState<{ id: string }>();
   const [replicating, setReplicating] = useState<Backup | null>(null);
   // 저장소로 옮기기(convert)·다른 저장소로 복사(copy)
   const [moving, setMoving] = useState<{ backup: Backup; kind: "convert" | "copy" } | null>(null);
@@ -476,7 +478,11 @@ export function BackupTable({
                 <div className="text-xs text-muted-foreground">
                   {t("backups.base")}{" "}
                   {base ? (
-                    <a href={`#backup-${base.id}`} className="underline-offset-4 hover:underline">
+                    <a
+                      href={`#backup-${base.id}`}
+                      onClick={() => setReveal({ id: base.id })}
+                      className="underline-offset-4 hover:underline"
+                    >
                       {base.name}
                     </a>
                   ) : (
@@ -501,7 +507,11 @@ export function BackupTable({
               <div className="text-xs text-muted-foreground">
                 {t("backups.parent")}{" "}
                 {parent ? (
-                  <a href={`#backup-${parent.id}`} className="underline-offset-4 hover:underline">
+                  <a
+                    href={`#backup-${parent.id}`}
+                    onClick={() => setReveal({ id: parent.id })}
+                    className="underline-offset-4 hover:underline"
+                  >
                     {parent.name}
                   </a>
                 ) : (
@@ -756,6 +766,7 @@ export function BackupTable({
       )}
       <DataTable
         id="backups"
+        reveal={reveal}
         rows={backups}
         columns={columns}
         rowId={(backup) => backup.id}

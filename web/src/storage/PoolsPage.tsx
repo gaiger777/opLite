@@ -393,7 +393,6 @@ export function PoolsPage() {
           labelledBy="pools-title"
           state={state}
           search={(pool) => `${pool.name} ${poolLocation(pool)}`}
-          pageSize="fit"
           keys
         />
       )}

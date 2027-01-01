@@ -17,6 +17,7 @@ import { useTableState } from "@/components/data-table/state";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
 import { PageHeader } from "@/components/PageHeader";
+import { useRows } from "@/components/Pager";
 import { useOpener } from "@/components/RowActions";
 import { Stamp } from "@/components/Stamp";
 import { StatusChip } from "@/components/StatusChip";
@@ -211,7 +212,6 @@ export function SharesPage() {
           query={shares}
           state={state}
           search={(s) => `${s.name} ${s.spec.pool}`}
-          pageSize="fit"
           empty={t("shares.empty")}
           emptyState={
             <EmptyState
@@ -438,6 +438,7 @@ function SnapshotsSheet({
   const [tried, setTried] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
   const list = [...(share.status.snapshots ?? [])].sort((a, b) => b.created_at - a.created_at);
+  const { rows, pager } = useRows("share-snapshots", list);
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
       <SheetContent size="lg">
@@ -472,7 +473,7 @@ function SnapshotsSheet({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {list.map((s) => (
+                {rows.map((s) => (
                   <TableRow key={s.name}>
                     <TableCell>
                       {s.name}
@@ -502,6 +503,7 @@ function SnapshotsSheet({
               </TableBody>
             </Table>
           )}
+          {pager}
         </div>
         {adding && (
           <CreateSheet

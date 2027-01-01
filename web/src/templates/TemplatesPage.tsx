@@ -158,7 +158,6 @@ export function TemplatesPage() {
         query={vms}
         state={state}
         search={(r) => `${r.vm.name} ${r.disks.join(" ")} ${r.pools.join(" ")}`}
-        pageSize="fit"
         empty={t("templates.empty")}
         emptyState={
           <EmptyState

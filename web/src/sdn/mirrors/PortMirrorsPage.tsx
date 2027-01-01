@@ -245,7 +245,6 @@ export function PortMirrorsPage() {
           query={mirrors}
           state={state}
           search={(m) => `${m.name} ${text.source(m)} ${text.destination(m)}`}
-          pageSize="fit"
           empty={t("mirrors.empty")}
           emptyState={
             <EmptyState

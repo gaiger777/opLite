@@ -13,6 +13,7 @@ import {
 } from "@/capacity/api";
 import { ReadinessChip, strandedCount, worstNode } from "@/capacity/ReadinessChip";
 import { ListPending } from "@/components/ListPending";
+import { useRows } from "@/components/Pager";
 import { UsageMeter } from "@/components/UsageMeter";
 import { Button } from "@/components/ui/button";
 import { OverTag } from "@/dashboard/MeterFacts";
@@ -263,6 +264,7 @@ function NodesAfter({ nodes }: { nodes: SimNodeAfter[] }) {
 export function FailureResult({ failure }: { failure: SimFailure }) {
   const { t, i18n } = useTranslation();
   const stranded = failure.stranded;
+  const { rows, pager } = useRows("sim-failure", [...stranded, ...failure.moves]);
   return (
     <div className="flex flex-col gap-4">
       {failure.moves.length === 0 && stranded.length === 0 ? (
@@ -281,42 +283,48 @@ export function FailureResult({ failure }: { failure: SimFailure }) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {failure.moves.map((m) => (
-              <TableRow key={m.vm}>
-                <TableCell className="font-medium">{m.vm_name}</TableCell>
-                <TableCell>{m.to_name}</TableCell>
-                <TableCell className="text-xs text-muted-foreground">
-                  {[
-                    m.stays_stopped && t("capacityPlan.result.staysStopped"),
-                    m.replica_at != null &&
-                      t("capacityPlan.result.replica", {
-                        time: formatTime(new Date(m.replica_at * 1000), i18n.language),
-                      }),
-                    (m.broken_rules ?? []).length > 0 &&
-                      t("capacityPlan.result.broken", { rules: m.broken_rules!.join(", ") }),
-                  ]
-                    .filter(Boolean)
-                    .join(" · ") || "—"}
-                </TableCell>
-              </TableRow>
-            ))}
-            {stranded.map((s) => (
-              <TableRow key={s.vm} data-stranded="">
-                <TableCell className="font-medium">{s.vm_name}</TableCell>
-                <TableCell className="font-medium text-danger-fg">
-                  {s.stays_stopped
-                    ? t("capacityPlan.result.noPlaceStopped")
-                    : t("capacityPlan.result.cannotStart")}
-                </TableCell>
-                <TableCell className="text-xs">
-                  <span className="text-muted-foreground">{t("capacityPlan.result.why")} </span>
-                  <StrandedReason reason={s.reason} />
-                </TableCell>
-              </TableRow>
-            ))}
+            {/* 켜지 못하는 VM이 먼저다(다음 페이지에 묻히지 않게) */}
+            {rows
+              .filter((r) => "reason" in r)
+              .map((s) => (
+                <TableRow key={s.vm} data-stranded="">
+                  <TableCell className="font-medium">{s.vm_name}</TableCell>
+                  <TableCell className="font-medium text-danger-fg">
+                    {s.stays_stopped
+                      ? t("capacityPlan.result.noPlaceStopped")
+                      : t("capacityPlan.result.cannotStart")}
+                  </TableCell>
+                  <TableCell className="text-xs">
+                    <span className="text-muted-foreground">{t("capacityPlan.result.why")} </span>
+                    <StrandedReason reason={s.reason} />
+                  </TableCell>
+                </TableRow>
+              ))}
+            {rows
+              .filter((r) => "to" in r)
+              .map((m) => (
+                <TableRow key={m.vm}>
+                  <TableCell className="font-medium">{m.vm_name}</TableCell>
+                  <TableCell>{m.to_name}</TableCell>
+                  <TableCell className="text-xs text-muted-foreground">
+                    {[
+                      m.stays_stopped && t("capacityPlan.result.staysStopped"),
+                      m.replica_at != null &&
+                        t("capacityPlan.result.replica", {
+                          time: formatTime(new Date(m.replica_at * 1000), i18n.language),
+                        }),
+                      (m.broken_rules ?? []).length > 0 &&
+                        t("capacityPlan.result.broken", { rules: m.broken_rules!.join(", ") }),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ") || "—"}
+                  </TableCell>
+                </TableRow>
+              ))}
           </TableBody>
         </Table>
       )}
+      {pager}
       <HiddenVms count={failure.hidden_vms} />
       {failure.not_ha.length > 0 && (
         <p className="text-sm text-muted-foreground">

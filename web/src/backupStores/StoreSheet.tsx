@@ -31,6 +31,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Field } from "@/components/Field";
 import { CreateSheet } from "@/components/CreateSheet";
 import { FormDialog } from "@/components/FormDialog";
+import { useRows } from "@/components/Pager";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -116,6 +117,7 @@ export function StoreSheet({ store, onClose }: { store: BackupStore; onClose(): 
       })),
   );
   const reach = check?.nodes ?? reported;
+  const { rows, pager } = useRows("store-reach", reach);
 
   async function act(what: "gc" | "verify" | "scan") {
     setBusy(what);
@@ -339,7 +341,7 @@ export function StoreSheet({ store, onClose }: { store: BackupStore; onClose(): 
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {reach.map((r) => (
+                  {rows.map((r) => (
                     <TableRow key={r.node}>
                       <TableCell>{r.name}</TableCell>
                       <TableCell>
@@ -363,6 +365,7 @@ export function StoreSheet({ store, onClose }: { store: BackupStore; onClose(): 
                 </TableBody>
               </Table>
             )}
+            {pager}
           </section>
         </div>
         {editing && <SettingsDialog store={store} onClose={() => setEditing(false)} />}

@@ -8,6 +8,7 @@ import { useList } from "@/api/live";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { InfoButton } from "@/components/InfoButton";
 import { ListPending } from "@/components/ListPending";
+import { useRows } from "@/components/Pager";
 import { type RowAction, RowActions, useOpener } from "@/components/RowActions";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
@@ -72,6 +73,10 @@ export function Replicas({ plan, operate }: { plan: RecoveryPlan; operate: boole
   const recovered = (r: VmReplica) =>
     vms.data?.find((vm) => vm.id === r.status.failover?.vm && replicaState(r) === "recovered");
 
+  const shown = replicas.data?.find((r) => r.id === points);
+  const list = useRows("dr-replicas", replicas.data ?? []);
+  const pointList = useRows("dr-replica-points", [...(shown?.status.points ?? [])].reverse());
+
   if (!replicas.data) {
     return <ListPending error={replicas.error} />;
   }
@@ -110,7 +115,6 @@ export function Replicas({ plan, operate }: { plan: RecoveryPlan; operate: boole
     return r.spec.paused ? [run("resume")] : [run("sync"), run("pause")];
   };
 
-  const shown = replicas.data.find((r) => r.id === points);
   const old = overwrite && recovered(overwrite);
   return (
     <section aria-labelledby="dr-replication" className="flex flex-col gap-2">
@@ -139,7 +143,7 @@ export function Replicas({ plan, operate }: { plan: RecoveryPlan; operate: boole
               </TableRow>
             </TableHeader>
             <TableBody>
-              {replicas.data.map((r) => {
+              {list.rows.map((r) => {
                 const list = r.status.points ?? [];
                 const newest = list.at(-1);
                 const note = r.status.error ?? r.status.warning;
@@ -196,6 +200,7 @@ export function Replicas({ plan, operate }: { plan: RecoveryPlan; operate: boole
           </Table>
         </div>
       )}
+      {list.pager}
       <Dialog open={!!shown} onOpenChange={(open) => !open && setPoints(null)}>
         <DialogContent size="lg">
           <DialogHeader>
@@ -211,7 +216,7 @@ export function Replicas({ plan, operate }: { plan: RecoveryPlan; operate: boole
               </TableRow>
             </TableHeader>
             <TableBody>
-              {[...(shown?.status.points ?? [])].reverse().map((p) => (
+              {pointList.rows.map((p) => (
                 <TableRow key={p.id}>
                   <TableCell className="tabular-nums">{time(p.at)}</TableCell>
                   <TableCell>{t(`dr.replica.level.${p.consistency ?? "stopped"}`)}</TableCell>
@@ -231,6 +236,7 @@ export function Replicas({ plan, operate }: { plan: RecoveryPlan; operate: boole
               ))}
             </TableBody>
           </Table>
+          {pointList.pager}
         </DialogContent>
       </Dialog>
       <ConfirmDialog

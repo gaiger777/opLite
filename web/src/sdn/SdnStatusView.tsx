@@ -11,6 +11,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { InfoButton } from "@/components/InfoButton";
+import { useRows } from "@/components/Pager";
 import { Section } from "@/components/Section";
 import { Stamp } from "@/components/Stamp";
 import { StatusChip } from "@/components/StatusChip";
@@ -545,6 +546,8 @@ export function ChassisTable({ sdn, admin }: { sdn: SdnView; admin: boolean }) {
     }
   }
 
+  const { rows, pager } = useRows("sdn-chassis", sdn.chassis);
+
   return (
     <div className="flex flex-col gap-2">
       {write && (
@@ -582,7 +585,7 @@ export function ChassisTable({ sdn, admin }: { sdn: SdnView; admin: boolean }) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {sdn.chassis.map((c) => {
+          {rows.map((c) => {
             const blocked = node(c.node) ? nodeBlocker(node(c.node)!, false) : null;
             return (
               <TableRow key={c.node}>
@@ -642,6 +645,7 @@ export function ChassisTable({ sdn, admin }: { sdn: SdnView; admin: boolean }) {
           })}
         </TableBody>
       </Table>
+      {pager}
     </div>
   );
 }

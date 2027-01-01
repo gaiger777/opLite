@@ -21,6 +21,7 @@ import {
 } from "@/assistant/api";
 import { explainError } from "@/assistant/errors";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useRows } from "@/components/Pager";
 import { useOpener } from "@/components/RowActions";
 import { usePermissions } from "@/auth/usePermissions";
 import { Field } from "@/components/Field";
@@ -1068,6 +1069,7 @@ function UsageCard() {
   const u = usage.data;
   const unreachable = u?.unreachable ?? [];
   const users = [...(u?.users ?? [])].sort((a, b) => b.tokens - a.tokens);
+  const { rows, pager } = useRows("ai-usage", users);
   return (
     <SettingsCard
       id="ai-usage"
@@ -1126,7 +1128,7 @@ function UsageCard() {
                     </TableCell>
                   </TableRow>
                 )}
-                {users.map((row) => (
+                {rows.map((row) => (
                   <TableRow key={row.user}>
                     <TableCell className="font-medium">
                       {row.name ?? t("assistant.settings.usage.deletedUser")}
@@ -1150,6 +1152,7 @@ function UsageCard() {
               </TableBody>
             </Table>
           </div>
+          {pager && <div className="px-4 py-2">{pager}</div>}
         </>
       )}
     </SettingsCard>

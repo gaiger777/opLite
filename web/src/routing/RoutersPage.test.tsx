@@ -552,3 +552,30 @@ it("does not offer networks that a router the user cannot see already has", asyn
   expect(within(nets).getByRole("option", { name: /^t1/ })).toBeVisible();
   expect(within(nets).queryByRole("option", { name: /^t2/ })).not.toBeInTheDocument();
 });
+
+it("removes the route of a later page, not the one at the same place on the first", async () => {
+  const routes = Array.from({ length: 12 }, (_, i) => ({
+    destination: `10.${i + 20}.0.0/16`,
+    nexthop: "10.10.0.254",
+  }));
+  const long = { ...R1, spec: { ...R1.spec, routes } };
+  sdnIsReady();
+  mockLists({ node: [N1], network: [EXT, T1] });
+  routers([long]);
+  const sent: { routes: unknown[] }[] = [];
+  server.use(
+    http.patch(apiUrl(`/routers/${R1.id}`), async ({ request }) => {
+      sent.push((await request.json()) as { routes: unknown[] });
+      return HttpResponse.json(long);
+    }),
+  );
+  renderPage(<RoutersPage />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Open router r1" }));
+  const sheet = await screen.findByRole("dialog", { name: "Router r1" });
+  expect(within(sheet).queryByText("10.31.0.0/16")).not.toBeInTheDocument();
+  await user.click(within(sheet).getByRole("button", { name: "Next" }));
+  await user.click(within(sheet).getByRole("button", { name: /10\.31\.0\.0\/16/ }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]!.routes).toEqual(routes.slice(0, 11));
+});

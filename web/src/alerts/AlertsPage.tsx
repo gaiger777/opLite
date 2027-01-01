@@ -349,7 +349,6 @@ function NotificationHistory() {
           query={history}
           label={t("alerts.tab.history")}
           empty={records.length > 0 ? t("table.noMatch") : t("alerts.history.empty")}
-          pageSize="fit"
           fit={HISTORY_FIT}
           phoneCard={(r) => (
             <div className="flex items-center justify-between gap-2 text-xs">

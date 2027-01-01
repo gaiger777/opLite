@@ -406,7 +406,6 @@ export function TasksPage() {
               keys
               live={false}
               expand={false}
-              pageSize="fit"
               fit={phone ? TASK_FIT_PHONE : TASK_FIT}
               rowProps={(row) => (row.child ? { className: "bg-surface-1/60" } : {})}
               phoneCard={(row) => (

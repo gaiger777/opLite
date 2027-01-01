@@ -192,6 +192,7 @@ function NetworkVms({ network }: { network: Network }) {
     <div className="pt-2">
       <DataTable
         id="network-vms"
+        pageSize={10}
         label={t("networks.vmsOf", { name: network.name })}
         rows={rows}
         columns={columns}

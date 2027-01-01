@@ -254,7 +254,6 @@ export function BackupStoresPage() {
         query={stores}
         state={state}
         search={(store) => `${store.name} ${backendText(store)}`}
-        pageSize="fit"
         fit={FIT}
         empty={t("backupStores.empty.title")}
         emptyState={

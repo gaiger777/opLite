@@ -260,7 +260,6 @@ export function UsersPage() {
         query={users}
         state={state}
         search={(user) => `${user.name} ${user.realm ?? "local"}`}
-        pageSize="fit"
         empty={t("users.empty")}
         emptyState={
           <EmptyState

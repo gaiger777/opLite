@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useRows } from "@/components/Pager";
 import { Section } from "@/components/Section";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
@@ -41,6 +42,7 @@ export function WireCard({ admin }: { admin: boolean }) {
     refetchInterval: 5000,
   });
   const view = wire.data;
+  const { rows, pager } = useRows("wire-nodes", view?.nodes ?? []);
   if (!view) return null;
 
   const off = !view.enabled && view.stage === "off";
@@ -95,7 +97,7 @@ export function WireCard({ admin }: { admin: boolean }) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {view.nodes.map((n) => {
+              {rows.map((n) => {
                 const blocked = view.blocked.find((b) => b.node === n.id);
                 return (
                   <TableRow key={n.id}>
@@ -113,6 +115,7 @@ export function WireCard({ admin }: { admin: boolean }) {
             </TableBody>
           </Table>
         )}
+        {pager}
         {warnings.map((line) => (
           <p key={line} className="text-sm text-warning-fg">
             {line}
