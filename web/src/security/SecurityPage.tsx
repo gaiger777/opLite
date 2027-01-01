@@ -1,6 +1,6 @@
 // 설정 › 보안 점검(계획 104 §4.3): `GET /security-baseline`의 점수 고리와 실패·경고 수, 탭 "노드 / VM / 클러스터"의 표 —
 // 줄마다 대상과 항목별 칩(통과·실패·경고·모름). 실패·경고 칩을 누르면 고칠 것 글과 이동 단추(잠금 모드 설정·VM 고치기·VM
-// 암호화 대화상자·키 공급자·2단계 인증). 항목 이름과 고칠 것은 `check` id로 번역한다(서버는 id와 짧은 영어 detail만).
+// 암호화 대화상자·키 공급자·2단계 인증). 항목 이름과 고칠 것은 `check` id로 번역한다(서버는 id와 짧은 영어 detail만 — detail은 `security/details.ts`가 옮긴다).
 // 늦게 읽는 조각이다(문구 `securityBaseline.*`와 함께 — `security/strings.ts`).
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -19,6 +19,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Label } from "@/components/ui/label";
+import { detailText } from "@/security/details";
 import { VmEncryptDialog } from "@/vms/VmEncryptDialog";
 
 type Schemas = components["schemas"];
@@ -148,7 +149,7 @@ function CheckChip({ item, onEncrypt }: { item: BaselineItem; onEncrypt(name: st
   const title = t(`securityBaseline.check.${item.check}.title`, { defaultValue: item.check });
   const result = t(`securityBaseline.result.${item.result}`);
   const chip = (
-    <StatusChip tone={TONE[item.result]} title={item.detail ?? undefined}>
+    <StatusChip tone={TONE[item.result]} title={item.detail && detailText(t, item.detail)}>
       {title}
     </StatusChip>
   );
@@ -178,7 +179,7 @@ function CheckChip({ item, onEncrypt }: { item: BaselineItem; onEncrypt(name: st
           <p className="font-medium">{title}</p>
           {item.detail && (
             <p className="text-xs text-muted-foreground">
-              {t("securityBaseline.detail", { detail: item.detail })}
+              {t("securityBaseline.detail", { detail: detailText(t, item.detail) })}
             </p>
           )}
           <p className="text-[13px]">

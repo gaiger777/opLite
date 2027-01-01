@@ -1,7 +1,11 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
+import i18n from "@/i18n";
+import { detailText } from "@/security/details";
 import { type BaselineItem, byTarget, countResults, SecurityPage } from "@/security/SecurityPage";
 import { expectNoAxeViolations } from "@/test/axe";
 import { vm } from "@/test/fixtures";
@@ -189,4 +193,42 @@ it("names the confidential computing checks and links a VM to its security setti
   expect(
     await screen.findByRole("button", { name: "Same confidential VM firmware: Warning" }),
   ).toBeInTheDocument();
+});
+
+it("shows what was found in the language of the screen", () => {
+  const ko = i18n.getFixedT("ko");
+  expect(detailText(ko, "host trust is off")).toBe("호스트 신뢰가 비활성화됨");
+  expect(detailText(ko, "34 security advisories are not installed")).toBe(
+    "설치하지 않은 보안 공지 34건",
+  );
+  expect(detailText(ko, "50+ packages can be upgraded")).toBe("업그레이드할 수 있는 패키지 50+개");
+  // 까닭 여럿은 "; "로 이어 온다
+  expect(
+    detailText(ko, "the policy allows tokens without expiry; 2 API token(s) never expire"),
+  ).toBe("정책이 만료 기한 없는 토큰을 허용함 · 만료 기한이 없는 API 토큰 2개");
+  // 프로그램의 오류와 커널이 쓰는 이름은 그대로 둔다
+  expect(detailText(ko, "lockdown failed: sshd: exit 1; retry")).toBe(
+    "잠금 모드 적용 실패: sshd: exit 1; retry",
+  );
+  expect(detailText(ko, "spectre_v2, mds")).toBe("spectre_v2, mds");
+});
+
+// 서버의 글은 `baseline.rs`에서 온다. 새 글을 더하고 번역을 빠뜨리면 한국어 화면에 영어가 나온다.
+it("knows every text of the server", () => {
+  const source = readFileSync(resolve("../crates/orbivisor-types/src/baseline.rs"), "utf8");
+  const code = source
+    .slice(0, source.indexOf("#[cfg(test)]"))
+    .split("\n")
+    .filter((line) => !line.trim().startsWith("//"))
+    .join("\n");
+  const texts = [...code.matchAll(/"([^"]*)"/g)]
+    .map((m) => m[1]!)
+    .filter((text) => /[a-z] [a-zA-Z]/.test(text) && !/^unknown \w+ check/.test(text));
+  expect(texts.length).toBeGreaterThan(50);
+  const ko = i18n.getFixedT("ko");
+  const missing = texts.filter((text) => {
+    const sample = text.replace("{}{}", "50+").replace(/\{\w*\}/g, "7");
+    return !/[가-힣]/.test(detailText(ko, sample));
+  });
+  expect(missing).toEqual([]);
 });
