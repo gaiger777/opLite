@@ -204,6 +204,23 @@ it("counts what was not checked and what has no advisory data", async () => {
   ).toBeInTheDocument();
 });
 
+// 확인에 실패해도 공지 수는 이전 확인의 것으로 보인다. "패치 필요"를 0으로 세면 그 수와 어긋난다.
+it("counts the patches found before a failed check", async () => {
+  serve({
+    nodes: [
+      node("a", report({ problem: "unreachable" }, { critical: 2 })),
+      node("b", report({}, { high: 1 })),
+      node("c", report({ problem: "unreachable", checked_at: undefined })),
+    ],
+  });
+  renderPage(<PatchesPage />, { path: "/patches" });
+  expect(
+    await screen.findByText(
+      "2 of 3 need patches · 2 checks failed (using the results of the previous check)",
+    ),
+  ).toBeInTheDocument();
+});
+
 it("counts a VM that stops on any node as stopping", () => {
   const nodes = [
     {

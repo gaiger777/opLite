@@ -88,7 +88,8 @@ orbivisorctl patch check --node svc01     # 지금 다시 확인(--vm web-1 [--s
   패치 파일 안내가 나온다 — 이름을 찾지 못하면 바로, 방화벽이 답 없이 버리면 2~6분 뒤다.
 - 게스트: 지난번에 패치 파일로 확인했으면 그 파일로 다시 확인한다. 저장소나 다른 파일로 바꾸려면 **원본을 선택해 확인**을 쓴다. 저장소에 닿지 못한 게스트는 하루 한
   번만 다시 시도한다.
-- 패치 파일의 공지는 만든 날까지의 것이다. 만든 지 30일이 지난 파일로 확인해 남은 공지가 없으면 "최신" 대신 **패치 파일 오래됨**으로 보인다.
+- 패치 파일의 공지는 만든 날까지의 것이다. 만든 지 30일이 지난 파일로 확인해 남은 공지가 없으면 "최신" 대신 **패치 파일 오래됨**으로 보이고,
+  보안 점검의 "업데이트 설치" 항목은 모름이 된다(`orbivisorctl patch nodes`는 `unknown (old patch file)`).
 
 ### 노드 패치(멈추지 않고)
 
@@ -147,8 +148,8 @@ orbivisorctl patch install db-1 --source orbivisor-patch-debian-13-x86-64-202612
 1. **스크립트 다운로드**: 보안 패치 › 패치 파일에서 OS마다 받는다(`orbivisorctl patch script --os rocky-10-x86_64 -O patch.sh`). 설치된 패키지의 이름만
    들어 있다. 목록에는 한 번이라도 확인한 OS가 나온다(인터넷이 없어 확인에 실패한 것도 된다).
 2. **인터넷이 되는, 같은 OS의 PC·VM·컨테이너에서 실행**: `sudo sh orbivisor-patch-rocky-10-x86_64.sh` →
-   `orbivisor-patch-rocky-10-x86_64-<날짜>.iso`. 주 버전과 CPU 아키텍처도 같아야 한다. 크기는 보통 수백 MB다(실험실에서 Rocky 10은 510 MB, Debian
-   12는 171 MB). PC의 OS가 다르면 스크립트가 있는 폴더에서 컨테이너로 만든다:
+   `orbivisor-patch-rocky-10-x86_64-<날짜>.iso`. 주 버전과 CPU 아키텍처도 같아야 한다. 크기는 깔린 패키지 수에 따라
+   수백 MB에서 1 GB 남짓이다(실험실에서 Rocky 10 노드와 게스트의 패키지로 1.1 GB, Debian 12는 171 MB). PC의 OS가 다르면 스크립트가 있는 폴더에서 컨테이너로 만든다:
    `podman run --rm -v "$PWD":/out:z -w /out docker.io/rockylinux/rockylinux:10 sh orbivisor-patch-rocky-10-x86_64.sh`.
 3. **업로드**: 제목 줄의 **패치 파일 업로드**(`orbivisorctl iso upload orbivisor-patch-rocky-10-x86-64-20261230 --pool <저장소> --file <파일>`).
 4. **올린 파일로 점검**: 노드는 **원본으로 사용**을 누르면 그 파일로 다시 확인한다(`orbivisorctl patch source <ISO>`, 되돌리기 `--repositories`).

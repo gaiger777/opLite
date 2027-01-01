@@ -57,7 +57,8 @@ const ImageCard = lazy(() => import("@/storage/create/load").then((m) => m.loadI
 const TABS = ["hosts", "guests", "components", "files"] as const;
 type Tab = (typeof TABS)[number];
 
-const need = (s: PatchState) => s === "patches";
+/** 패치가 필요하다. 마지막 확인이 실패했어도 그전에 찾은 공지가 있으면 센다(타일의 공지 수와 같은 자료다). */
+const need = (r: Report | null | undefined) => r?.checked_at != null && total(r) > 0;
 
 function Tile({ title, children, foot }: { title: string; children: ReactNode; foot: ReactNode }) {
   return (
@@ -73,19 +74,26 @@ function Tile({ title, children, foot }: { title: string; children: ReactNode; f
 }
 
 /** 상태마다의 수를 한 줄로 */
-function Summary({ states }: { states: readonly PatchState[] }) {
+function Summary({
+  states,
+  reports,
+}: {
+  states: readonly PatchState[];
+  reports: readonly (Report | null | undefined)[];
+}) {
   const { t } = useTranslation();
   const count = (of: (s: PatchState) => boolean) => states.filter(of).length;
   const reboot = count((s) => s === "reboot");
   const failed = count((s) => s === "failed");
+  const kept = states.some((s, i) => s === "failed" && need(reports[i]));
   const unknown = count((s) => s === "off" || s === "noAgent");
   const never = count((s) => s === "never");
   const blind = count((s) => s === "noAdvisories");
   const outdated = count((s) => s === "oldFile");
   return [
-    t("patches.tile.need", { count: count(need), total: states.length }),
+    t("patches.tile.need", { count: reports.filter(need).length, total: states.length }),
     reboot > 0 && t("patches.tile.reboot", { count: reboot }),
-    failed > 0 && t("patches.tile.failed", { count: failed }),
+    failed > 0 && t(kept ? "patches.tile.failedKept" : "patches.tile.failed", { count: failed }),
     unknown > 0 && t("patches.tile.unknown", { count: unknown }),
     never > 0 && t("patches.tile.never", { count: never }),
     blind > 0 && t("patches.tile.noAdvisories", { count: blind }),
@@ -108,7 +116,7 @@ function NextStep({ nodes, vms }: { nodes: readonly Node[]; vms: readonly Vm[] }
   const states = nodes.map((n) => reportState(n.status.os_patches));
   const count =
     step === "nodes"
-      ? states.filter(need).length
+      ? nodes.filter((n) => need(n.status.os_patches)).length
       : step === "rebootNodes"
         ? states.filter((s) => s === "reboot").length
         : vms.filter((vm) => ["patches", "reboot"].includes(vmState(vm)) && !vmBlock(vm)).length;
@@ -497,11 +505,24 @@ export function PatchesPage() {
           )}
           <div className="grid gap-3 md:grid-cols-3">
             {seesNodes && (
-              <Tile title={t("patches.tile.hosts")} foot={<Summary states={nodeStates} />}>
+              <Tile
+                title={t("patches.tile.hosts")}
+                foot={
+                  <Summary states={nodeStates} reports={nodes.map((n) => n.status.os_patches)} />
+                }
+              >
                 <Counts report={worst(nodes.map((n) => n.status.os_patches))} />
               </Tile>
             )}
-            <Tile title={t("patches.tile.guests")} foot={<Summary states={vms.map(vmState)} />}>
+            <Tile
+              title={t("patches.tile.guests")}
+              foot={
+                <Summary
+                  states={vms.map(vmState)}
+                  reports={vms.map((vm) => vm.status.os_patches)}
+                />
+              }
+            >
               <Counts report={worst(vms.map((vm) => vm.status.os_patches))} />
             </Tile>
             {seesNodes && (
