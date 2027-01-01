@@ -138,7 +138,7 @@ root 비밀번호를 모르면 설치 매체의 복구로 들어가 `{data_dir}/
 | `host-secure-boot` | 노드 | 펌웨어 Secure Boot로 부팅 | 1 (warn) | 펌웨어(UEFI) 설정 |
 | `time-sync` | 노드 | NTP로 시계 맞춤 | 1 | chronyd 켜기·NTP 서버 |
 | `host-firewall` | 노드 | firewalld 또는 nftables가 돎 | 1 (warn) | `systemctl enable --now firewalld` |
-| `updates` | 노드 | 밀린 패키지 없음 | 1 (warn) | 노드 › 업데이트 |
+| `updates` | 노드 | 설치하지 않은 보안 패치가 없고 재부팅을 기다리지 않음 | 1 (warn) | 보안 패치 › 노드 패치 |
 | `vm-secure-boot` | VM | UEFI + Secure Boot | 1 | VM 고치기 › 보안(꺼진 VM) · `vm set VM --secure-boot on` |
 | `vm-tpm` | VM | vTPM | 1 (warn) | `vm set VM --tpm on` |
 | `vm-encryption` | VM | 암호화 VM | 1 | `vm encrypt VM` · VM 메뉴 › 암호화 |
@@ -148,7 +148,7 @@ root 비밀번호를 모르면 설치 매체의 복구로 들어가 `{data_dir}/
 | `vm-confidential` | VM | 기밀 VM | 1 (warn) | `vm set VM --confidential sev-snp` · VM 고치기 › 보안(꺼진 VM) |
 
 - 노드 잠금 상태가 `ssh: off`면 SSH 두 항목은 통과, `restricted`(드롭인을 `sshd -T`로 확인함)면 `ssh-root-login`도 통과다.
-- `node-lockdown`은 상태가 없으면 설정이 `off`일 때 통과, 아니면 모름이다. `updates`는 아직 확인 전이거나 확인 오류면 모름.
+- `node-lockdown`은 상태가 없으면 설정이 `off`일 때 통과, 아니면 모름이다. `updates`는 아직 확인 전이거나, 확인 오류이거나, 원본에 보안 공지가 없으면 모름이다. 폐쇄망에서는 [OS 패치 파일](patching.md#폐쇄망-패치-파일)을 올려야 답이 나온다.
 - `vm-secure-boot`는 VM의 노드(없으면 모든 노드)가 Secure Boot 펌웨어를 못 하면(예: Arm `virt`) 모름이다.
 
 ## 강화 VM

@@ -488,8 +488,21 @@ fn node_check(
         ),
         "time-sync" => fact(get(|x| x.time_synced), "the clock is not synchronized"),
         "host-firewall" => fact(get(|x| x.host_firewall), "no host firewall is active"),
-        "updates" => match &s.updates {
-            Some(u) if u.checked_at.is_some() && u.error.is_none() => {
+        // 보안 패치 확인(계획 199)이 먼저다. 그것을 알리지 않는 옛 노드만 APT 확인으로 정한다
+        "updates" => match (&s.os_patches, &s.updates) {
+            (Some(p), _) if p.counts.total() > 0 => fail(format!(
+                "{} security advisories are not installed",
+                p.counts.total()
+            )),
+            (Some(p), _) if p.checked_at.is_none() || p.problem.is_some() || p.error.is_some() => {
+                unknown("the last check for security patches did not finish")
+            }
+            (Some(p), _) if p.reboot_required => fail("installed patches need a reboot"),
+            (Some(p), _) if p.advisories_missing => {
+                unknown("the patch source has no security advisories")
+            }
+            (Some(_), _) => pass(),
+            (None, Some(u)) if u.checked_at.is_some() && u.error.is_none() => {
                 if u.packages.is_empty() {
                     pass()
                 } else {
@@ -682,6 +695,7 @@ mod tests {
     use crate::node::{
         FirmwareCaps, NodeSpec, NodeStatus, NodeUpdates, PackageUpdate, QemuIsolation, TpmInfo,
     };
+    use crate::os_patch::{OsPatchProblem, OsPatchReport, SeverityCounts};
     use crate::resource::Resource;
     use crate::two_factor::TwoFactorPolicy;
     use crate::vm::VmSpec;
@@ -1150,6 +1164,51 @@ mod tests {
         assert_eq!(result_of(&node_results(&s, status), "updates"), Unknown);
         let mut status = good_status();
         status.updates = None;
+        assert_eq!(result_of(&node_results(&s, status), "updates"), Unknown);
+
+        // 보안 패치 확인(계획 199)이 있으면 그것으로 정한다 — RPM 노드에는 APT 확인이 없고, 폐쇄망은 패치 파일로 확인한다
+        let patched = |report: OsPatchReport| {
+            let mut status = good_status();
+            status.updates = None;
+            status.os_patches = Some(OsPatchReport {
+                checked_at: Some(1),
+                ..report
+            });
+            result_of(&node_results(&s, status), "updates")
+        };
+        let counts = SeverityCounts {
+            high: 2,
+            ..Default::default()
+        };
+        assert_eq!(patched(OsPatchReport::default()), Pass);
+        assert_eq!(
+            patched(OsPatchReport {
+                counts,
+                ..Default::default()
+            }),
+            Warn
+        );
+        assert_eq!(
+            patched(OsPatchReport {
+                reboot_required: true,
+                ..Default::default()
+            }),
+            Warn
+        );
+        for unknown in [
+            OsPatchReport {
+                problem: Some(OsPatchProblem::Unreachable),
+                ..Default::default()
+            },
+            OsPatchReport {
+                advisories_missing: true,
+                ..Default::default()
+            },
+        ] {
+            assert_eq!(patched(unknown), Unknown);
+        }
+        let mut status = good_status();
+        status.os_patches = Some(OsPatchReport::default());
         assert_eq!(result_of(&node_results(&s, status), "updates"), Unknown);
 
         // 잠금 오류는 설정이 꺼져도 실패, 비상 해제는 설정이 켜졌을 때만 실패

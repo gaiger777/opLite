@@ -145,7 +145,7 @@
       },
       "updates": {
         "title": "Updates installed",
-        "fix": "Install the pending package updates on the node (node page › Updates)."
+        "fix": "Install them with \"Patch nodes\" in Security patches. If the result is unknown and there is no internet access, upload an OS patch file and check with it by following the \"Patch files\" tab."
       },
       "vm-secure-boot": {
         "title": "VM Secure Boot",
