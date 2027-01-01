@@ -1171,7 +1171,7 @@ export function AiSettingsPage() {
   return (
     <SettingsDraftProvider>
       <div className="flex flex-col gap-3.5">
-        <PageHeader nav="/settings/ai" description={t("assistant.settings.description")} />
+        <PageHeader nav="/settings/ai" intro={t("assistant.settings.description")} />
         {!admin ? (
           <p className="text-sm text-muted-foreground">{t("settings.adminOnly")}</p>
         ) : upgrading ? (

@@ -139,7 +139,6 @@ export function RemotesManagePage() {
       <PageHeader
         id="remotes-title"
         nav="/fleet/connections"
-        description={t("remotes.manageHint")}
         intro={t("remotes.manageHint")}
         actions={
           <Button aria-expanded={adding === true} onClick={(e) => add(e.currentTarget)}>

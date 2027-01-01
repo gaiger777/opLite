@@ -16,6 +16,13 @@ function mockRemotes(...items: ReturnType<typeof remote>[]) {
   server.use(http.get(apiUrl("/remotes"), () => HttpResponse.json({ revision: 1, items })));
 }
 
+it("shows no text between the title and the tabs", async () => {
+  mockRemotes(remote("dr"));
+  renderPage(<RemotesManagePage />);
+  await screen.findByText("dr");
+  expect(screen.queryByText(/^Add, change or remove/)).not.toBeInTheDocument();
+});
+
 it("adds a remote from the quick card: the CA is fetched as you stop typing, then confirmed", async () => {
   const user = userEvent.setup();
   mockRemotes(remote("dr"));

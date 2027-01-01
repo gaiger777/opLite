@@ -25,3 +25,12 @@ it("keeps the resource title row at least a button tall", () => {
   );
   expect(screen.getByRole("heading", { level: 1 }).parentElement!.parentElement).toHaveClass(ROW);
 });
+
+// 타이틀 아래에 글이 있으면 그 화면만 화면 안 탭이 내려간다. 메뉴 화면의 설명은 ⓘ 패널(`intro`)에만 둔다.
+it("keeps the description of a menu screen out of the page", () => {
+  render(<PageHeader nav="/vms" intro="What this screen is for" />);
+  expect(screen.getByRole("button", { name: "Help: About Virtual machines" })).toBeVisible();
+  expect(screen.queryByText("What this screen is for")).not.toBeInTheDocument();
+  // @ts-expect-error 메뉴 화면은 description을 받지 않는다
+  void (<PageHeader nav="/vms" description="Moves the tabs" />);
+});

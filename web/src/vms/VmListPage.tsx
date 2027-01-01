@@ -553,8 +553,7 @@ export function VmListPage() {
       <PageHeader
         id="vms-title"
         nav="/vms"
-        intro={t("help.vms.intro")}
-        description={usageOn ? t("vms.liveNote") : undefined}
+        intro={`${t("help.vms.intro")} ${t("vms.liveNote")}`}
         actions={
           <>
             {create && (

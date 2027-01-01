@@ -260,7 +260,7 @@ export function SettingsPage() {
       <div className="flex flex-col gap-3.5">
         <PageHeader
           nav={CHAPTERS[path] ? path : "/settings"}
-          description={t("settingsUi.description")}
+          intro={t("settingsUi.description")}
           actions={
             <>
               {path === "/settings" && write && steps !== null && !guideShown && (

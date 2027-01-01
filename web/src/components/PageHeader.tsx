@@ -10,7 +10,6 @@ import { useRegisterPageTopic } from "@/help/pageTopic";
 interface Common {
   /** 제목 옆 상태 칩(제목 글에는 넣지 않는다 — 홈의 클러스터 상태) */
   badge?: React.ReactNode;
-  description?: React.ReactNode;
   actions?: React.ReactNode;
   id?: string;
   /** 화면 이름(도움말 주제 `<help>.page`). `nav`를 준 화면은 메뉴 표의 주제가 기본이다. */
@@ -26,6 +25,8 @@ type Props = Common &
         /** 제목(상세·만들기·오류 화면의 제 이름) */
         title: React.ReactNode;
         nav?: never;
+        /** 제목 아래 한 줄: 이 대상의 상태·사실 */
+        description?: React.ReactNode;
       }
     | {
         /**
@@ -35,6 +36,8 @@ type Props = Common &
          */
         nav: string;
         title?: never;
+        /** 화면 안 탭의 자리가 화면마다 같게 제목 아래에 글을 두지 않는다. 설명은 `intro`(ⓘ 패널)로 준다(사용자 2027-01-01). */
+        description?: never;
       }
   );
 
@@ -51,7 +54,7 @@ export function navTitleKey(nav: string): string | undefined {
 }
 
 /**
- * 화면 머리: 제목(h1, 22px — 계획 80)과 오른쪽 동작 한 줄, 밑에 짧은 설명, 그 아래 화면 안 탭(셸이 이 자리에 그린다 —
+ * 화면 머리: 제목(h1, 22px — 계획 80)과 오른쪽 동작 한 줄, 메뉴에 없는 화면은 밑에 상태 한 줄, 그 아래 화면 안 탭(셸이 이 자리에 그린다 —
  * 리뷰 1 중요 1). 이동 경로는 셸이 그리므로 화면은 이것만 둔다(설계 §6·§8.2 5). 화면 설명은 본문 자리를 쓰지 않고 제목 옆 ⓘ가 오른쪽
  * 도움말 패널(`helpInfo.<help>.page` — 그림 · 설명 · 시작 단계)로 연다(사용자 2026-12-31).
  */
