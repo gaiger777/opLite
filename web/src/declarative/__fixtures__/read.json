@@ -88,12 +88,12 @@
     },
     {
       "name": "a webhook header may hold a secret",
-      "yaml": "kind: NotificationTarget\nmetadata: {name: hook}\nspec: {target: {headers: {X-Key: {secretFrom: {file: read-secret.txt}}}}}\n",
+      "yaml": "kind: NotificationTarget\nmetadata: {name: hook}\nspec: {target: {headers: {X-Key: {secretFrom: {file: read-secret.txt}}, X.Dot: {secretFrom: {file: read-secret.txt}}}}}\n",
       "value": [
         {
           "kind": "NotificationTarget",
           "metadata": { "name": "hook" },
-          "spec": { "target": { "headers": { "X-Key": "s3cret: value" } } }
+          "spec": { "target": { "headers": { "X-Key": "s3cret: value", "X.Dot": "s3cret: value" } } }
         }
       ]
     }
@@ -111,6 +111,10 @@
     {
       "code": "secretPlace",
       "yaml": "kind: Vm\nmetadata: {name: web, labels: {pw: {secretFrom: {file: read-secret.txt}}}}\n"
+    },
+    {
+      "code": "secretPlace",
+      "yaml": "kind: NotificationTarget\nmetadata: {name: hook}\nspec: {target: {headers.X: {secretFrom: {file: read-secret.txt}}}}\n"
     },
     { "code": "syntax", "yaml": "kind: Vm\nspec:\n  a: [1, 2\nb: 3\n" },
     { "code": "syntax", "yaml": "kind: Vm\nkind: Volume\n" }

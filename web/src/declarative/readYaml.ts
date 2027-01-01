@@ -100,12 +100,11 @@ function secretSource(v: unknown): string | undefined {
   return typeof env === "string" ? env : typeof file === "string" ? file : "";
 }
 
-/** 비밀 칸인지(그 밖의 칸은 평문으로 저장되어 보이므로 비밀 값을 넣지 않는다) */
-function isSecretField(kind: string, path: string): boolean {
-  if (!path.startsWith("spec.")) {
+/** 비밀 칸인지(그 밖의 칸은 평문으로 저장되어 보이므로 비밀 값을 넣지 않는다). 칸의 이름에도 점이 들어갈 수 있다. */
+function isSecretField(kind: string, [top, ...at]: string[]): boolean {
+  if (top !== "spec") {
     return false;
   }
-  const at = path.slice("spec.".length).split(".");
   return ((SECRET_FIELDS as Record<string, string[]>)[kind] ?? []).some((field) => {
     const want = field.split(".");
     return want.length === at.length && want.every((w, i) => w === "*" || w === at[i]);
@@ -143,13 +142,14 @@ export function readYaml(
       const kind = String(doc.kind ?? "");
       const name = String((isObject(doc.metadata) && doc.metadata.name) || `#${n + 1}`);
       const folder = String((isObject(doc.metadata) && doc.metadata.folder) || "");
-      const walk = (value: unknown, path: string, key: string, depth: number): unknown => {
-        if (++nodes > MAX_NODES || depth > MAX_DEPTH) {
+      const walk = (value: unknown, at: string[], key: string): unknown => {
+        if (++nodes > MAX_NODES || at.length > MAX_DEPTH) {
           throw new YamlProblem("tooLarge");
         }
+        const path = at.join(".");
         const from = secretSource(value);
         if (from !== undefined) {
-          if (!isSecretField(kind, path)) {
+          if (!isSecretField(kind, at)) {
             throw new YamlProblem("secretPlace", { kind, name, path });
           }
           // 문서를 지우거나 옮겨도 적은 값이 다른 리소스로 가지 않게 자리가 아니라 이름으로 가리킨다.
@@ -158,14 +158,11 @@ export function readYaml(
           return secrets[id] ?? value;
         }
         if (Array.isArray(value)) {
-          return value.map((item, i) => walk(item, `${path}.${i}`, "", depth + 1));
+          return value.map((item, i) => walk(item, [...at, String(i)], ""));
         }
         if (isObject(value)) {
           return Object.fromEntries(
-            Object.entries(value).map(([k, v]) => [
-              k,
-              walk(v, path ? `${path}.${k}` : k, k, depth + 1),
-            ]),
+            Object.entries(value).map(([k, v]) => [k, walk(v, [...at, k], k)]),
           );
         }
         if (value instanceof YamlBool) {
@@ -178,7 +175,7 @@ export function readYaml(
           ? sizeValue(key, value, path)
           : value;
       };
-      const read = walk(doc, "", "", 0) as Manifest;
+      const read = walk(doc, [], "") as Manifest;
       // 이름이 없으면 서버도 거절한다. 화면은 이름으로 문서를 가리키므로 먼저 알린다.
       if (typeof (read.metadata as Manifest["metadata"] | undefined)?.name !== "string") {
         throw new YamlProblem("noName", { n: n + 1, kind });
