@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { useContext } from "react";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { InfoButton } from "@/components/InfoButton";
@@ -41,6 +41,9 @@ type Props = Common &
       }
   );
 
+/** 제목과 단추 사이(`gap-2`) */
+const GAP = 8;
+
 /** `nav` 주소의 화면 이름(번역 키). 메뉴 표에 그 화면이 없으면 개발·시험에서는 던진다(오타로 빈 제목이 나가지 않게). */
 export function navTitleKey(nav: string): string | undefined {
   const hit = navOf(nav);
@@ -51,6 +54,32 @@ export function navTitleKey(nav: string): string | undefined {
     throw new Error(`PageHeader nav="${nav}" is not a page in layout/nav.ts`);
   }
   return hit ? pageTitleKey(hit) : undefined;
+}
+
+/**
+ * 단추가 제목 줄에 들어가지 않는지(휴대폰의 단추 여럿). 그러면 단추를 탭 아래에 둔다 — 제목 아래로 넘기면 그 화면만 탭이 내려가
+ * 메뉴 안에서 탭을 옮길 때 자리가 튄다.
+ */
+function useButtonsBelow(enabled: boolean) {
+  const box = useRef<HTMLDivElement>(null);
+  const name = useRef<HTMLDivElement>(null);
+  const buttons = useRef<HTMLDivElement>(null);
+  const [below, setBelow] = useState(false);
+  useLayoutEffect(() => {
+    if (!enabled) {
+      return;
+    }
+    const all = [box.current!, name.current!, buttons.current!] as const;
+    const measure = () => {
+      const [outer, title, bar] = all;
+      setBelow(title.offsetWidth + GAP + bar.offsetWidth > outer.clientWidth);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    all.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, [enabled]);
+  return { box, name, buttons, below: enabled && below };
 }
 
 /**
@@ -69,18 +98,27 @@ export function PageHeader({
   intro,
 }: Props) {
   const { t } = useTranslation();
-  const key = nav === undefined ? undefined : navTitleKey(nav);
+  const menu = nav !== undefined;
+  const key = menu ? navTitleKey(nav) : undefined;
   const title = given ?? (key ? t(key) : "");
   const help = givenHelp ?? (nav === undefined ? undefined : navOf(nav)?.page?.help);
   const tabsSlot = useContext(TabsSlotContext);
   useRegisterPageTopic(help && `${help}.page`);
+  const { box, name, buttons, below } = useButtonsBelow(menu && !!actions);
   return (
-    <div className="flex flex-col gap-1">
+    <div ref={box} className="flex flex-col gap-1">
       {/* 줄 높이는 단추 높이 이상 — 오른쪽 동작이 있든 없든 제목 줄과 그 아래 탭의 자리가 화면마다 같다 */}
-      <div className="flex min-h-(--control-h) flex-wrap items-center justify-between gap-2">
+      <div
+        className={cn(
+          "flex min-h-(--control-h) flex-wrap items-center justify-between gap-2",
+          below && "contents",
+        )}
+      >
         <div
+          ref={name}
           className={cn(
             "flex min-w-0 items-center gap-1.5",
+            below && "min-h-(--control-h) self-start",
             // 상태 칩이 있으면 좁은 폭에서 다음 줄로 넘긴다(다른 화면의 머리는 그대로)
             badge != null && badge !== false && "flex-wrap gap-x-2 gap-y-1",
           )}
@@ -101,7 +139,14 @@ export function PageHeader({
             />
           )}
         </div>
-        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+        {actions && (
+          <div
+            ref={buttons}
+            className={cn("flex flex-wrap items-center gap-2", below && "order-1 mt-2 self-start")}
+          >
+            {actions}
+          </div>
+        )}
       </div>
       {description && <p className="text-[13.5px] text-muted-foreground">{description}</p>}
       {/* 화면 안 탭 자리: 제목·설명 아래(셸이 채운다, 없으면 비어 숨는다) */}

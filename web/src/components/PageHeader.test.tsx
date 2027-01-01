@@ -34,3 +34,17 @@ it("keeps the description of a menu screen out of the page", () => {
   // @ts-expect-error 메뉴 화면은 description을 받지 않는다
   void (<PageHeader nav="/vms" description="Moves the tabs" />);
 });
+
+// 단추가 제목 줄에 들어가지 않으면(휴대폰) 제목 아래로 넘어가 그 화면만 탭이 내려간다. 그때는 단추를 탭 아래에 둔다.
+it.each([
+  ["below the tabs when they do not fit next to the title", 358, true],
+  ["next to the title when they fit", 1136, false],
+])("puts the buttons of a menu screen %s", (_, width, below) => {
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(200);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width);
+  render(<PageHeader nav="/vms" actions={<Button>Add</Button>} />);
+  const buttons = screen.getByRole("button", { name: "Add" }).parentElement!;
+  expect(buttons.classList.contains("order-1")).toBe(below);
+  expect(buttons.parentElement!.classList.contains("contents")).toBe(below);
+  vi.restoreAllMocks();
+});
