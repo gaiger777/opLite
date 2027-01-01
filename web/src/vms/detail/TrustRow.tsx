@@ -26,7 +26,15 @@ export function TrustRow({ vm }: { vm: Vm }) {
   if (!trust?.requirement) {
     return null;
   }
-  const { state, requirement, node, reason, blocked } = trust;
+  const { state, requirement, node, verdict, reason, blocked, blocked_code } = trust;
+  // 판정은 번역하고, 바뀐 PCR처럼 판정이 말하지 않는 것만 서버의 글을 덧붙인다. 판정이 없으면(호스트 신뢰가 꺼짐, 옛 서버) 서버의 글이다.
+  const detail = verdict !== "unapproved" && reason?.match(/^\w+ \((.*)\)$/)?.[1];
+  const why = !verdict
+    ? reason
+    : verdict === "trusted"
+      ? t("vms.trustBooting")
+      : t("vms.trustVerdict", { verdict: t(`nodes.trust.verdict.${verdict}`) }) +
+        (detail ? ` · ${detail}` : "");
   return (
     <Row label={t("vms.trustedHost")} help={t("help.vms.trustedHost")} info="vms.trustedHost">
       <StatusChip tone={TONE[state] ?? "neutral"}>{t(`vms.trustState.${state}`)}</StatusChip>
@@ -38,10 +46,12 @@ export function TrustRow({ vm }: { vm: Vm }) {
       {(state === "waiting" || state === "violated") && (
         <span className="mt-1 block text-xs break-keep">
           {t(`vms.trustWhy.${state}`, { node: node ?? "—" })}
-          {reason && <span className="block text-muted-foreground">{reason}</span>}
+          {why && <span className="block text-muted-foreground">{why}</span>}
           {blocked && (
             <span className="block text-muted-foreground">
-              {t("vms.trustBlocked", { reason: blocked })}
+              {blocked_code === "node_untrusted"
+                ? t("vms.trustNoHost")
+                : t("vms.trustBlocked", { reason: blocked })}
             </span>
           )}
         </span>

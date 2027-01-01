@@ -4088,19 +4088,25 @@ pub(crate) async fn pick_migration_target(
         source,
         &hypervisor,
     )
-    .map_err(|b| no_node(b.message))?;
+    .map_err(|b| {
+        let mut e = no_node(b.message);
+        if let Some(code) = b.code.filter(|_| sees) {
+            e.details = Some(serde_json::json!({ "blocked": code }));
+        }
+        e
+    })?;
     lookup::<NodeSpec>(&state.cluster, &target.to_string())
 }
 
 /// 도는 VM을 지금 다른 노드로 라이브 마이그레이션할 수 없는 까닭
-pub(crate) async fn migration_refusal(state: &AppState, vm: &Vm) -> Option<String> {
+pub(crate) async fn migration_refusal(state: &AppState, vm: &Vm) -> Option<ApiError> {
     let to = match pick_migration_target(state, vm, true).await {
         Ok(to) => to.id,
-        Err(e) => return Some(e.message),
+        Err(e) => return Some(e),
     };
     let (pools, rules) = (BTreeMap::new(), RuleCheck::Enforce);
     let checked = check_migration(state, vm.id, to, None, &pools, None, rules).await;
-    checked.err().map(|e| e.message)
+    checked.err()
 }
 
 /// `POST /vms/{key}/move`의 요청(계획 94-5)

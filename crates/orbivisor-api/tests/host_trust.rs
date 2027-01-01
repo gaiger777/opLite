@@ -658,7 +658,10 @@ async fn revoking_trust_marks_the_running_vms_that_require_it() {
     assert_eq!(view["state"], "violated", "{view}");
     assert_eq!(view["node"], "node1", "{view}");
     assert!(view["reason"].as_str().unwrap().contains("unapproved"));
+    assert_eq!(view["verdict"], "unapproved", "{view}");
     assert!(view["blocked"].as_str().unwrap().contains("no node can"));
+    // 다른 노드가 없다: 신뢰가 까닭이 아니다.
+    assert_eq!(view["blocked_code"], "no_capacity", "{view}");
     // 끄면 이 노드가 다시 켜지 않으므로 재부팅은 끄기 전에 거절한다.
     let (status, err) = admin.post("/vms/safe/actions/reboot", json!({})).await;
     assert_eq!(status, StatusCode::CONFLICT, "{err}");

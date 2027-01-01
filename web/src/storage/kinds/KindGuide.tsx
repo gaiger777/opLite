@@ -156,9 +156,10 @@ export function KindGuide({ canCreate }: { canCreate: boolean }) {
                 </th>
                 {POOL_KINDS.map((k) => (
                   <th key={k} scope="col" className="px-3 py-2 text-left align-bottom font-medium">
+                    {/* 마우스를 올리면 위 추천 그림(w-64)과 같은 크기가 된다: 256 / 144 = 16/9 */}
                     <KindPicture
                       kind={k}
-                      className="mb-1 w-36 origin-top hover:scale-150 [th:last-child>&]:origin-top-right"
+                      className="mb-1 w-36 origin-top hover:scale-[calc(16/9)] [th:last-child>&]:origin-top-right"
                     />
                     {t(`pools.kinds.${k}`)}
                   </th>

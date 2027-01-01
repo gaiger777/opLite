@@ -542,6 +542,7 @@
         "affinity_partner_hidden": "함께 배치된 VM(볼 권한 없음)을 이동하지 못함",
         "local_cdrom_hidden": "볼 권한이 없는 VM의 CD-ROM에 노드 로컬 풀 {{pool}}의 ISO {{iso}}가 있음",
         "cpu_not_migratable": "CPU 플래그 {{flags}}는 라이브 마이그레이션 불가 — VM을 정지하고 다른 노드에서 시작하세요",
+        "node_untrusted": "신뢰된 노드 없음(노드 {{node}}: 신뢰되지 않음) — 노드 화면 › 호스트 신뢰에서 승인하세요",
         "cpu_model": "CPU·NUMA 때문에 수용할 노드 없음(노드 {{node}}: VM의 CPU 모델을 사용할 수 없음)",
         "numa": "CPU·NUMA 때문에 수용할 노드 없음(노드 {{node}}: 전용 CPU·hugepages·NUMA 용량 부족)",
         "qemu_version": "VM과 같거나 더 높은 QEMU 버전의 노드 없음(노드 {{node}}: 라이브 마이그레이션 수신 불가)",

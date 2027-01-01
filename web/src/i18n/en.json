@@ -1389,6 +1389,9 @@
       "violated": "Host {{node}} is no longer trusted. The VM keeps running and moves to a trusted host when one can take it."
     },
     "trustBlocked": "Cannot move: {{reason}}",
+    "trustNoHost": "Cannot move: no other host is trusted. Check and approve another node on its page under Host trust.",
+    "trustVerdict": "Host trust: {{verdict}}",
+    "trustBooting": "The host was rebooted and its TPM attestation is being checked again. This usually takes less than a minute.",
     "restartNeeded": "Restart needed",
     "withMax": "{{value}} (max {{max}})",
     "guaranteed": "{{size}} guaranteed",

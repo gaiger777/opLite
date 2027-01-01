@@ -37,7 +37,6 @@ export function KindDiagram({
       className={className ?? "h-auto w-full max-w-[260px]"}
       fontFamily="inherit"
     >
-      <title>{alt}</title>
       <Box x={10} y={6} w={104} h={36} label={t("poolKinds.node", { n: 1 })} />
       <Box x={146} y={6} w={104} h={36} label={t("poolKinds.node", { n: 2 })} />
       {together ? (

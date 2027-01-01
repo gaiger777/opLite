@@ -1389,6 +1389,9 @@
       "violated": "호스트 {{node}}을(를) 더 이상 신뢰할 수 없습니다. VM은 계속 실행되며, 가능하면 신뢰된 호스트로 이동합니다."
     },
     "trustBlocked": "이동할 수 없음: {{reason}}",
+    "trustNoHost": "이동할 수 없음: 신뢰된 다른 호스트가 없습니다. 노드 화면 › 호스트 신뢰에서 다른 노드를 확인하고 승인하세요.",
+    "trustVerdict": "호스트 신뢰: {{verdict}}",
+    "trustBooting": "호스트가 재부팅되어 TPM 증명을 다시 확인하는 중입니다. 보통 1분 안에 끝납니다.",
     "restartNeeded": "재시작 필요",
     "withMax": "{{value}} (최대 {{max}})",
     "guaranteed": "{{size}} 보장",

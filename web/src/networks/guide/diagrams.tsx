@@ -19,7 +19,6 @@ function Frame({ topic, h, children }: { topic: GuideTopic; h: number; children:
       className="h-auto w-full max-w-[560px]"
       fontFamily="inherit"
     >
-      <title>{alt}</title>
       {children}
     </svg>
   );

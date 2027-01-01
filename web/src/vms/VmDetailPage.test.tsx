@@ -427,6 +427,33 @@ it("says why a VM that requires a trusted host is not on one", async () => {
   expect(summary("Trusted host")).toHaveTextContent("PCR changed: 4");
   expect(summary("Trusted host")).toHaveTextContent("Cannot move: no node can take it");
   unmount();
+  // 판정과 까닭의 종류를 아는 서버: 화면의 말로 보이고, 바뀐 PCR만 서버의 글 그대로다.
+  trust = {
+    ...trust,
+    verdict: "untrusted",
+    reason: "untrusted (PCR 4 changed since approval)",
+    blocked_code: "node_untrusted",
+  };
+  const coded = renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
+  await waitFor(() =>
+    expect(summary("Trusted host")).toHaveTextContent(
+      "Host trust: Untrusted · PCR 4 changed since approval",
+    ),
+  );
+  expect(summary("Trusted host")).toHaveTextContent("Cannot move: no other host is trusted.");
+  expect(summary("Trusted host")).not.toHaveTextContent("no node can take it");
+  coded.unmount();
+  // 재부팅한 노드: 승인한 값과 같았지만 이번 부팅은 아직 확인되지 않았다.
+  trust = {
+    state: "waiting",
+    requirement: { from: "vm" },
+    node: "node-a",
+    verdict: "trusted",
+    reason: "the leader has not verified this boot yet",
+  };
+  const booting = renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
+  await waitFor(() => expect(summary("Trusted host")).toHaveTextContent("The host was rebooted"));
+  booting.unmount();
   // 볼 수 없는 상위 폴더의 요구는 이름 없이 보인다.
   trust = { state: "met", requirement: { from: "parent_folder" }, node: "node-a" };
   const met = renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });

@@ -10,7 +10,7 @@ use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::audit::AuditTarget;
 use orbivisor_types::folder::FolderSpec;
 use orbivisor_types::host_trust::{
-    HostTrustMode, NodeTrustSpec, NodeTrustStatus, TrustFolders, TrustRequirement,
+    HostTrustMode, NodeTrustSpec, NodeTrustStatus, TrustFolders, TrustRequirement, TrustVerdict,
 };
 use orbivisor_types::node::{Node, NodeSpec, TRUST_PLACEMENT, all_have};
 use orbivisor_types::task::{TaskSpec, TaskState};
@@ -168,6 +168,10 @@ pub struct VmTrustView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub node: Option<String>,
+    /// 노드의 판정(`waiting`·`violated`이고 호스트 신뢰가 켜져 있을 때). `trusted`면 이번 부팅의 확인을 기다린다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub verdict: Option<TrustVerdict>,
     /// 노드를 믿지 못하는 까닭(영어, `waiting`·`violated`일 때)
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -176,6 +180,10 @@ pub struct VmTrustView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub blocked: Option<String>,
+    /// 화면이 번역할 `blocked`의 종류(`node_untrusted`: 갈 수 있는 노드가 모두 신뢰되지 않음)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub blocked_code: Option<String>,
 }
 
 /// 신뢰된 노드를 새로 요구하려면 모든 노드가 기능을 알고(409 `cluster_upgrading`) 호스트 신뢰가 켜져 있어야 한다(409 `host_trust_off`):
@@ -257,8 +265,10 @@ pub async fn get_vm_trust(
         state: VmTrustState::NotRequired,
         requirement,
         node: None,
+        verdict: None,
         reason: None,
         blocked: None,
+        blocked_code: None,
     };
     if view.requirement.is_none() {
         return Ok(Json(view));
@@ -282,22 +292,27 @@ pub async fn get_vm_trust(
     view.node = Some(node.name);
     if view.reason.is_some() {
         view.state = VmTrustState::Waiting;
+        if mode != HostTrustMode::Off {
+            view.verdict = Some(trust.as_ref().map(|t| t.status.verdict).unwrap_or_default());
+        }
         // 답을 기다리는 동안(10분)은 아직 위반이 아니다.
         let now = now_ms();
         if running {
             let broken = trust.is_none_or(|t| mode == HostTrustMode::Off || t.status.violates(now));
             if broken {
                 view.state = VmTrustState::Violated;
-                if sees {
-                    view.blocked = migration_refusal(&state, &vm).await;
+                if sees && let Some(e) = migration_refusal(&state, &vm).await {
+                    let code = e.details.as_ref().and_then(|d| d["blocked"].as_str());
+                    view.blocked_code = code.map(Into::into);
+                    view.blocked = Some(e.message);
                 }
             } else {
-                (view.state, view.reason) = (VmTrustState::Met, None);
+                (view.state, view.verdict, view.reason) = (VmTrustState::Met, None, None);
             }
         }
     }
     if !sees {
-        (view.node, view.reason) = (None, None);
+        (view.node, view.verdict, view.reason) = (None, None, None);
     }
     Ok(Json(view))
 }

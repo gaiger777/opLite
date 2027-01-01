@@ -40859,13 +40859,13 @@ export interface components {
         SimRefused: {
             /**
              * @description 화면이 번역할 까닭의 종류(비우기: `hvf_node`·`placement_rule`·`local_disks`·`no_capacity`·`affinity_partner`·
-             *     `affinity_partner_hidden`·`local_cdrom`·`local_cdrom_hidden`, 스케줄러: `cpu_not_migratable`·`cpu_model`·`numa`·
-             *     `qemu_version`·`overcommit`). 없으면 `reason`만 있다(VM 더하기, 옛 노드).
+             *     `affinity_partner_hidden`·`local_cdrom`·`local_cdrom_hidden`, 스케줄러: `cpu_not_migratable`·`node_untrusted`·`cpu_model`·
+             *     `numa`·`qemu_version`·`overcommit`). 없으면 `reason`만 있다(VM 더하기, 옛 노드).
              */
             code?: string;
             /**
-             * @description 글에 넣을 값(`rules`·`vm`·`iso`·`pool`, `cpu_not_migratable`의 `flags`, `cpu_model`·`numa`·`qemu_version`의 `node`, `overcommit`의
-             *     `need_vcpus`·`need_mib`·`node`·`left_vcpus`·`vcpus`·`left_mib`·`total_mib`)
+             * @description 글에 넣을 값(`rules`·`vm`·`iso`·`pool`, `cpu_not_migratable`의 `flags`, `node_untrusted`·`cpu_model`·`numa`·`qemu_version`의 `node`,
+             *     `overcommit`의 `need_vcpus`·`need_mib`·`node`·`left_vcpus`·`vcpus`·`left_mib`·`total_mib`)
              */
             params?: {
                 [key: string]: string;
@@ -46392,6 +46392,8 @@ export interface components {
         VmTrustView: {
             /** @description 다른 노드로 옮기지 못하는 까닭(영어, `violated`일 때) */
             blocked?: string;
+            /** @description 화면이 번역할 `blocked`의 종류(`node_untrusted`: 갈 수 있는 노드가 모두 신뢰되지 않음) */
+            blocked_code?: string;
             /** @description VM의 노드 이름 */
             node?: string;
             /** @description 노드를 믿지 못하는 까닭(영어, `waiting`·`violated`일 때) */
@@ -46399,6 +46401,8 @@ export interface components {
             /** @description 요구가 온 곳 */
             requirement?: components["schemas"]["TrustRequirement"];
             state: components["schemas"]["VmTrustState"];
+            /** @description 노드의 판정(`waiting`·`violated`이고 호스트 신뢰가 켜져 있을 때). `trusted`면 이번 부팅의 확인을 기다린다. */
+            verdict?: components["schemas"]["TrustVerdict"];
         };
         /** @description `GET /metrics/vms`의 VM 하나(계획 80): 할당(고정 값)과 사용(최근 점들) */
         VmUsage: {

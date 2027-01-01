@@ -2114,8 +2114,8 @@ pub fn numa_starts(vm: &Vm, inv: &Inventory, node: &Node) -> Result<(), String> 
     inv.numa_fits(vm.id, &vm.spec, node, VmCpu::Start, &Assign::default())
 }
 
-/// 도는 VM을 노드 `from`에서 옮길 수 있는 다른 노드(온라인, 유지보수·위트니스가 아님, 머신의 아키텍처)가 모두 CPU나
-/// NUMA(전용 CPU·hugepages, 계획 64) 때문에 받지 못하면 그 첫 까닭이다(리뷰 2 #5). 비우기·호스트 종료가 "no node with
+/// 도는 VM을 노드 `from`에서 옮길 수 있는 다른 노드(온라인, 유지보수·위트니스가 아님, 머신의 아키텍처)가 모두 호스트 신뢰(계획 205),
+/// CPU나 NUMA(전용 CPU·hugepages, 계획 64) 때문에 받지 못하면 그 첫 까닭이다(리뷰 2 #5). 비우기·호스트 종료가 "no node with
 /// capacity" 대신 보인다. 받을 수 있는 노드가 하나라도 있거나 후보가 없으면 None이다(다른 까닭이다).
 pub fn blocks_every_move(vm: &Vm, inv: &Inventory, from: Uuid) -> Option<MoveBlocked> {
     let arch = vm.spec.machine.arch();
@@ -2127,6 +2127,10 @@ pub fn blocks_every_move(vm: &Vm, inv: &Inventory, from: Uuid) -> Option<MoveBlo
             && n.status.online
             && n.status.arch == Some(arch)
     }) {
+        if let Some(message) = inv.not_trusted(&vm.spec, n) {
+            first.get_or_insert(MoveBlocked::on("node_untrusted", n, message));
+            continue;
+        }
         // QEMU 판(계획 143-4)은 [`cpu_receives`]가 함께 보지만 화면이 제 말로 옮기게 갈래를 따로 둔다.
         let qemu = match (&vm.status.hardware, vm.status.node) {
             (Some(hw), Some(at)) if at != n.id => inv.qemu_fits(hw, n).err(),
@@ -2147,7 +2151,7 @@ pub fn blocks_every_move(vm: &Vm, inv: &Inventory, from: Uuid) -> Option<MoveBlo
 }
 
 /// [`blocks_every_move`]의 까닭: 영어 글과 화면이 제 말로 옮길 갈래·값 — `cpu_not_migratable`(`flags`: QEMU가 라이브로
-/// 옮기지 못하는 CPU 플래그), `cpu_model`(`node`: VM의 CPU를 켤 수 없는 노드), `numa`(`node`: 전용 CPU·hugepages·NUMA
+/// 옮기지 못하는 CPU 플래그), `node_untrusted`(`node`: 신뢰되지 않은 노드), `cpu_model`(`node`: VM의 CPU를 켤 수 없는 노드), `numa`(`node`: 전용 CPU·hugepages·NUMA
 /// 자리가 없는 노드), `qemu_version`(`node`: VM의 QEMU보다 옛 판이거나 판이 달라 받지 못하는 노드, 계획 143-4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MoveBlocked {
@@ -5147,6 +5151,34 @@ mod tests {
         if let Some(hw) = &mut vm.status.hardware {
             hw.cpu_resolved.as_mut().unwrap().flags.clear();
         }
+        assert_eq!(blocks_every_move(&vm, &inv, nodes[0].id), None);
+    }
+
+    /// 계획 205: 갈 수 있는 노드가 모두 신뢰되지 않으면 "no node with capacity" 대신 그 까닭을 말한다.
+    #[test]
+    fn an_untrusted_cluster_says_so_instead_of_no_capacity() {
+        use orbivisor_types::host_trust::HostTrustMode;
+        let nodes = vec![x86("here", None), x86("there", None), x86("third", None)];
+        let mut inv = cpu_inv(nodes.clone(), &[]);
+        inv.trust_mode = HostTrustMode::Audit;
+        inv.untrusted = BTreeMap::from([
+            (nodes[0].id, "unapproved".to_string()),
+            (nodes[1].id, "unapproved".to_string()),
+        ]);
+        let mut vm: Vm = Resource::new("safe", x86_spec("host", &[]));
+        vm.spec.placement.get_or_insert_default().trusted_host = true;
+        // 신뢰된 노드가 하나라도 있으면 신뢰가 까닭이 아니다.
+        assert_eq!(blocks_every_move(&vm, &inv, nodes[0].id), None);
+        inv.untrusted.insert(nodes[2].id, "unapproved".into());
+        let b = blocks_every_move(&vm, &inv, nodes[0].id).unwrap();
+        assert_eq!(b.code, "node_untrusted");
+        assert_eq!(b.params["node"], "there");
+        assert!(
+            b.message.contains("\"there\" is not trusted: unapproved"),
+            "{b:?}"
+        );
+        // 요구하지 않는 VM은 막지 않는다.
+        vm.spec.placement = None;
         assert_eq!(blocks_every_move(&vm, &inv, nodes[0].id), None);
     }
 
