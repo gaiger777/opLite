@@ -4,10 +4,15 @@ use std::io::Write;
 
 use serde_json::Value;
 
+use crate::ask::clean_line;
+
 /// 열 너비를 맞춘 표. 마지막 열은 채우지 않는다.
 pub fn table(out: &mut dyn Write, headers: &[&str], rows: &[Vec<String>]) -> std::io::Result<()> {
+    // 게스트나 장치가 준 글이 섞인다.
+    let clean = |row: &Vec<String>| row.iter().map(|c| clean_line(c)).collect();
+    let rows: Vec<Vec<String>> = rows.iter().map(clean).collect();
     let mut widths: Vec<usize> = headers.iter().map(|h| h.len()).collect();
-    for row in rows {
+    for row in &rows {
         for (w, cell) in widths.iter_mut().zip(row) {
             *w = (*w).max(cell.chars().count());
         }
@@ -25,7 +30,7 @@ pub fn table(out: &mut dyn Write, headers: &[&str], rows: &[Vec<String>]) -> std
         writeln!(out, "{}", s.trim_end())
     };
     line(out, headers.to_vec())?;
-    for row in rows {
+    for row in &rows {
         line(out, row.iter().map(String::as_str).collect())?;
     }
     Ok(())
@@ -84,6 +89,23 @@ mod tests {
         assert_eq!(
             String::from_utf8(out).unwrap(),
             "NAME    STATE\na       running\nlonger  -\n"
+        );
+    }
+
+    /// 게스트나 장치가 준 글이 단말을 움직이거나 가짜 줄을 만들지 못한다.
+    #[test]
+    fn cells_cannot_control_the_terminal() {
+        let mut out = Vec::new();
+        let host = "\u{1b}]0;owned\u{7}web\u{1b}[2J\u{9b}1mx\nfake  running";
+        table(
+            &mut out,
+            &["HOST", "STATE"],
+            &[vec![host.into(), "on".into()]],
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "HOST                STATE\nwebx fake  running  on\n"
         );
     }
 

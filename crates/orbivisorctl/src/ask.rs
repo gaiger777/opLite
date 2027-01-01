@@ -100,7 +100,7 @@ pub(crate) fn clean(s: &str) -> String {
 }
 
 /// [`clean`]을 하고 한 줄로(표의 칸·한 줄 문구)
-fn clean_line(s: &str) -> String {
+pub(crate) fn clean_line(s: &str) -> String {
     clean(s).replace(['\n', '\t'], " ")
 }
 
