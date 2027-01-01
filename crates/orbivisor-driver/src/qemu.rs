@@ -10964,6 +10964,21 @@ time.sleep(60)
         assert_eq!(*fake.roots.lock().unwrap(), ["disk0", "disk1"]);
     }
 
+    /// 이중화용 QEMU(packaging/qemu-ft/build.sh의 `--with-pkgversion`)로 뜬 VM만 짝지을 수 있다.
+    #[tokio::test]
+    async fn only_a_vm_on_our_ft_qemu_can_pair() {
+        let tmp = short_tempdir();
+        let (hv, id, fake, _qemu) = running_vm(tmp.path()).await;
+        for (package, can) in [
+            ("", false),
+            ("qemu-kvm-10.1.0-28.el10_3.1", false),
+            ("orbivisor-4", true),
+        ] {
+            *fake.package.lock().unwrap() = package;
+            assert_eq!(hv.can_pair(id).await.unwrap(), can, "{package}");
+        }
+    }
+
     /// 배포판 QEMU(RHEL 계열 `qemu-kvm`)는 copy-before-write·snapshot-access 드라이버를 막아 둔다. 그 VM의 플리싱은
     /// 디스크를 백킹으로 둔 qcow2 임시 이미지에 `sync: none` 백업 작업으로 붙인다: 이미지는 게스트를 멈추기 전에 만들고,
     /// 새 비트맵과 모든 디스크의 작업은 transaction 하나(한 시점)이며, 장치는 바꾸지 않는다. 뗄 때는 작업을 취소하면

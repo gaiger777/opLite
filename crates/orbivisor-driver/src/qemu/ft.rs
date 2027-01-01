@@ -1225,6 +1225,14 @@ impl QemuHypervisor {
         Ok(self.running_handle(id)?.colo_left.load(Ordering::Relaxed))
     }
 
+    /// 도는 VM이 이중화용 QEMU로 떴는지. 일반 QEMU로 뜬 VM은 짝의 QEMU와 상태가 맞지 않아 다시 시작해야 한다.
+    pub async fn can_pair(&self, id: Uuid) -> Result<bool, DriverError> {
+        let handle = self.running_handle(id)?;
+        let package = qmp_call(handle.qmp.query_package(), "QMP query-version").await?;
+        // packaging/qemu-ft/build.sh의 `--with-pkgversion`
+        Ok(package.starts_with("orbivisor-"))
+    }
+
     /// 짝으로 도는지와 손님이 나아간 만큼. 주와 보조 어느 쪽에서든 부른다.
     pub async fn progress(&self, id: Uuid) -> Result<FtProgress, DriverError> {
         let handle = self.running_handle(id)?;

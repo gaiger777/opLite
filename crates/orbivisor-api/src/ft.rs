@@ -89,6 +89,8 @@ pub trait FtDriver: Send + Sync {
         primary: Uuid,
         room: &dyn FtRoom,
     ) -> Result<FtLinks, DriverError>;
+    /// 이중화용 QEMU로 도는지. 일반 QEMU로 도는 VM은 다시 시작해야 짝지을 수 있다.
+    async fn can_pair(&self, vm: Uuid) -> Result<bool, DriverError>;
     async fn protect(
         &self,
         vm: Uuid,
@@ -134,6 +136,9 @@ impl FtDriver for QemuHypervisor {
     }
     fn seats(&self) -> Vec<FtSeat> {
         self.seats()
+    }
+    async fn can_pair(&self, vm: Uuid) -> Result<bool, DriverError> {
+        self.can_pair(vm).await
     }
     async fn start_secondary(
         &self,

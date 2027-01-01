@@ -476,6 +476,8 @@ struct Fake {
     refreshed: Mutex<Vec<(String, Duration)>>,
     /// 살아 있지만 QMP로 다루지 못한다.
     unattached: Mutex<bool>,
+    /// 일반 QEMU로 돈다.
+    plain: Mutex<bool>,
     /// 남은 횟수만큼 짝을 풀지 못한다.
     stuck: Mutex<u32>,
     start: Mutex<Start>,
@@ -625,6 +627,10 @@ impl FtDriver for Fake {
 
     fn seats(&self) -> Vec<FtSeat> {
         self.seats.lock().unwrap().clone()
+    }
+
+    async fn can_pair(&self, _: Uuid) -> Result<bool, DriverError> {
+        Ok(!*self.plain.lock().unwrap())
     }
 
     async fn start_secondary(
@@ -2091,6 +2097,27 @@ async fn protects_itself_after_boot_and_after_a_failover() {
     assert_eq!(k.starts().len(), 1);
     k.keep(2, 116).await;
     assert_eq!(k.starts()[1].1, id(2).0);
+}
+
+/// 도는 VM에 켰으면 이중화용 QEMU로 다시 뜰 때까지 기다린다. 디스크를 헛되이 복사하지 않고, 앞서 적힌 실패도 기다림으로 바로잡는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn waits_for_the_restart_of_a_vm_on_the_normal_qemu() {
+    let k = Keeping::start().await;
+    let vm = k.two.rig.vm;
+    let reason = FtReason::Failed {
+        message: "migration failed".into(),
+    };
+    k.two.rig.put(3, FtState::Unprotected { reason }).await;
+    k.two.a.advance(vm).await.unwrap();
+    *k.two.on_a.plain.lock().unwrap() = true;
+    for secs in [5, 10] {
+        k.keep(1, secs).await;
+        assert_eq!(k.starts(), []);
+        assert_eq!(k.why(), FtReason::Waiting.to_string());
+    }
+    *k.two.on_a.plain.lock().unwrap() = false;
+    k.keep(1, 15).await;
+    assert_eq!(k.starts().len(), 1);
 }
 
 /// 실패가 이어지면 1분, 2분으로 늦춘다. 사용자가 되돌리면 곧 한다. 둘 노드가 없으면 Task를 만들지 않고 까닭을 적고, 생기면 곧 시작한다.

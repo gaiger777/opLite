@@ -227,6 +227,16 @@ impl FtManager {
         {
             return Ok(());
         }
+        // 도는 VM에 켰다. 다시 시작할 때까지 기다린다.
+        if !self
+            .driver
+            .can_pair(vm.id)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            self.note(vm.id, FtReason::Waiting).await;
+            return Ok(());
+        }
         let me = self.cluster.id().0;
         let inv = Inventory::load(&self.cluster).map_err(|e| e.to_string())?;
         if let Err(e) = pick_ft_secondary(vm, &inv, me) {

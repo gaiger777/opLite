@@ -58,6 +58,9 @@ impl FtDriver for Idle {
     async fn ungate(&self, _: &VmRuntimeSpec) -> Result<(), DriverError> {
         Ok(())
     }
+    async fn can_pair(&self, _: Uuid) -> Result<bool, DriverError> {
+        Ok(true)
+    }
     async fn refresh(&self, _: &[String], _: std::time::Duration) -> Result<(), DriverError> {
         Ok(())
     }
