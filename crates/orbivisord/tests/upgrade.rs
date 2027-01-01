@@ -43,9 +43,9 @@ use orbivisor_types::node::{
     POOL_IMPORT_FILES, PORT_MIRROR, POWER_METRICS, RANSOMWARE_GUARD, RECOVERY_CHECK,
     RECOVERY_PROOF, RESTORE_RUNNING_ON, ROLE_MENUS, ROUTER_BGP, ROUTER_POLICIES, RULE_BUILDER,
     S3_BUCKETS, SAML_SCIM, SAN_CONNECT, SDN_BUILTIN, SDN_FAILOVER, SEALED_SECRETS,
-    SECURITY_ADVISORIES, SHARED_DISKS, SHARED_FOLDERS, SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP,
-    STORAGE_BALANCE, TRUST_PLACEMENT, UPDATE_BUNDLES, UPGRADE_ROLLBACK, USAGE_ENERGY, USB_REDIRECT,
-    VM_BATCH, VM_FT, VM_SERIAL_LOG, VOLUME_RECLAIM, VOLUME_WIPE, WIRE_ENCRYPTION,
+    SECURITY_ADVISORIES, SHARED_DISKS, SHARED_FOLDERS, SINGLE_VOTER, SNAPSHOT_TIME, SPACES_ONLY,
+    STATE_BACKUP, STORAGE_BALANCE, TRUST_PLACEMENT, UPDATE_BUNDLES, UPGRADE_ROLLBACK, USAGE_ENERGY,
+    USB_REDIRECT, VM_BATCH, VM_FT, VM_SERIAL_LOG, VOLUME_RECLAIM, VOLUME_WIPE, WIRE_ENCRYPTION,
 };
 use serde_json::Value;
 
@@ -90,6 +90,8 @@ const MIXED_CHECKED: &[&str] = &[
     AI_REMEDIATION,
     // 계획 205: 신뢰된 노드를 요구하는 폴더와 그 경보 조건이 섞인 버전에서 409
     TRUST_PLACEMENT,
+    // 예약 스냅샷의 시각이 든 VM이 섞인 버전에서 409
+    SNAPSHOT_TIME,
     SHARED_FOLDERS,
     // 계획 199: 게스트 OS 패치와 그 경보 조건이 섞인 버전에서 409(노드 OS 패치와 설정 `os_patches`는 API 시험이 본다)
     OS_PATCHING,
@@ -963,6 +965,7 @@ async fn rolling_upgrade() {
     let ransomware_is_new = new.contains(&RANSOMWARE_GUARD);
     let remediation_is_new = new.contains(&AI_REMEDIATION);
     let trust_placement_is_new = new.contains(&TRUST_PLACEMENT);
+    let snapshot_time_is_new = new.contains(&SNAPSHOT_TIME);
     let shares_is_new = new.contains(&SHARED_FOLDERS);
     let wire_encryption_is_new = new.contains(&WIRE_ENCRYPTION);
     let port_mirror_is_new = new.contains(&PORT_MIRROR);
@@ -1868,6 +1871,13 @@ async fn rolling_upgrade() {
                 trust_placement_is_new,
                 "/alert-rules",
                 rule(serde_json::json!({ "kind": "vm_trust_violated" })),
+            ),
+            (
+                snapshot_time_is_new,
+                "/vms",
+                serde_json::json!({ "name": "timed", "spec": { "cpu": { "cores": 1 },
+                    "memory_mib": 256, "snapshot_schedule": { "every": "daily", "keep": 3,
+                        "time": { "at": "18:00" } } } }),
             ),
             (
                 os_patching_is_new,

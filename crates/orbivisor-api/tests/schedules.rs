@@ -10,7 +10,7 @@ use common::{Client, Env, WAIT, vm_request};
 use orbivisor_api::{SnapshotScheduler, SnapshotSchedulerConfig};
 use orbivisor_driver::DriverError;
 use orbivisor_qemu::QmpError;
-use orbivisor_types::node::NodeSpec;
+use orbivisor_types::node::{NodeSpec, SNAPSHOT_TIME};
 use orbivisor_types::replication::ReplicationTarget;
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
@@ -379,6 +379,7 @@ async fn revert_keeps_the_current_schedule() {
             every: ScheduleEvery::Weekly,
             keep: 5,
             memory: false,
+            time: None,
         })
     );
 }
@@ -411,4 +412,35 @@ async fn scheduled_snapshots_of_a_replicated_vm_are_refused() {
     .await;
     scheduler.shutdown().await;
     assert!(snapshots(&env, vm).is_empty());
+}
+
+/// 예약의 시각은 모든 노드가 `snapshot-time`을 알 때만 받고, 주기와 맞지 않으면 400이다.
+#[tokio::test]
+async fn a_time_of_day_is_checked_and_gated() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let request = |name: &str, schedule: Value| {
+        let mut req = vm_request(name);
+        req["spec"]["snapshot_schedule"] = schedule;
+        req
+    };
+    let daily = json!({ "every": "daily", "keep": 3, "time": { "at": "18:00" } });
+    let (status, body) = admin.post("/vms", request("a", daily.clone())).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(
+        body["spec"]["snapshot_schedule"]["time"],
+        json!({ "at": "18:00", "days": [] }),
+        "{body}"
+    );
+    let bad = json!({ "every": "weekly", "keep": 3, "time": { "at": "18:00" } });
+    let (status, body) = admin.post("/vms", request("b", bad)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    env.without_feature(SNAPSHOT_TIME).await;
+    let (status, body) = admin.post("/vms", request("c", daily)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "cluster_upgrading", "{body}");
+    let plain = json!({ "every": "daily", "keep": 3 });
+    let (status, body) = admin.post("/vms", request("d", plain)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
 }

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
+use crate::backup_job::JobSchedule;
 use crate::cloud_init::{CloudInit, CloudInitError};
 use crate::cpu::{CpuError, CpuFlag, ResolvedCpu, validate_flags};
 use crate::numa::{
@@ -680,10 +681,13 @@ impl VmSpec {
                 }
             }
         }
-        if let Some(schedule) = &self.snapshot_schedule
-            && !(1..=MAX_SCHEDULE_KEEP).contains(&schedule.keep)
-        {
-            return Err(ValidationError::ScheduleKeep);
+        if let Some(schedule) = &self.snapshot_schedule {
+            if !(1..=MAX_SCHEDULE_KEEP).contains(&schedule.keep) {
+                return Err(ValidationError::ScheduleKeep);
+            }
+            if !schedule.time_ok() {
+                return Err(ValidationError::ScheduleTime);
+            }
         }
         if let Some(ha) = &self.ha
             && (ha.max_restart > MAX_HA_COUNT || ha.max_relocate > MAX_HA_COUNT)
@@ -988,6 +992,10 @@ pub enum ValidationError {
     TooManyNics,
     #[error("snapshot_schedule.keep must be between 1 and {MAX_SCHEDULE_KEEP}")]
     ScheduleKeep,
+    #[error(
+        "snapshot_schedule.time needs at as HH:MM (UTC); daily takes no days, weekly needs distinct days, and hourly takes no time"
+    )]
+    ScheduleTime,
     #[error("nics[{0}]: a NIC can have at most {MAX_NIC_SECURITY_GROUPS} security groups")]
     TooManySecurityGroups(usize),
     #[error("nics[{0}]: security group {1:?} is listed more than once")]
@@ -1122,7 +1130,7 @@ fn boot_slots(disks: &[Option<u8>], cdroms: &[Option<u8>]) -> (Vec<Option<u16>>,
 }
 
 /// 예약 스냅샷: 주기마다 스냅샷을 만들고, 예약으로 만든 것을 `keep`개만 남긴다.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SnapshotSchedule {
@@ -1132,6 +1140,23 @@ pub struct SnapshotSchedule {
     /// 실행 중이면 메모리도 저장한다.
     #[serde(default)]
     pub memory: bool,
+    /// 만들 시각(UTC): `daily`는 요일 없이, `weekly`는 요일과 함께. 없으면 마지막 예약 스냅샷에서 주기가 지났을 때
+    /// 만든다. `hourly`에는 쓸 수 없다. 모든 노드가 `snapshot-time`을 알아야 한다(409 `cluster_upgrading`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub time: Option<JobSchedule>,
+}
+
+impl SnapshotSchedule {
+    fn time_ok(&self) -> bool {
+        let Some(time) = &self.time else { return true };
+        time.validate().is_ok()
+            && match self.every {
+                ScheduleEvery::Hourly => false,
+                ScheduleEvery::Daily => time.days.is_empty(),
+                ScheduleEvery::Weekly => !time.days.is_empty(),
+            }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -3402,6 +3427,7 @@ mod tests {
                 every: ScheduleEvery::Daily,
                 keep: 7,
                 memory: false,
+                time: None,
             })
         );
         let back = serde_json::to_value(&spec).unwrap();
@@ -3430,6 +3456,7 @@ mod tests {
                 every: ScheduleEvery::Hourly,
                 keep,
                 memory: true,
+                time: None,
             });
             s.validate()
         };
@@ -3440,6 +3467,34 @@ mod tests {
             with_keep(MAX_SCHEDULE_KEEP + 1),
             Err(ValidationError::ScheduleKeep)
         );
+    }
+
+    /// 시각(UTC): 매일은 시각만, 매주는 요일까지, 매시간은 시각이 없다.
+    #[test]
+    fn validate_checks_schedule_time() {
+        let check = |every: &str, time: serde_json::Value| {
+            let mut json = sample_json();
+            json["snapshot_schedule"] =
+                serde_json::json!({ "every": every, "keep": 7, "time": time });
+            serde_json::from_value::<VmSpec>(json).unwrap().validate()
+        };
+        let at = |days: &[&str]| serde_json::json!({ "at": "18:00", "days": days });
+        assert_eq!(check("daily", at(&[])), Ok(()));
+        assert_eq!(check("weekly", at(&["sun"])), Ok(()));
+        assert_eq!(check("weekly", at(&["mon", "thu"])), Ok(()));
+        for (every, time) in [
+            ("hourly", at(&[])),
+            ("daily", at(&["mon"])),
+            ("weekly", at(&[])),
+            ("weekly", at(&["mon", "mon"])),
+            ("daily", serde_json::json!({ "at": "24:00" })),
+        ] {
+            assert_eq!(
+                check(every, time.clone()),
+                Err(ValidationError::ScheduleTime),
+                "{every} {time}"
+            );
+        }
     }
 
     #[test]

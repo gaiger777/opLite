@@ -295,6 +295,13 @@ pub(crate) fn adapt_spec(
     if spec.placement.as_ref().is_some_and(|p| p.trusted_host) {
         require_feature(&state.cluster, orbivisor_types::node::TRUST_PLACEMENT)?;
     }
+    // 옛 노드는 예약 스냅샷의 시각을 풀지 못한다: 시각만 버린다(주기대로 만든다).
+    if let Some(schedule) = spec.snapshot_schedule.as_mut()
+        && schedule.time.is_some()
+        && !missing_feature(&state.cluster, orbivisor_types::node::SNAPSHOT_TIME)?.is_empty()
+    {
+        schedule.time = None;
+    }
     // 옛 노드는 VM 최적 배치 옵션을 풀지 못한다: 버린다(균형 조정기가 옮길 수 있다).
     if spec.placement.is_some() && !missing_feature(&state.cluster, PLACEMENT)?.is_empty() {
         spec.placement = None;

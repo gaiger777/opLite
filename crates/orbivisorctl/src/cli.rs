@@ -4429,15 +4429,25 @@ struct ScheduleArgs {
     /// 실행 중이면 메모리 상태도 포함한다.
     #[arg(long, requires = "every")]
     memory: bool,
+    /// 생성할 시각 `HH:MM`(UTC, 매일·매주만). 생략하면 마지막 예약 스냅샷에서 주기가 지났을 때 생성한다.
+    #[arg(long, requires = "every")]
+    at: Option<String>,
+    /// 매주 생성할 요일(쉼표로 구분, UTC)
+    #[arg(long, value_enum, value_delimiter = ',', requires = "at")]
+    days: Vec<Day>,
     /// 예약을 비활성화한다. 이미 생성한 스냅샷은 남는다.
-    #[arg(long, conflicts_with_all = ["every", "keep", "memory"])]
+    #[arg(long, conflicts_with_all = ["every", "keep", "memory", "at"])]
     off: bool,
 }
 
 /// 설정할 예약(`snapshot_schedule` 값). 주기를 주지 않았으면 `None`이다.
 fn schedule_value(args: &ScheduleArgs) -> Option<Value> {
     let (every, keep) = args.every.zip(args.keep)?;
-    Some(json!({ "every": value_name(every), "keep": keep, "memory": args.memory }))
+    let mut schedule = json!({ "every": value_name(every), "keep": keep, "memory": args.memory });
+    if let Some(at) = &args.at {
+        schedule["time"] = json!({ "at": at, "days": days_value(&args.days) });
+    }
+    Some(schedule)
 }
 
 #[derive(Subcommand)]
@@ -13599,8 +13609,18 @@ fn describe_schedule(vm: &Value) -> String {
         } else {
             ""
         };
+        let time = match s["time"]["at"].as_str() {
+            Some(at) => match s["time"]["days"].as_array() {
+                Some(days) if !days.is_empty() => {
+                    let days: Vec<String> = days.iter().map(cell).collect();
+                    format!(" on {} at {at} UTC", days.join(","))
+                }
+                _ => format!(" at {at} UTC"),
+            },
+            None => String::new(),
+        };
         format!(
-            "schedule: {}, keep {}{memory}\n",
+            "schedule: {}{time}, keep {}{memory}\n",
             cell(&s["every"]),
             cell(&s["keep"])
         )
@@ -14860,6 +14880,15 @@ mod tests {
             schedule_value(&s),
             Some(json!({ "every": "hourly", "keep": 3, "memory": false }))
         );
+        // 시각(UTC)과 요일
+        let weekly = ["--every", "weekly", "--keep", "4", "--at", "18:00"];
+        let s = schedule(&[&weekly[..], &["--days", "sun,wed"]].concat()).unwrap();
+        assert_eq!(
+            schedule_value(&s),
+            Some(json!({ "every": "weekly", "keep": 4, "memory": false,
+                "time": { "at": "18:00", "days": ["sun", "wed"] } }))
+        );
+        assert!(schedule(&["--at", "18:00"]).is_err());
         // 옵션이 없으면 보기만 한다.
         let s = schedule(&[]).unwrap();
         assert!(!s.off && schedule_value(&s).is_none());
@@ -16307,6 +16336,19 @@ mod tests {
             )),
             "schedule: daily, keep 7, with memory\n"
         );
+        for (time, text) in [
+            (json!({ "at": "18:00", "days": [] }), "daily at 18:00 UTC"),
+            (
+                json!({ "at": "18:00", "days": ["sun", "wed"] }),
+                "daily on sun,wed at 18:00 UTC",
+            ),
+        ] {
+            let schedule = json!({ "every": "daily", "keep": 7, "memory": false, "time": time });
+            assert_eq!(
+                describe_schedule(&vm(schedule, Value::Null)),
+                format!("schedule: {text}, keep 7\n")
+            );
+        }
         // 마지막 예약 오류가 있으면 한 줄 더
         assert_eq!(
             describe_schedule(&vm(

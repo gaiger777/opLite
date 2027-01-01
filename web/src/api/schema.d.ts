@@ -41174,6 +41174,11 @@ export interface components {
             keep: number;
             /** @description 실행 중이면 메모리도 저장한다. */
             memory?: boolean;
+            /**
+             * @description 만들 시각(UTC): `daily`는 요일 없이, `weekly`는 요일과 함께. 없으면 마지막 예약 스냅샷에서 주기가 지났을 때
+             *     만든다. `hourly`에는 쓸 수 없다. 모든 노드가 `snapshot-time`을 알아야 한다(409 `cluster_upgrading`).
+             */
+            time?: components["schemas"]["JobSchedule"];
         };
         SnapshotSpec: {
             description?: string;

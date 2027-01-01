@@ -34,7 +34,7 @@ cargo run -p orbivisorctl -- vm snapshot list web      # 나무 모양, 현재 �
 cargo run -p orbivisorctl -- vm clone web web-copy   # 지금 상태에서 새 VM(켜져 있어도 된다, --snapshot before: 그 스냅샷에서)
 cargo run -p orbivisorctl -- vm snapshot revert web before
 cargo run -p orbivisorctl -- vm snapshot delete web before
-cargo run -p orbivisorctl -- vm snapshot schedule web --every daily --keep 7   # 예약 스냅샷(--memory, 끄기 --off)
+cargo run -p orbivisorctl -- vm snapshot schedule web --every daily --keep 7   # 예약 스냅샷(--memory, 시각 --at 18:00 UTC, 매주는 --days sun,wed, 끄기 --off)
 cargo run -p orbivisorctl -- vm snapshot schedule web  # 지금 예약과 마지막 예약 실패
 cargo run -p orbivisorctl -- volume resize root --size 2G   # 늘리기만, 실행 중에도 된다
 ```

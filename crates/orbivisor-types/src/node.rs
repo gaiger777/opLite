@@ -1146,6 +1146,7 @@ pub const FEATURES: &[&str] = &[
     RANSOMWARE_GUARD,
     AI_REMEDIATION,
     TRUST_PLACEMENT,
+    SNAPSHOT_TIME,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1595,6 +1596,9 @@ pub const AI_REMEDIATION: &str = "ai-remediation";
 /// 신뢰 기반 배치(계획 205): VM `placement.trusted_host`, 폴더 `trusted_hosts`, 경보 조건 `vm_trust_violated`. 옛 노드는 새 칸을 풀지 못하고
 /// 요구를 보지 않고 켜므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const TRUST_PLACEMENT: &str = "trust-placement";
+/// 예약 스냅샷의 시각: VM `snapshot_schedule.time`. 옛 노드는 새 칸을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409
+/// `cluster_upgrading`).
+pub const SNAPSHOT_TIME: &str = "snapshot-time";
 /// HA 게스트 감시의 건강 검사(계획 158): `ha.guest_watch.mode` = `app`. 옛 노드는 새 칸이 든 정책을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const GUEST_WATCH_APP: &str = "guest-watch-app";
@@ -2714,6 +2718,7 @@ mod tests {
                 "ransomware-guard",
                 "ai-remediation",
                 "trust-placement",
+                "snapshot-time",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

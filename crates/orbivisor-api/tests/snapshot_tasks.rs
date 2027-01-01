@@ -2095,6 +2095,7 @@ async fn scheduled_lvm_snapshot_leaves_out_memory() {
         every: orbivisor_types::vm::ScheduleEvery::Hourly,
         keep: 3,
         memory: true,
+        time: None,
     });
     env.cluster
         .update_spec(vm, Some(current.revision), current.labels.clone(), &spec)

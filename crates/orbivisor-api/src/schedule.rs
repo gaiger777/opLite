@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
+use orbivisor_types::backup_job::{JobSchedule, last_run};
 use orbivisor_types::node::NodeSpec;
 use orbivisor_types::snapshot::{Snapshot, SnapshotPhase, SnapshotSpec};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec};
@@ -144,6 +145,27 @@ fn auto_name(now: u64, snapshots: &[Snapshot]) -> String {
         .unwrap()
 }
 
+/// 시각을 정한 예약(UTC)이 지금 만들 차례인지. 지나간 마지막 시각(`slot`)의 것을 아직 만들지 않았으면 만든다 — 그때
+/// 리더가 없었어도 뒤에 한 번 만든다. 예약 스냅샷이 하나도 없으면 방금 둔 예약일 수 있으므로 그 시각에서 한 시간까지만 그렇게
+/// 본다. 그 시각 뒤에 거절된 것은 한 시간 뒤에, 보낸 Task가 실패한 것은 다음 시각에 다시 한다.
+fn time_due(
+    time: &JobSchedule,
+    now: u64,
+    hour: Duration,
+    last: Option<u64>,
+    attempt: Option<Attempt>,
+) -> bool {
+    let slot = last_run(time, now);
+    if last.is_some_and(|last| last >= slot) {
+        return false;
+    }
+    match attempt {
+        Some(Attempt::Sent(at)) if at >= slot => false,
+        Some(Attempt::Refused(at)) if at >= slot => now >= at + hour.as_secs(),
+        _ => last.is_some() || now < slot + hour.as_secs(),
+    }
+}
+
 /// VM 하나에 지금 할 일. `snapshots`는 이 VM의 스냅샷이다. 예약이 없거나, 이 VM의 스냅샷·복제
 /// Task가 끝나지 않았거나, 만드는 중인 스냅샷이 있으면 아무것도 하지 않는다. 보관 개수를 넘었으면
 /// 한 번에 하나씩 지우고(만들지 않는다), 아니면 마지막 예약 스냅샷에서 주기가 지났을 때 만든다.
@@ -160,7 +182,7 @@ fn plan(
     attempts: &Attempts,
     block_disks: bool,
 ) -> Option<Plan> {
-    let schedule = vm.spec.snapshot_schedule?;
+    let schedule = vm.spec.snapshot_schedule.as_ref()?;
     let busy = tasks.iter().any(|t| {
         t.spec.target == vm.id
             && !t.status.state.is_finished()
@@ -194,17 +216,21 @@ fn plan(
             return Some(Plan::Delete(oldest));
         }
     }
-    let period = period_secs(schedule.every, hour);
-    let retry = attempts.create.map(|a| match a {
-        Attempt::Refused(at) => at + hour.as_secs(),
-        Attempt::Sent(at) => at + period,
-    });
-    let due = scheduled
-        .last()
-        .and_then(|s| s.status.created_at)
-        .map(|last| last + period)
-        .max(retry);
-    if due.is_some_and(|due| now < due) {
+    let last = scheduled.last().and_then(|s| s.status.created_at);
+    let due = match &schedule.time {
+        Some(time) => time_due(time, now, hour, last, attempts.create),
+        None => {
+            let period = period_secs(schedule.every, hour);
+            let retry = attempts.create.map(|a| match a {
+                Attempt::Refused(at) => at + hour.as_secs(),
+                Attempt::Sent(at) => at + period,
+            });
+            last.map(|last| last + period)
+                .max(retry)
+                .is_none_or(|due| now >= due)
+        }
+    };
+    if !due {
         return None;
     }
     let running = vm.status.phase == VmPhase::Running;
@@ -466,6 +492,7 @@ pub(crate) async fn set_schedule_error(
 
 #[cfg(test)]
 mod tests {
+    use orbivisor_types::backup_job::Weekday;
     use orbivisor_types::resource::Resource;
     use orbivisor_types::snapshot::SnapshotStatus;
     use orbivisor_types::task::{TaskState, TaskStatus};
@@ -518,6 +545,7 @@ mod tests {
                     every,
                     keep,
                     memory,
+                    time: None,
                 }),
                 ha: None,
                 placement: None,
@@ -697,6 +725,77 @@ mod tests {
         // 테스트용 짧은 한 시간
         let last = snap(&hourly, "a", true, Some(NOW - 2));
         assert!(plan(NOW, Duration::from_secs(2), &hourly, &[last], &[]).is_some());
+    }
+
+    /// NOW는 2026-10-27(화) 05:07:00 UTC다.
+    fn timed(every: ScheduleEvery, at: &str, days: &[Weekday]) -> Vm {
+        let mut vm = vm(every, 3, false);
+        let schedule = vm.spec.snapshot_schedule.as_mut().unwrap();
+        schedule.time = Some(JobSchedule {
+            at: at.into(),
+            days: days.to_vec(),
+        });
+        vm
+    }
+
+    #[test]
+    fn a_time_of_day_is_kept() {
+        let daily = timed(ScheduleEvery::Daily, "05:00", &[]);
+        let slot = NOW - 7 * 60;
+        // 오늘 05:00의 것을 아직 만들지 않았다. 어제 것이 몇 시였는지는 상관없다.
+        let late = snap(&daily, "a", true, Some(slot - 3600));
+        let snaps = std::slice::from_ref(&late);
+        assert_eq!(plan(slot - 1, HOUR, &daily, snaps, &[]), None);
+        assert!(plan(slot, HOUR, &daily, snaps, &[]).is_some());
+        // 그 시각에 돌지 못했으면(리더가 없었다) 뒤에라도 만든다.
+        assert!(plan(slot + 9 * 3600, HOUR, &daily, snaps, &[]).is_some());
+        // 만들었으면 내일 05:00까지 기다린다.
+        let made = snap(&daily, "b", true, Some(slot + 40));
+        let snaps = std::slice::from_ref(&made);
+        assert_eq!(plan(slot + 24 * 3600 - 1, HOUR, &daily, snaps, &[]), None);
+        assert!(plan(slot + 24 * 3600, HOUR, &daily, snaps, &[]).is_some());
+    }
+
+    /// 낮에 새로 둔 예약이 지나간 새벽 것을 바로 만들지 않는다.
+    #[test]
+    fn a_new_timed_schedule_waits_for_its_time() {
+        let daily = timed(ScheduleEvery::Daily, "03:00", &[]);
+        assert_eq!(plan(NOW, HOUR, &daily, &[], &[]), None);
+        let tomorrow = NOW - 7 * 60 - 2 * 3600 + 24 * 3600;
+        assert_eq!(plan(tomorrow - 1, HOUR, &daily, &[], &[]), None);
+        assert!(plan(tomorrow, HOUR, &daily, &[], &[]).is_some());
+    }
+
+    #[test]
+    fn a_weekly_schedule_runs_on_its_days() {
+        let weekly = timed(
+            ScheduleEvery::Weekly,
+            "05:00",
+            &[Weekday::Mon, Weekday::Thu],
+        );
+        let monday = NOW - 7 * 60 - 24 * 3600;
+        let made = snap(&weekly, "a", true, Some(monday + 30));
+        let snaps = std::slice::from_ref(&made);
+        assert_eq!(plan(NOW, HOUR, &weekly, snaps, &[]), None);
+        let thursday = monday + 3 * 24 * 3600;
+        assert_eq!(plan(thursday - 1, HOUR, &weekly, snaps, &[]), None);
+        assert!(plan(thursday, HOUR, &weekly, snaps, &[]).is_some());
+    }
+
+    #[test]
+    fn a_timed_schedule_retries_refusals_hourly_and_failures_next_time() {
+        let daily = timed(ScheduleEvery::Daily, "05:00", &[]);
+        let slot = NOW - 7 * 60;
+        // 거절(바쁨·노드 오프라인)은 한 시간마다 — 첫 스냅샷이어도 그날을 거르지 않는다.
+        let refused = Attempt::Refused(slot);
+        assert_eq!(after(slot + 3599, &daily, &[], refused), None);
+        assert!(after(slot + 3600, &daily, &[], refused).is_some());
+        let refused = Attempt::Refused(slot + 3600);
+        assert!(after(slot + 2 * 3600, &daily, &[], refused).is_some());
+        // 보낸 Task가 실패했으면 다음 시각에
+        let sent = Attempt::Sent(slot);
+        assert_eq!(after(slot + 23 * 3600, &daily, &[], sent), None);
+        assert!(after(slot + 24 * 3600, &daily, &[], sent).is_some());
     }
 
     #[test]

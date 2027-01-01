@@ -1637,6 +1637,7 @@ pub(crate) mod tests {
                 "ransomware-guard",
                 "ai-remediation",
                 "trust-placement",
+                "snapshot-time",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1831,6 +1832,7 @@ pub(crate) mod tests {
                 "ransomware-guard",
                 "ai-remediation",
                 "trust-placement",
+                "snapshot-time",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2044,6 +2046,7 @@ pub(crate) mod tests {
                 "ransomware-guard",
                 "ai-remediation",
                 "trust-placement",
+                "snapshot-time",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2477,6 +2480,7 @@ pub(crate) mod tests {
                     "ransomware-guard",
                     "ai-remediation",
                     "trust-placement",
+                    "snapshot-time",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

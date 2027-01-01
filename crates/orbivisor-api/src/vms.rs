@@ -487,6 +487,10 @@ pub(crate) fn prepare_with(
         require_feature(&state.cluster, orbivisor_types::node::KERNEL_IPAM)?;
     }
     check_nic_queues(state, spec)?;
+    // 예약 스냅샷의 시각은 옛 노드가 풀지 못한다(검증보다 먼저).
+    if (spec.snapshot_schedule.as_ref()).is_some_and(|s| s.time.is_some()) {
+        require_feature(&state.cluster, orbivisor_types::node::SNAPSHOT_TIME)?;
+    }
     // 허용 주소(계획 139-2)는 옛 노드가 풀지 못한다(NIC의 모르는 칸 — 검증보다 먼저).
     if spec.nics.iter().any(|n| !n.allowed_addresses.is_empty()) {
         require_feature(&state.cluster, orbivisor_types::node::NIC_ALLOWED_ADDRESSES)?;

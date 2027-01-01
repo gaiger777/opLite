@@ -1115,7 +1115,7 @@ async fn write_reverted_spec(ctx: &Ctx, vm_id: Uuid, snapshot: &Snapshot) -> Res
         let mut spec = snapshot.spec.vm_spec.clone();
         spec.node = vm.spec.node;
         // 예약·HA·고정은 스냅샷 때의 것이 아니라 지금 것을 지킨다.
-        spec.snapshot_schedule = vm.spec.snapshot_schedule;
+        spec.snapshot_schedule = vm.spec.snapshot_schedule.clone();
         spec.ha = vm.spec.ha.clone();
         spec.placement = vm.spec.placement;
         // 폴더도 지금 것이다: 되돌리기가 VM을 옛 폴더로 옮기면 옮기기 권한 없이 폴더를 바꾸게 된다.

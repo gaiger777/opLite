@@ -655,3 +655,5 @@
 1 fa9a4a65967432d9de4279d8d3c24881aaf86081a6215ff9982f4673b95492d8
 # 0.1.70: 정책 시뮬레이션 응답(FlowSimulation)의 partly_observed_nics(저장하지 않는 응답 자료형, 선택 칸) — 같은 번호
 1 3368b7f8989b1c0f98a2be93c385691497d5b49bb36ef18689526169d0c8f379
+# 0.1.74: 예약 스냅샷의 시각(SnapshotSchedule.time — 선택 칸, 모든 노드가 `snapshot-time`을 알 때만 적힌다) — 같은 번호
+1 45206c095e1ce4df2b20bf5ee3d7b3ed111fa7c80778ab0dfd25bf8e314fb3af

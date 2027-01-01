@@ -339,6 +339,18 @@ pub fn next_run(schedule: &JobSchedule, after: u64) -> u64 {
     }
 }
 
+/// `now`까지의 마지막 실행 시각(유닉스 초). 검증한 일정을 받는다(요일이 있어도 이레 안에 하나는 있다).
+pub fn last_run(schedule: &JobSchedule, now: u64) -> u64 {
+    let mut run = next_run(schedule, now.saturating_sub(7 * DAY));
+    loop {
+        let next = next_run(schedule, run);
+        if next > now {
+            return run;
+        }
+        run = next;
+    }
+}
+
 /// 보존 규칙: 최신 `last`개, 그다음 날(UTC)·ISO 주·달마다 가장 새 것 하나씩 `daily`·`weekly`·`monthly`개.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -842,6 +854,17 @@ mod tests {
         }
         // 1970-01-01(목) 기준이 맞는지: 2026-11-02는 월요일
         assert_eq!(next_run(&schedule("00:00", &[Mon]), MON - 1), MON);
+        // 마지막 실행: 정각이면 그 시각, 아니면 그 앞의 것
+        let weekly = schedule("03:00", &[Mon, Wed]);
+        for (now, want) in [
+            (at(2, 3, 0), at(2, 3, 0)),
+            (at(2, 3, 0) - 1, at(0, 3, 0)),
+            (at(6, 23, 0), at(2, 3, 0)),
+            (at(7, 3, 0) - 1, at(2, 3, 0)),
+        ] {
+            assert_eq!(last_run(&weekly, now), want, "{now}");
+        }
+        assert_eq!(last_run(&every, at(1, 2, 0)), at(0, 3, 0));
     }
 
     /// 만든 시각 순서인 id(같은 시각이면 입력 순서). 백업 id(v7)처럼 만든 순서를 따른다.

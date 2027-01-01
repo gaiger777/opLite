@@ -163,6 +163,28 @@ ConfigDrive2, 패키지 설치 필드(`vendor_data`로 한다), 클라우드 이
 strict=on`은 모든 VM 명령줄을 바꾸므로 쓰지 않음). 받기 Task의 원래 URL(`user:password@`·쿼리)은 응답에서는 가리지만
 클러스터 저장소에는 남으므로 오래 쓰는 비밀이 든 URL은 피한다.
 
+## 예약 스냅샷
+
+VM마다 예약 하나를 둔다(`snapshot_schedule` — 주기 `hourly`·`daily`·`weekly`, 보존 개수 1~100, 메모리). 리더가 1분마다 보고 때가 된 VM의
+스냅샷 `auto-YYYYMMDD-HHMM`을 만들고, 보존 개수를 넘은 **예약** 스냅샷만 오래된 것부터 지운다(손으로 만든 것은 남는다).
+
+```bash
+orbivisorctl vm snapshot schedule web --every daily --keep 7                                   # 마지막 예약 스냅샷에서 24시간 뒤
+orbivisorctl vm snapshot schedule web --every daily --keep 7 --at 17:00                        # 날마다 17:00 UTC
+orbivisorctl vm snapshot schedule web --every weekly --keep 4 --at 17:00 --days sun,wed
+orbivisorctl vm snapshot schedule web --off
+```
+
+- **시각과 요일**(`time: {at, days}`, 0.1.74, 기능 `snapshot-time`): `daily`는 시각만, `weekly`는 시각과 요일, `hourly`는 둘 다 받지 않는다
+  (**400**). 시각은 UTC로 저장하고 웹은 브라우저의 시간대로 보인다. 모든 노드가 이 기능을 알 때만 받는다(**409** `cluster_upgrading`).
+  시각이 없는 예약은 전처럼 마지막 예약 스냅샷에서 주기가 지나면 만든다.
+- **놓친 때**: 그 시각에 클러스터가 꺼져 있었으면 다시 켜진 뒤 한 번 만든다. 예약을 새로 둔 VM은 이미 지난 시각의 것을 뒤늦게 만들지 않는다
+  (그 시각에서 한 시간 안이면 만든다).
+- **실패**: VM이 다른 작업 중이라 거절됐으면 한 시간 뒤 다시 하고, 만들다 실패했으면 다음 시각에 한다. 까닭은 `status.schedule_error`다.
+- **둘 수 없는 VM**: 템플릿, 무중단 이중화 VM, 다른 노드로 복제하는 VM. 스냅샷을 지원하지 않는 디스크의 VM은 예약이 실패한다.
+- **웹**: 보호 › 스냅샷이 모든 VM의 스냅샷(만들기·되돌리기·지우기)과 예약(여러 VM에 함께 두기·지우기, 다음 실행, 실패 까닭)을 보인다. VM의
+  스냅샷 탭과 편집의 예약 칸도 같은 설정을 본다.
+
 ## VM 복제
 
 ```bash
