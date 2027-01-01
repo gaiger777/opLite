@@ -73,7 +73,7 @@ it("keeps the menus that lead back here, and explains what a role cannot see any
   expect(within(users).queryByRole("checkbox")).toBeNull();
   expect(users).toHaveTextContent("Always");
   // 관리자만 쓰는 메뉴(사용자 2026-12-31)는 다른 역할에 켤 수 없고, 까닭을 말한다
-  for (const menu of [/^Fleet/, /^Settings/, /^Users & permissions/, /^Security patches/]) {
+  for (const menu of [/^Fleet/, /^Settings/, /^Users & permissions/, /^Security check & patches/]) {
     const row = within(table).getByRole("row", { name: menu });
     for (const role of ["Operator", "Viewer", "Auditor"]) {
       expect(row).toHaveTextContent(

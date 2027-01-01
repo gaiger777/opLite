@@ -222,7 +222,6 @@ it.each([
       "Lockdown, trust & audit",
       "Certificates",
       "Key providers",
-      "Security check",
     ],
   ],
 ] as const)("opens %s lazily", async (path, title, tabs) => {
