@@ -371,6 +371,10 @@ async fn pausing_and_testing_follow_the_record() {
     for what in ["pause", "resume", "test-failover"] {
         refused(post(what).await, "ft_off");
     }
+    // 켠 적이 없어 노드도 없는 VM
+    let (status, body) = admin.post("/vms", vm_request("new")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    refused(admin.post("/vms/new/ft/pause", Value::Null).await, "ft_off");
     on(&admin).await;
     refused(post("resume").await, "ft_state");
     refused(post("test-failover").await, "ft_state");

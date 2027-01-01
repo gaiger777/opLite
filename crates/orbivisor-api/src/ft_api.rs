@@ -275,8 +275,14 @@ pub(crate) fn check_use(
     check_use_of(state, principal, vm, spec, current)
 }
 
-/// 끝나지 않은 Task가 이중화와 함께 하지 못하는 것이거나 이중화를 끄는 중이면 409 `vm_busy`
+/// 끝나지 않은 Task가 이중화와 함께 하지 못하는 것이거나, 이중화를 끄는 중이거나, [`rehome`] 뒤에 마이그레이션이 끝났으면 409 `vm_busy`
 fn check_idle(cluster: &Cluster, vm: &Vm) -> Result<(), ApiError> {
+    if strayed(vm) {
+        return Err(ApiError::conflict(
+            "vm_busy",
+            format!("VM {:?} has just moved to another node; try again", vm.name),
+        ));
+    }
     let (_, tasks) = cluster.list::<TaskSpec>()?;
     for t in tasks.iter().filter(|t| !t.status.state.is_finished()) {
         let (op, target) = (&t.spec.op, t.spec.target);
@@ -599,6 +605,7 @@ async fn rewrite(
         let ft = match (status.ft.take(), current.spec.node) {
             (Some(ft), _) => ft,
             (None, Some(node)) => FtStatus::new(node),
+            (None, None) if !holds(&current) => return Err(off(&current)),
             (None, None) => {
                 return Err(ApiError::conflict(
                     "ft_state",
@@ -622,6 +629,23 @@ async fn rewrite(
 mod tests {
     use super::*;
     use crate::tasks::tests::one_node_cluster;
+
+    /// 켜기를 적기 직전에 마이그레이션이 끝났으면, 옛 노드를 가리키는 기록으로 켜지 않는다.
+    #[tokio::test]
+    async fn a_move_that_just_ended_refuses_turning_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let cluster = one_node_cluster(dir.path()).await;
+        let (old, new) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let spec = serde_json::json!({
+            "cpu": { "sockets": 1, "cores": 1 }, "memory_mib": 64, "firmware": "uefi", "machine": "virt",
+            "node": new,
+        });
+        let mut vm: Vm = Resource::new("web", serde_json::from_value(spec).unwrap());
+        for (primary, ok) in [(new, true), (old, false)] {
+            vm.status.ft = Some(FtStatus::new(primary));
+            assert_eq!(check_idle(&cluster, &vm).is_ok(), ok, "{primary}");
+        }
+    }
 
     /// 끄는 사이 다른 노드가 이어 갔으면, 읽어 둔 옛 기록이 아니라 지금의 주 노드에 시킨다.
     #[tokio::test]
