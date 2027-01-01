@@ -1096,7 +1096,10 @@
     "range": "{{from}}–{{to}} of {{total}}",
     "labelTop": "Pages, above the table",
     "previousPage": "Previous page",
-    "nextPage": "Next page"
+    "nextPage": "Next page",
+    "size": "Rows per page",
+    "sizeFit": "Fit to window",
+    "sizeOf": "{{n}} rows"
   },
   "common": {
     "resize": "Resize",

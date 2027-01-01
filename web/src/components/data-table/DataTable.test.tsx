@@ -647,10 +647,43 @@ describe("plan 85 list rules", () => {
     });
   });
 
+  it("lets the user choose the rows per page and remembers it for this table", async () => {
+    const height = window.innerHeight;
+    Object.defineProperty(window, "innerHeight", { value: 900, configurable: true });
+    try {
+      const { unmount } = renderPage(<Fit rows={many(30)} />);
+      const shown = async () => {
+        const table = await screen.findByRole("table", { name: "Fit" });
+        return within(table).getAllByRole("row").length - 1;
+      };
+      const size = () => screen.getByRole("combobox", { name: "Rows per page" });
+      expect(await shown()).toBe(14);
+      expect(size()).toHaveDisplayValue("Fit to window");
+      await userEvent.selectOptions(size(), "10 rows");
+      expect(await shown()).toBe(10);
+      // 정렬과 열을 바꿔도 남는다.
+      await userEvent.click(screen.getByRole("button", { name: /Name/ }));
+      await userEvent.click(screen.getByRole("button", { name: "Columns" }));
+      await userEvent.click(screen.getByRole("checkbox", { name: "Kind" }));
+      unmount();
+      renderPage(<Fit rows={many(30)} />);
+      expect(await shown()).toBe(10);
+      // 한 페이지에 다 보여 넘기기가 없어도 다시 고를 수 있다.
+      await userEvent.selectOptions(size(), "100 rows");
+      expect(await shown()).toBe(30);
+      expect(screen.queryByRole("navigation", { name: /Pages/ })).not.toBeInTheDocument();
+      await userEvent.selectOptions(size(), "Fit to window");
+      expect(await shown()).toBe(14);
+    } finally {
+      Object.defineProperty(window, "innerHeight", { value: height, configurable: true });
+    }
+  });
+
   it("has no paging row when everything fits on one page", async () => {
     renderPage(<Fit rows={many(9)} />);
     await screen.findByRole("table", { name: "Fit" });
     expect(screen.queryByRole("navigation", { name: /Pages/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Rows per page" })).not.toBeInTheDocument();
   });
 });
 

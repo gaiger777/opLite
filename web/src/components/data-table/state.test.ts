@@ -41,6 +41,13 @@ it("drops broken saved settings", () => {
   expect(readCols(U, "vms")).toEqual({ hidden: [] });
   window.localStorage.setItem(`opl.${U}.cols.pools`, JSON.stringify({ hidden: [1, "kind"] }));
   expect(readCols(U, "pools")).toEqual({ hidden: ["kind"] });
+  // 고를 수 있는 행 수만 받는다.
+  for (const rows of [7, 0, "20", null]) {
+    window.localStorage.setItem(`opl.${U}.cols.pools`, JSON.stringify({ hidden: [], rows }));
+    expect(readCols(U, "pools")).toEqual({ hidden: [] });
+  }
+  writeCols(U, "pools", { hidden: [], rows: 20 });
+  expect(readCols(U, "pools")).toEqual({ hidden: [], rows: 20 });
   window.localStorage.setItem(
     `opl.${U}.views.vms`,
     JSON.stringify([{ name: 1 }, { name: "a", query: "q=1" }]),

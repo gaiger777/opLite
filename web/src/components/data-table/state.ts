@@ -1,5 +1,5 @@
 // 공통 표의 상태(설계 §5.3): 검색·정렬·거름은 URL 쿼리에(링크로 나눌 수 있게), 저장 보기는 `{user}.views.{table}`,
-// 숨긴 열과 마지막 정렬은 `{user}.cols.{table}`에 둔다(브라우저 저장, 실패는 무시, 사용자별).
+// 숨긴 열, 마지막 정렬, 한 페이지의 행 수는 `{user}.cols.{table}`에 둔다(브라우저 저장, 실패는 무시, 사용자별).
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router";
 
@@ -57,10 +57,14 @@ export function writeViews(user: string, table: string, views: View[]) {
   writeUserPref(user, `views.${table}`, JSON.stringify(views));
 }
 
-/** 열 설정: 숨긴 열과 마지막으로 고른 정렬 */
+/** 사용자가 고를 수 있는 한 페이지의 행 수 */
+export const ROWS_PER_PAGE: readonly number[] = [10, 20, 50, 100];
+
+/** 열 설정: 숨긴 열, 마지막으로 고른 정렬, 고른 한 페이지의 행 수(없으면 표가 정한 대로) */
 export interface ColPrefs {
   hidden: string[];
   sort?: string;
+  rows?: number;
 }
 
 /**
@@ -74,6 +78,7 @@ export function readCols(user: string, table: string): ColPrefs {
         ? value.hidden.filter((h): h is string => typeof h === "string")
         : [],
       ...(typeof value.sort === "string" && { sort: value.sort }),
+      ...(value.rows !== undefined && ROWS_PER_PAGE.includes(value.rows) && { rows: value.rows }),
     };
   }
   if (table === "vms") {

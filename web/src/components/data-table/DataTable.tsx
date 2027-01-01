@@ -29,6 +29,7 @@ import { DockPanel, useWide } from "@/components/data-table/DockPanel";
 import { ColumnMenu, ViewMenu } from "@/components/data-table/Toolbar";
 import {
   readCols,
+  ROWS_PER_PAGE,
   type Sort,
   type TableState,
   type View,
@@ -245,7 +246,8 @@ interface Props<T> {
   toolbarEnd?: ReactNode;
   /**
    * 주면 이만큼씩 페이지를 나눈다(계획 77-6 — 긴 목록을 한 쪽에 다 그리지 않게). 단축키·고르기는 지금 페이지 안에서다.
-   * `"fit"`은 창 높이에 맞는 줄 수다(계획 85 — 스크롤 최소). 쪽이 둘 이상이면 넘기기가 표 위(작게)와 아래에 보인다.
+   * `"fit"`은 창 높이에 맞는 줄 수다(계획 85 — 스크롤 최소). 쪽이 둘 이상이면 넘기기가 표 위(작게)와 아래에 보인다. 사용자가 표 위에서
+   * 행 수를 고르면 그것이 먼저다.
    */
   pageSize?: number | "fit";
   /**
@@ -332,6 +334,7 @@ export function DataTable<T>(props: Props<T>) {
   const selectable = props.bulk !== undefined;
   const { user } = usePrincipal();
   const [hidden, setHidden] = useState(() => readCols(user, props.id).hidden);
+  const [chosenSize, setChosenSize] = useState(() => readCols(user, props.id).rows);
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   // 고른 행의 id(행이 바뀌거나 다시 정렬돼도 같은 행을 가리킨다)
   const [active, setActive] = useState<string | null>(null);
@@ -490,7 +493,8 @@ export function DataTable<T>(props: Props<T>) {
     FIT_MIN_ROWS,
     useFitRows(props.pageSize === "fit", props.fit) - (props.pinned?.length ?? 0),
   );
-  const pageSize = props.rowGroups ? undefined : props.pageSize === "fit" ? fit : props.pageSize;
+  const ownSize = props.pageSize === "fit" ? fit : props.pageSize;
+  const pageSize = props.rowGroups || ownSize === undefined ? undefined : (chosenSize ?? ownSize);
   const paged = usePage(
     openRows,
     pageSize ?? Math.max(openRows.length, 1),
@@ -841,12 +845,16 @@ export function DataTable<T>(props: Props<T>) {
   }
   const searchable = wantsSearch || (searchSeen && props.search !== undefined);
   const paging = pageSize !== undefined && paged.pageCount > 1;
+  // 가장 작은 선택보다 긴 목록에 보인다. 크게 골라 한 페이지에 다 보여도, 다시 고를 수 있게 남긴다.
+  const sizing =
+    paging ||
+    (pageSize !== undefined && (chosenSize !== undefined || sortedRows.length > ROWS_PER_PAGE[0]!));
   const toolbar = (searchable ||
     filters.length > 0 ||
     props.toolbar ||
     props.toolbarEnd ||
     (state && props.views) ||
-    paging ||
+    sizing ||
     hideable.length > 0) && (
     <div className="flex flex-wrap items-center gap-2">
       {searchable && state && (
@@ -900,6 +908,27 @@ export function DataTable<T>(props: Props<T>) {
             pageSize={pageSize}
             total={sortedRows.length}
           />
+        )}
+        {sizing && (
+          <NativeSelect
+            size="sm"
+            aria-label={t("pager.size")}
+            value={chosenSize ?? (props.pageSize === "fit" ? "" : pageSize)}
+            onChange={(e) => {
+              const next = Number(e.target.value) || undefined;
+              setChosenSize(next);
+              writeCols(user, props.id, { ...readCols(user, props.id), rows: next });
+            }}
+          >
+            {props.pageSize === "fit" && (
+              <NativeSelectOption value="">{t("pager.sizeFit")}</NativeSelectOption>
+            )}
+            {ROWS_PER_PAGE.map((n) => (
+              <NativeSelectOption key={n} value={n}>
+                {t("pager.sizeOf", { n })}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
         )}
         {state && props.views && !props.viewTabs && (
           <ViewMenu table={props.id} state={state} defaults={props.views} />

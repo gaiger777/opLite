@@ -1096,7 +1096,10 @@
     "range": "{{from}}–{{to}} / {{total}}",
     "labelTop": "페이지(표 위)",
     "previousPage": "이전 페이지",
-    "nextPage": "다음 페이지"
+    "nextPage": "다음 페이지",
+    "size": "페이지당 행 수",
+    "sizeFit": "화면에 맞춤",
+    "sizeOf": "{{n}}개씩"
   },
   "common": {
     "resize": "폭 조절",
