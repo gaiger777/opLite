@@ -86,8 +86,6 @@ const MoveDialog = lazy(async () => {
 const PHASES = ["running", "stopped", "failed", "starting", "stopping", "migrating"] as const;
 /** HA 칸 정렬: 꺼짐 < 보호 준비 중 < 보호 중 */
 const HA_ORDER = { off: 0, pending: 1, protected: 2 } as const;
-/** 한 쪽에 보일 VM 수(계획 77-6 — 131행을 한 쪽 5600px로 그리던 것) */
-const PAGE_SIZE = 50;
 /** 주소 쿼리의 거름 키 */
 const KEYS = ["phase", "node", "network", "template", "folder", "cpu", "pin"];
 /** 정렬을 고르지 않았을 때: 새로 만든 VM부터 */
@@ -607,7 +605,6 @@ export function VmListPage() {
         defaultSort={DEFAULT_SORT}
         toolbarEnd={live && <UsageSwitch on={usageOn} onChange={setUsageOn} />}
         keys
-        pageSize={PAGE_SIZE}
         groups={[
           { id: "alloc", label: t("vms.group.alloc"), tone: "alloc" },
           ...(usageOn ? [{ id: "use", label: t("vms.group.use"), tone: "use" as const }] : []),

@@ -3,12 +3,12 @@
 // 먼저 부팅)를 고르게 한다. Windows는 설치 ISO와 virtio 드라이버 ISO(둘째 CD — x86_64는 선택, Arm은 꼭 필요)다. 고르지 않아도 되고 그때는 검사가
 // "부팅할 OS가 없습니다"라고 경고한다. 값은 놓기(`drop`)로 바꾸므로 놓기 규칙(아키텍처·HA·SATA 포트)이 같다.
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
 
 import { Button } from "@/components/ui/button";
 import { ChoiceList } from "@/composer/Choices";
 import { formatMib } from "@/lib/format";
 import { useBuilder } from "@/vmBuilder/context";
+import { CreateHereButton } from "@/vmBuilder/CreateHere";
 import type { Thing } from "@/vmBuilder/labels";
 import { drop } from "@/vmBuilder/model/drop";
 import { type Part, type PartOf, parts } from "@/vmBuilder/model/parts";
@@ -92,6 +92,7 @@ export function OsPicker() {
               };
             })}
           />
+          <CreateHereButton kind="image" slot="os.image" />
         </div>
       )}
       {!windows && (
@@ -116,23 +117,28 @@ export function OsPicker() {
         current={cd(0)}
         onPick={(p) => iso(p, "install")}
       />
+      <CreateHereButton kind="iso" slot="os.install" />
       {windows && (
-        <Choices
-          title={o(`driversIso${arm}`)}
-          empty={o("noIsos")}
-          list={isos}
-          current={cd(1)}
-          onPick={(p) => iso(p, "drivers")}
-        />
+        <>
+          <Choices
+            title={o(`driversIso${arm}`)}
+            empty={o("noIsos")}
+            list={isos}
+            current={cd(1)}
+            onPick={(p) => iso(p, "drivers")}
+          />
+          <CreateHereButton kind="iso" slot="os.drivers" />
+        </>
       )}
-      <div className="flex flex-wrap items-center gap-3">
-        <Button type="button" size="sm" variant="outline" onClick={() => b.select(null)}>
-          {windows ? o("done") : o("later")}
-        </Button>
-        <Button type="button" variant="link" size="sm" className="h-auto px-0" asChild>
-          <Link to="/images">{o("library")}</Link>
-        </Button>
-      </div>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        className="self-start"
+        onClick={() => b.select(null)}
+      >
+        {windows ? o("done") : o("later")}
+      </Button>
     </>
   );
 }

@@ -23,6 +23,7 @@ import { choosablePools } from "@/storage/pools";
 import { trackTask } from "@/tasks/tasks";
 import { clusterHas } from "@/storage/san";
 import { CONTAINER_VM, KindSwitch } from "@/vmBuilder/KindSwitch";
+import { LeaveGuard } from "@/vmBuilder/LeaveGuard";
 import { keyLines, validateKeys } from "@/vms/cloudInit";
 import { containerReason } from "@/vms/container";
 
@@ -61,7 +62,11 @@ export function ContainerCreate() {
     nesting: false,
     start: true,
   });
-  const set = (patch: Partial<typeof v>) => setV((old) => ({ ...old, ...patch }));
+  const [dirty, setDirty] = useState(false);
+  const set = (patch: Partial<typeof v>) => {
+    setDirty(true);
+    setV((old) => ({ ...old, ...patch }));
+  };
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -199,6 +204,7 @@ export function ContainerCreate() {
       <div className="flex min-h-(--control-h) flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold">{c("title")}</h1>
         <KindSwitch kind="container" />
+        <LeaveGuard when={dirty && !busy} />
         <div className="ml-auto flex items-center gap-2">
           <Button variant="ghost" size="sm" asChild>
             <Link to="/vms">{t("common.cancel")}</Link>

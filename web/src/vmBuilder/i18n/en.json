@@ -174,7 +174,8 @@
       "advanced": "Advanced settings",
       "code": "View requests (JSON, CLI)",
       "codeText": "The exact requests Create sends — use them to create the same VM from a script or the CLI.",
-      "inspectSlot": "Edit {{slot}}"
+      "inspectSlot": "Edit {{slot}}",
+      "leave": "Leaving this screen loses what you entered."
     },
     "part": {
       "size": {
@@ -411,7 +412,8 @@
       "serverPicks": "The server picks",
       "pinned": "Kept on this node",
       "autoText": "The server picks a node with room",
-      "off": "Off"
+      "off": "Off",
+      "fromImage": "image {{name}}"
     },
     "room": {
       "chosen": "Room on {{node}}",
@@ -453,15 +455,14 @@
       "installIsoArm": "Windows 11 ARM64 installer ISO",
       "driversIso": "Driver ISO (virtio-win, optional)",
       "driversIsoArm": "Driver ISO (virtio-win, required)",
-      "noIsos": "No ISOs — upload one in the ISO tab of Images.",
+      "noIsos": "No ISOs — upload or download one below.",
       "done": "Done",
       "later": "Pick later",
-      "library": "Open Images",
       "fromTemplate": "Creating from template {{name}}.",
       "inserted": "Put ISO {{name}} in the CD drive.",
       "close": "Close the OS picker",
       "images": "From an OS image (copied into the disk)",
-      "noImages": "No OS images — upload a qcow2 in Images.",
+      "noImages": "No OS images — upload or download a qcow2 file below.",
       "fromImage": "Creating the disk as a copy of image {{name}}.",
       "imageInfo": "{{size}} · {{where}}"
     },
@@ -531,8 +532,13 @@
       "network": "New network",
       "pool": "New storage pool",
       "security-group": "New security group",
+      "image": "Upload or download an OS image",
       "iso": "Upload or download an ISO",
-      "waiting": "Made {{name}} — it goes into this slot once it shows up in the list."
+      "drivers": "Upload or download a driver ISO",
+      "waiting": "Made {{name}} — it goes into this slot once it shows up in the list.",
+      "notReady": "{{name}} is not ready yet. It goes into the {{slot}} by itself once the upload or download is done. See Tasks for the progress.",
+      "disk": "disk",
+      "cd": "CD drive"
     },
     "hardened": {
       "toggle": "Hardened VM",

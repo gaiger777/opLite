@@ -207,7 +207,6 @@ export function FlowTable({
       emptyState={emptyState}
       columnMenu={false}
       defaultSort={{ id: "count", desc: true }}
-      pageSize={50}
     />
   );
 }

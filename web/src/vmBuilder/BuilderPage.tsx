@@ -30,7 +30,9 @@ import { useNarrow } from "@/composer/useNarrow";
 import { trackTask } from "@/tasks/tasks";
 import { Chassis } from "@/vmBuilder/Chassis";
 import { BuilderContext, type BuilderApi } from "@/vmBuilder/context";
+import { imageVolumes } from "@/images/library";
 import { type Creating, CreateHereHost, partIdOf, useCanCreate } from "@/vmBuilder/CreateHere";
+import { LeaveGuard } from "@/vmBuilder/LeaveGuard";
 import { Advanced } from "@/vmBuilder/Advanced";
 import { defaultFolder } from "@/vmBuilder/draft";
 import { partLabel, slotLabel } from "@/vmBuilder/labels";
@@ -39,6 +41,7 @@ import { blocking, browserProblems, type Problem, problems } from "@/vmBuilder/m
 import { checkBody, requests, type RuleRequest, zoneRule } from "@/vmBuilder/model/requests";
 import {
   applyPurpose,
+  insertImage,
   insertIso,
   picksOs,
   type Purpose,
@@ -215,7 +218,13 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
     past: [],
     present: initialState(machine, folder),
   }));
-  const apply = (next: BuilderState) => setHist((h) => record(h, next));
+  // 입력한 값이 있는지(떠나기 전에 묻는다)
+  const [dirty, setDirty] = useState(false);
+  const change = (next: (h: History) => History) => {
+    setDirty(true);
+    setHist(next);
+  };
+  const apply = (next: BuilderState) => change((h) => record(h, next));
   // 열린 고르기 창(칸 id — 칸·줄이나 OS 고르기 `os`)
   const [selected, select] = useState<string | null>(null);
   // 방금 바뀐 칸(고른 효과 — 잠깐 밝힘)
@@ -530,7 +539,8 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
   const [count, setCount] = useState(1);
   const [batch, setBatch] = useState(false);
   const many = count > 1 && s.base.kind === "blank";
-  const [pending, setPending] = useState<{ id: string; slot: string; name: string } | null>(null);
+  // 만들었지만 아직 목록에 없는 것. 이미지·ISO는 올리는 동안 다른 것도 만들 수 있어 여럿이다.
+  const [pending, setPending] = useState<(Creating & { name: string })[]>([]);
 
   const builder: BuilderApi = {
     s,
@@ -599,11 +609,11 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
     flashing,
     announce: setSaid,
     edit: (patch) =>
-      setHist((h) => ({
+      change((h) => ({
         ...h,
         present: { ...h.present, values: { ...h.present.values, ...patch } },
       })),
-    set: (next) => setHist((h) => ({ ...h, present: next })),
+    set: (next) => change((h) => ({ ...h, present: next })),
     record: apply,
     blank() {
       const before = [...hist.past].reverse().find((p) => p.base.kind === "blank");
@@ -614,10 +624,33 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
   };
 
   // 여기서 만든 것이 목록에 나타났으면 그 칸에 놓는다(그리는 중에 — 주소의 용도를 얹는 것과 같은 꼴).
-  const arrived = pending && parts(s, ctx).find((p) => p.id === pending.id);
-  if (pending && arrived) {
-    setPending(null);
-    builder.choose(arrived, pending.slot);
+  const ready =
+    pending.length > 0 &&
+    new Set([
+      ...parts(s, ctx).map((p) => p.id),
+      ...imageVolumes(ctx.volumes)
+        .filter((v) => v.status.phase === "ready")
+        .map((v) => partIdOf("image", v.name)),
+    ]);
+  const arrived = ready && pending.find((p) => ready.has(partIdOf(p.kind, p.name)));
+  if (arrived) {
+    setPending(pending.filter((p) => p !== arrived));
+    if (arrived.slot === "os.image") {
+      // 그사이 다른 OS를 골랐으면 바꾸지 않는다(이미지는 목록에 남는다)
+      if (s.base.kind === "blank" && !s.values.disks.some((d) => d.from)) {
+        builder.record(insertImage(s, ctx, arrived.name));
+        setFlashing("disks");
+      }
+    } else if (arrived.slot === "os.install" || arrived.slot === "os.drivers") {
+      const drivers = arrived.slot === "os.drivers";
+      if (!s.values.cdroms[drivers ? 1 : 0]?.iso) {
+        builder.record(insertIso(s, ctx, arrived.name, drivers ? "drivers" : "install"));
+        setFlashing("cdroms");
+      }
+    } else {
+      const part = parts(s, ctx).find((p) => p.id === partIdOf(arrived.kind, arrived.name));
+      builder.choose(part!, arrived.slot);
+    }
   }
 
   function back() {
@@ -820,7 +853,18 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
             </Button>
           </div>
         </div>
+        <LeaveGuard when={dirty && !busy && !batch} />
         <Announcer text={said} />
+        {pending
+          .filter((p) => p.kind === "image" || p.kind === "iso")
+          .map((p) => (
+            <p key={`${p.kind}:${p.name}`} className="text-sm text-muted-foreground">
+              {t("vmBuilder.here.notReady", {
+                name: p.name,
+                slot: t(p.kind === "image" ? "vmBuilder.here.disk" : "vmBuilder.here.cd"),
+              })}
+            </p>
+          ))}
         {!purpose && !asked && !autoBlocked ? (
           <ListPending error={undefined} />
         ) : !purpose ? (
@@ -896,7 +940,7 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
             creating={creating}
             onClose={() => setCreating(null)}
             onCreated={(name) => {
-              setPending({ id: partIdOf(creating.kind, name), slot: creating.slot, name });
+              setPending((old) => [...old, { ...creating, name }]);
               setSaid(t("vmBuilder.here.waiting", { name }));
             }}
           />

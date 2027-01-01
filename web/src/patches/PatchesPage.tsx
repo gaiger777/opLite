@@ -567,6 +567,7 @@ export function PatchesPage() {
             <TabsContent value="guests">
               <DataTable
                 id="patchVms"
+                fit={{ rowHeight: 68 }}
                 label={t("patches.tab.guests")}
                 rows={vms}
                 columns={vmColumns}

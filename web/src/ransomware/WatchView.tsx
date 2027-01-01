@@ -89,6 +89,7 @@ export function WatchView() {
   return (
     <DataTable
       id="ransomware-vms"
+      fit={{ rowHeight: 72 }}
       label={t("ransomware.view.vms")}
       rows={watched.data ?? []}
       columns={columns}

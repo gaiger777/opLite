@@ -876,7 +876,7 @@ it("offers to create the first VM when there is none", async () => {
   expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
 });
 
-it("splits a long list into pages of 50 and shows each VM's address (plan 77-6)", async () => {
+it("splits a long list into pages like every list and shows each VM's address (plan 77-6)", async () => {
   const many = Array.from({ length: 131 }, (_, i) =>
     vm(`vm-${String(i).padStart(3, "0")}`, i % 2 ? "stopped" : "running"),
   );
@@ -893,7 +893,9 @@ it("splits a long list into pages of 50 and shows each VM's address (plan 77-6)"
   const { container } = renderPage(<VmListPage />);
   await screen.findByRole("link", { name: "vm-000" });
   const table = screen.getByRole("table", { name: "Virtual machines" });
-  // 머리 두 줄(묶음 띠 + 열 머리)과 50행
+  // 기본은 창 높이에 맞춘 수(시험 창 768px — 10행)와 머리 두 줄(묶음 띠 + 열 머리)이다
+  expect(within(table).getAllByRole("row")).toHaveLength(12);
+  await userEvent.selectOptions(screen.getByLabelText("Rows per page"), "50 rows");
   expect(within(table).getAllByRole("row")).toHaveLength(52);
   expect(screen.getByRole("navigation", { name: "Pages" })).toHaveTextContent("1–50 of 131");
   expect(within(rowOf("vm-000")).getByText("10.0.0.5")).toBeInTheDocument();

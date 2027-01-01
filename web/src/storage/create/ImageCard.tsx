@@ -196,6 +196,14 @@ export function ImageCard({
     };
   };
 
+  /** 다른 화면 위에서 열었으면 그 화면으로 돌아간다(올리기는 진행 서랍을 보이므로 그대로 둔다). */
+  const made = (name: string, uploading = false) => {
+    onCreated?.(name);
+    if (onCreated && !uploading) {
+      onOpenChange(false);
+    }
+  };
+
   if (started) {
     // 진행 서랍(옛 올리기 서랍의 진행 꼴 그대로 — 닫아도 올리기는 계속)
     const close = () => {
@@ -563,7 +571,7 @@ export function ImageCard({
             // 옛 한 번 올리기(섞인 판): 진행률은 알림에 보인다.
             startUpload(v.file, r.params, t);
           }
-          onCreated?.(r.name);
+          made(r.name, chunked);
           return t("storageCreate.image.uploading", { name: r.name });
         }
         if (r.picked) {
@@ -579,7 +587,7 @@ export function ImageCard({
             }),
           );
           trackTask(task, t("tasks.op.volume-import-pool-file", { target: r.name }));
-          onCreated?.(r.name);
+          made(r.name);
           return t("storageCreate.image.importing", { name: r.name });
         }
         const task = await call(
@@ -594,7 +602,7 @@ export function ImageCard({
           }),
         );
         trackTask(task, t("tasks.op.volume-download", { target: r.name }));
-        onCreated?.(r.name);
+        made(r.name);
         return t("storageCreate.image.downloading", { name: r.name });
       }}
     />

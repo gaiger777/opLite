@@ -393,6 +393,7 @@ function Row({
     if (list === "disks") {
       const d = v.disks[index]!;
       return [
+        d.from && t("vmBuilder.pic.fromImage", { name: d.from }),
         d.kind === "new" ? `${d.sizeGib} GiB · ${d.pool}` : d.sizeGib && `→ ${d.sizeGib} GiB`,
         d.bus,
         bootAt === -1 && t("vmBuilder.boot.off"),

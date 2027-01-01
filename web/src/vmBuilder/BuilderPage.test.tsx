@@ -5,6 +5,7 @@ import { http, HttpResponse } from "msw";
 import type { List } from "@/api/live";
 import type { Node, Task, Volume } from "@/api/types";
 import i18n from "@/i18n";
+import { ROLE_LABEL } from "@/images/library";
 import { expectNoAxeViolations } from "@/test/axe";
 import { CEPH, LOADS, LOCAL, network, NODE_A, NODE_ARM, NODE_B, TEMPLATE } from "@/test/builder";
 import {
@@ -1816,5 +1817,148 @@ describe("after the review of plan 77-5", () => {
     queryClient.setQueryData<List<Task>>(["list", "task"], { revision: 2, items: [done as Task] });
     await act(() => new Promise((r) => setTimeout(r, 50)));
     expect(vms).toBe(0);
+  });
+});
+
+describe("picking an OS that is not there yet", () => {
+  const made = (more: Volume[]) =>
+    mockLists({
+      node: [NODE_A, NODE_B],
+      "storage-pool": [CEPH, LOCAL],
+      volume: [isoVolume("alpine", "ceph"), ...more],
+      network: [network("lan")],
+      vm: [TEMPLATE],
+    });
+  const osImage = (name: string): Volume => ({
+    ...volume(name, "ceph"),
+    labels: { [ROLE_LABEL]: "image" },
+  });
+  /** 서랍에서 URL로 받는다 */
+  async function download(user: ReturnType<typeof userEvent.setup>, title: string, url: string) {
+    const sheet = await screen.findByRole("dialog", { name: title }, { timeout: 4000 });
+    await user.type(await within(sheet).findByLabelText("Or download from URL"), url);
+    await user.click(within(sheet).getByRole("button", { name: "Create" }));
+  }
+
+  /** OS 고르기 창 — 용도를 정해 열면 스스로 열리고(`first`), 그 뒤에는 단추로 연다 */
+  async function picker(user: ReturnType<typeof userEvent.setup>, first = false) {
+    if (!first) {
+      await user.click(await screen.findByRole("button", { name: "Pick the OS (image or ISO)" }));
+    }
+    return screen.findByRole("dialog", { name: "Pick the OS" });
+  }
+
+  it("adds an OS image over the form, keeps what was typed and puts the image in the disk", async () => {
+    world();
+    const sent: unknown[] = [];
+    server.use(
+      http.post(apiUrl("/volumes/download"), async ({ request }) => {
+        sent.push(await request.json());
+        return HttpResponse.json(task("t-get", "volume-download", "noble"), { status: 202 });
+      }),
+    );
+    const { queryClient, router } = open("linux");
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Name"), "web");
+    const os = await picker(user);
+    expect(within(os).queryByRole("link")).toBeNull();
+    await user.click(within(os).getByRole("button", { name: "Upload or download an OS image" }));
+    await download(user, "Upload or download an OS image", "https://example.com/noble.qcow2");
+    await waitFor(() =>
+      expect(sent).toEqual([expect.objectContaining({ name: "noble", image: true })]),
+    );
+    // 서랍이 닫히고 쓰던 화면으로 돌아온다
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(router.state.location.pathname).toBe("/vms/-new");
+    expect(screen.getByLabelText("Name")).toHaveValue("web");
+    expect(screen.getByText(/^noble is not ready yet/)).toBeVisible();
+    made([osImage("noble")]);
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() => expect(slot("Disks")).toHaveTextContent("image noble"));
+    expect(screen.queryByText(/^noble is not ready yet/)).toBeNull();
+    expect(screen.getByLabelText("Name")).toHaveValue("web");
+  });
+
+  it("does not replace an OS picked while the image was being made", async () => {
+    world();
+    server.use(
+      http.post(apiUrl("/volumes/download"), () =>
+        HttpResponse.json(task("t-get", "volume-download", "noble"), { status: 202 }),
+      ),
+    );
+    made([osImage("jammy")]);
+    const { queryClient } = open("linux");
+    const user = userEvent.setup();
+    await user.click(
+      within(await picker(user, true)).getByRole("button", {
+        name: "Upload or download an OS image",
+      }),
+    );
+    await download(user, "Upload or download an OS image", "https://example.com/noble.qcow2");
+    await screen.findByText(/^noble is not ready yet/);
+    await user.click(option(await picker(user), "jammy"));
+    made([osImage("jammy"), osImage("noble")]);
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() => expect(screen.queryByText(/^noble is not ready yet/)).toBeNull());
+    expect(slot("Disks")).toHaveTextContent("image jammy");
+    expect(slot("Disks")).not.toHaveTextContent("noble");
+  });
+
+  it(
+    "puts two ISOs made at once in their own drives, whichever is ready first",
+    { timeout: 15_000 },
+    async () => {
+      world();
+      server.use(
+        http.post(apiUrl("/volumes/download"), () =>
+          HttpResponse.json(task("t-get", "volume-download", "x"), { status: 202 }),
+        ),
+      );
+      const { queryClient } = open("windows");
+      const user = userEvent.setup();
+      const add = async (label: string, url: string, first = false) => {
+        await user.click(within(await picker(user, first)).getByRole("button", { name: label }));
+        await download(user, label, url);
+      };
+      await add("Upload or download an ISO", "https://example.com/win11.iso", true);
+      await screen.findByText(/^win11 is not ready yet/);
+      await add("Upload or download a driver ISO", "https://example.com/virtio-win.iso");
+      await screen.findByText(/^virtio-win is not ready yet/);
+      made([isoVolume("virtio-win", "ceph")]);
+      await act(() => queryClient.invalidateQueries());
+      await waitFor(() => expect(screen.queryByText(/^virtio-win is not ready yet/)).toBeNull());
+      made([isoVolume("virtio-win", "ceph"), isoVolume("win11", "ceph")]);
+      await act(() => queryClient.invalidateQueries());
+      await waitFor(() => expect(screen.queryByText(/^win11 is not ready yet/)).toBeNull());
+      expect(block("CD drive 1 (win11)")).toBeInTheDocument();
+      expect(block("CD drive 2 (virtio-win)")).toBeInTheDocument();
+    },
+  );
+});
+
+describe("leaving the form", () => {
+  it("asks first when something was entered", async () => {
+    world();
+    const { router } = open();
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Name"), "web");
+    await user.click(screen.getByRole("link", { name: "Cancel" }));
+    const ask = await screen.findByRole("alertdialog", { name: "Discard what you entered?" });
+    await user.click(within(ask).getByRole("button", { name: "Cancel" }));
+    expect(router.state.location.pathname).toBe("/vms/-new");
+    expect(screen.getByLabelText("Name")).toHaveValue("web");
+    await user.click(screen.getByRole("link", { name: "Cancel" }));
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Discard" }),
+    );
+    expect(await screen.findByText("moved")).toBeInTheDocument();
+  });
+
+  it("does not ask when nothing was entered", async () => {
+    world();
+    open("linux");
+    await screen.findByLabelText("Name");
+    await userEvent.click(screen.getByRole("link", { name: "Cancel" }));
+    expect(await screen.findByText("moved")).toBeInTheDocument();
   });
 });

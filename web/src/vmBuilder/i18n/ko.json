@@ -174,7 +174,8 @@
       "advanced": "고급 설정",
       "code": "요청 보기(JSON·CLI)",
       "codeText": "생성을 선택하면 전송되는 요청입니다 — 스크립트나 CLI로 같은 VM을 생성할 때 사용하세요.",
-      "inspectSlot": "{{slot}} 수정"
+      "inspectSlot": "{{slot}} 수정",
+      "leave": "이 화면을 나가면 입력한 내용이 저장되지 않습니다."
     },
     "part": {
       "size": {
@@ -411,7 +412,8 @@
       "serverPicks": "서버가 선택",
       "pinned": "이 노드에 고정",
       "autoText": "여유 있는 노드를 서버가 선택합니다",
-      "off": "사용 안 함"
+      "off": "사용 안 함",
+      "fromImage": "이미지 {{name}}"
     },
     "room": {
       "chosen": "{{node}}의 여유 용량",
@@ -453,15 +455,14 @@
       "installIsoArm": "Windows 11 ARM64 설치 ISO",
       "driversIso": "드라이버 ISO(virtio-win, 선택)",
       "driversIsoArm": "드라이버 ISO(virtio-win, 필수)",
-      "noIsos": "ISO가 없습니다 — 이미지 화면의 ISO 탭에서 업로드하세요.",
+      "noIsos": "ISO가 없습니다 — 아래에서 업로드하거나 다운로드하세요.",
       "done": "완료",
       "later": "나중에 선택",
-      "library": "이미지 화면 열기",
       "fromTemplate": "템플릿 {{name}}에서 생성합니다.",
       "inserted": "ISO {{name}}을(를) CD에 연결했습니다.",
       "close": "OS 선택 닫기",
       "images": "OS 이미지에서(디스크로 복사)",
-      "noImages": "OS 이미지가 없습니다 — 이미지 화면에서 qcow2를 업로드하세요.",
+      "noImages": "OS 이미지가 없습니다 — 아래에서 qcow2 파일을 업로드하거나 다운로드하세요.",
       "fromImage": "이미지 {{name}}을(를) 복사한 디스크로 생성합니다.",
       "imageInfo": "{{size}} · {{where}}"
     },
@@ -531,8 +532,13 @@
       "network": "새 네트워크 생성",
       "pool": "새 스토리지 풀 생성",
       "security-group": "새 보안 그룹 생성",
+      "image": "OS 이미지 업로드·다운로드",
       "iso": "ISO 업로드·다운로드",
-      "waiting": "{{name}}을(를) 생성했습니다 — 목록에 표시되면 이 필드에 입력됩니다."
+      "drivers": "드라이버 ISO 업로드·다운로드",
+      "waiting": "{{name}}을(를) 생성했습니다 — 목록에 표시되면 이 필드에 입력됩니다.",
+      "notReady": "{{name}}은(는) 아직 준비되지 않았습니다. 업로드·다운로드가 완료되면 {{slot}}에 자동으로 연결됩니다. 진행 상황은 작업에서 확인하세요.",
+      "disk": "디스크",
+      "cd": "CD 드라이브"
     },
     "hardened": {
       "toggle": "강화 VM",

@@ -766,6 +766,7 @@ export function BackupTable({
       )}
       <DataTable
         id="backups"
+        fit={{ rowHeight: 48 }}
         reveal={reveal}
         rows={backups}
         columns={columns}
