@@ -98,6 +98,21 @@ export function osLabel(slug: string): string {
   return m ? `${DISTROS[m[1]!] ?? m[1]} ${m[2]} (${m[3]})` : slug;
 }
 
+/** 패치 파일을 만들어 본 배포판 이미지(`scripts/test-patch-iso.sh`). 없으면 같은 OS의 PC나 VM에서 만든다(RHEL은 구독이 있어야 한다). */
+export function containerImage(slug: string): string | null {
+  const [id, major] = slug.split("-");
+  switch (id) {
+    case "rocky":
+      return `docker.io/rockylinux/rockylinux:${major}`;
+    case "debian":
+      return `docker.io/library/debian:${major}`;
+    case "ubuntu":
+      return `docker.io/library/ubuntu:${major}.04`;
+    default:
+      return null;
+  }
+}
+
 /** 노드와 게스트가 쓰는 OS의 이름표(겹침 없이, 이름 순) */
 export function osSlugs(reports: readonly (Report | null | undefined)[]): string[] {
   return [...new Set(reports.flatMap((r) => (r?.os ? [r.os] : [])))].sort();

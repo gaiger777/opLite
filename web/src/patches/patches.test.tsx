@@ -422,6 +422,47 @@ it("explains the offline steps and chooses the source of the nodes", async () =>
   });
 });
 
+it("tells which file to upload without internet access, and what each one checks and installs", async () => {
+  serve({
+    nodes: [node("node-a", report())],
+    vms: [vm("old", report({ os: "rhel-9-x86_64" }))],
+  });
+  const { container } = renderPage(<PatchesPage />, {
+    path: "/patches",
+    url: "/patches?tab=files",
+  });
+  const files = await screen.findByRole("list", {
+    name: "Files to upload without internet access",
+  });
+  const cards = within(files).getAllByRole("listitem");
+  expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual([
+    "OS patch file",
+    "Orbivisor update file",
+    "Advisory file",
+  ]);
+  for (const card of cards) {
+    expect(
+      within(card)
+        .getAllByRole("term")
+        .map((x) => x.textContent),
+    ).toEqual(["Checks", "Installs", "How to get it", "Where to upload"]);
+  }
+  expect(within(cards[1]!).getByRole("link")).toHaveAttribute("href", "/settings/updates");
+  expect(within(cards[2]!).getByRole("link")).toHaveAttribute("href", "/security");
+  // 같은 OS의 PC가 없으면 컨테이너로 만든다. 구독이 있어야 하는 RHEL은 명령이 없다
+  expect(
+    await screen.findByText(
+      'podman run --rm -v "$PWD":/out:z -w /out docker.io/rockylinux/rockylinux:10 sh orbivisor-patch-rocky-10-x86_64.sh',
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getByText("sudo sh orbivisor-patch-rhel-9-x86_64.sh")).toBeInTheDocument();
+  expect(screen.queryByText(/podman run .*rhel/)).toBeNull();
+  // 올린 뒤의 점검과 패치까지 이어진다
+  expect(screen.getByRole("heading", { name: /Check with the file$/ })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: /See the result and patch$/ })).toBeInTheDocument();
+  await expectNoAxeViolations(container);
+});
+
 it("says why the buttons are off, and hides them from viewers", async () => {
   serve({
     nodes: [node("node-a", report({ problem: "unreachable", error: "curl: (6)" }))],

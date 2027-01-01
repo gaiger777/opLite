@@ -2411,7 +2411,7 @@
         "how": "Each item shows pass, warning, fail or unknown, and adds up to a score.\nSelect an item for its risk and how to resolve it.\nProblems only shows only the items that do not meet the baseline.",
         "when": "After installing, before an audit, and after large changes.",
         "diagram": "baselineCheck",
-        "caution": "A high score does not cover vulnerabilities inside a guest OS. Update the OS of each VM separately."
+        "caution": "A high score does not cover vulnerabilities inside a guest OS. Check the security patches to install on host and guest OSes in \"Security patches\". Without internet access, upload an advisory file for \"Known vulnerabilities\" and an OS patch file for \"Security patches\". The other checks need no file."
       }
     },
     "aiSettings": {

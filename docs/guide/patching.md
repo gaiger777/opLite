@@ -132,6 +132,14 @@ orbivisorctl patch install db-1 --source orbivisor-patch-debian-13-x86-64-202612
 
 ### 폐쇄망: 패치 파일
 
+인터넷이 없는 환경에서 올리는 파일은 셋이고, 점검하는 것과 설치하는 것이 다르다. 클러스터 설정을 보는 보안 점검은 파일 없이 돈다.
+
+| 파일 | 점검하는 것 | 설치하는 것 | 준비 | 올리는 곳 |
+|---|---|---|---|---|
+| OS 패치 파일 `orbivisor-patch-<OS>-<날짜>.iso` | 노드와 VM의 OS에 깔지 않은 보안 패치(CVE·심각도) | 노드와 VM의 OS 패키지 | 아래 순서로 직접 만든다(OS와 주 버전마다 하나) | 보안 패치 › **패치 파일 업로드** |
+| 업데이트 파일 `orbivisor-<버전>.orbu` | 없음 | Orbivisor 데몬·웹 콘솔·명령줄 도구 | 릴리스와 함께 나온다 | [설정 › 업데이트](#업데이트-파일로-올리기) |
+| 권고 파일 `advisories.json`·`advisories.json.sig` | 노드에서 도는 구성 요소(QEMU·커널·OVS·OVN 등)의 알려진 취약점 | 없음(점검만) | 릴리스와 함께 나온다 | 보안 점검 › 알려진 취약점 |
+
 패치 파일은 필요한 패키지와 보안 공지를 담은 ISO 하나다. **ISO 저장소에 한 번만 올리면** 노드는 다른 노드에서 받아 읽기 전용으로 마운트하고, 게스트에는 읽기
 전용 디스크로 잠깐 연결한다 — 게스트에 네트워크가 없어도 된다. 사내 미러(Satellite·Nexus 등)가 있으면 노드와 게스트의 저장소 설정을 미러로 바꾸면 되고
 패치 파일은 필요 없다.
@@ -139,9 +147,14 @@ orbivisorctl patch install db-1 --source orbivisor-patch-debian-13-x86-64-202612
 1. **스크립트 다운로드**: 보안 패치 › 패치 파일에서 OS마다 받는다(`orbivisorctl patch script --os rocky-10-x86_64 -O patch.sh`). 설치된 패키지의 이름만
    들어 있다. 목록에는 한 번이라도 확인한 OS가 나온다(인터넷이 없어 확인에 실패한 것도 된다).
 2. **인터넷이 되는, 같은 OS의 PC·VM·컨테이너에서 실행**: `sudo sh orbivisor-patch-rocky-10-x86_64.sh` →
-   `orbivisor-patch-rocky-10-x86_64-<날짜>.iso`.
+   `orbivisor-patch-rocky-10-x86_64-<날짜>.iso`. 주 버전과 CPU 아키텍처도 같아야 한다. 크기는 보통 수백 MB다(실험실에서 Rocky 10은 510 MB, Debian
+   12는 171 MB). PC의 OS가 다르면 스크립트가 있는 폴더에서 컨테이너로 만든다:
+   `podman run --rm -v "$PWD":/out:z -w /out docker.io/rockylinux/rockylinux:10 sh orbivisor-patch-rocky-10-x86_64.sh`.
 3. **업로드**: 제목 줄의 **패치 파일 업로드**(`orbivisorctl iso upload orbivisor-patch-rocky-10-x86-64-20261230 --pool <저장소> --file <파일>`).
-4. **원본으로 사용**: 노드가 그 파일로 다시 확인한다(`orbivisorctl patch source <ISO>`, 되돌리기 `--repositories`). 게스트는 패치할 때 파일을 고른다.
+4. **올린 파일로 점검**: 노드는 **원본으로 사용**을 누르면 그 파일로 다시 확인한다(`orbivisorctl patch source <ISO>`, 되돌리기 `--repositories`).
+   게스트는 행 메뉴의 **원본을 선택해 확인**으로 파일을 고른다.
+5. **결과를 보고 패치**: 호스트 OS·게스트 OS 탭에서 공지와 심각도를 보고 **노드 패치**나 **VM 패치**를 누른다. 파일에는 만든 날까지의 공지만 있으므로 한 달에 한
+   번 새로 만든다.
 
 배포판의 설치 DVD(예: Rocky 10.x)도 원본으로 쓸 수 있지만 보안 공지가 없어 "모든 업데이트"만 된다.
 

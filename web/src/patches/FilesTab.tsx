@@ -1,7 +1,9 @@
-// 패치 파일 탭: 인터넷이 없는 곳에서 패치하는 순서(스크립트 → 실행 → 업로드 → 원본으로 선택)와 노드가 쓸 원본
+// 패치 파일 탭: 인터넷이 없는 곳에서 올리는 파일 셋(무엇을 점검하고 무엇을 설치하는가), OS 패치 파일로 점검하고 패치하는 순서,
+// 노드가 쓸 원본
 import { Download } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -25,10 +27,26 @@ import {
 } from "@/components/ui/table";
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes, uuidTime } from "@/lib/format";
-import { isPatchFile, osLabel } from "@/patches/model";
+import { containerImage, isPatchFile, osLabel } from "@/patches/model";
 
-const STEPS = ["step1", "step2", "step3", "step4"] as const;
+const STEPS = ["step1", "step2", "step3", "step4", "step5"] as const;
+/** 올리는 파일. `to`는 다른 화면에서 올리는 파일의 그 화면 */
+const KINDS = [
+  { key: "os" },
+  { key: "product", to: "/settings/updates" },
+  { key: "advisories", to: "/security" },
+] as const;
 const scriptName = (os: string) => `orbivisor-patch-${os}.sh`;
+
+function Command({ text }: { text: string }) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex items-center gap-1">
+      <code className="min-w-0 flex-1 rounded bg-muted px-2 py-1 text-xs break-all">{text}</code>
+      <CopyButton text={text} label={t("patches.files.step2Copy")} />
+    </div>
+  );
+}
 
 export function FilesTab({
   oses,
@@ -82,10 +100,51 @@ export function FilesTab({
       )
     );
 
+  const images = oses.flatMap((os) => {
+    const image = containerImage(os);
+    return image ? [[os, image] as const] : [];
+  });
+
   return (
     <div className="flex flex-col gap-6">
+      <Section title={t("patches.files.which")} description={t("patches.files.whichText")}>
+        <ul aria-label={t("patches.files.which")} className="grid gap-3 lg:grid-cols-3">
+          {KINDS.map((kind) => {
+            const text = (part: string) => t(`patches.files.kind.${kind.key}.${part}`);
+            return (
+              <li
+                key={kind.key}
+                className="flex flex-col gap-3 rounded-lg border bg-card p-4 text-[13px]"
+              >
+                <div className="flex flex-col gap-1">
+                  <h3 className="text-sm font-medium">{text("title")}</h3>
+                  <code className="text-xs break-all text-muted-foreground">{text("file")}</code>
+                </div>
+                <dl className="flex flex-col gap-2 break-keep">
+                  {(["checks", "installs", "get", "where"] as const).map((part) => (
+                    <div key={part}>
+                      <dt className="text-xs text-muted-foreground">
+                        {t(`patches.files.${part}`)}
+                      </dt>
+                      <dd>
+                        {part === "where" && "to" in kind && write ? (
+                          <Link to={kind.to} className="underline underline-offset-4">
+                            {text(part)}
+                          </Link>
+                        ) : (
+                          text(part)
+                        )}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </li>
+            );
+          })}
+        </ul>
+      </Section>
       <Section title={t("patches.files.how")} description={t("patches.files.howText")}>
-        <ol className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <ol className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {STEPS.map((step, i) => (
             <li key={step} className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-sm">
               <h3 className="flex items-center gap-2 font-medium">
@@ -118,17 +177,20 @@ export function FilesTab({
                   ))
                 ))}
               {step === "step2" &&
-                oses.map((os) => (
-                  <div key={os} className="flex items-center gap-1">
-                    <code className="min-w-0 flex-1 rounded bg-muted px-2 py-1 text-xs break-all">
-                      sudo sh {scriptName(os)}
-                    </code>
-                    <CopyButton
-                      text={`sudo sh ${scriptName(os)}`}
-                      label={t("patches.files.step2Copy")}
+                oses.map((os) => <Command key={os} text={`sudo sh ${scriptName(os)}`} />)}
+              {step === "step2" && images.length > 0 && (
+                <>
+                  <p className="text-[13px] break-keep text-muted-foreground">
+                    {t("patches.files.step2Container")}
+                  </p>
+                  {images.map(([os, image]) => (
+                    <Command
+                      key={os}
+                      text={`podman run --rm -v "$PWD":/out:z -w /out ${image} sh ${scriptName(os)}`}
                     />
-                  </div>
-                ))}
+                  ))}
+                </>
+              )}
             </li>
           ))}
         </ol>
