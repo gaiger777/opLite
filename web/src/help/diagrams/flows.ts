@@ -94,6 +94,16 @@ export type FlowBox = readonly [id: string, icon: LucideIcon, tone?: FlowTone];
 export type Flow = readonly (readonly FlowBox[] | string)[];
 
 export const FLOWS = {
+  snapshotSchedule: [
+    [["vm", Monitor]],
+    "schedule",
+    [["snapshots", Camera, "brand"]],
+    [
+      ["keep", History, "ok"],
+      ["old", CircleX],
+    ],
+    [["revert", RotateCcw]],
+  ],
   recoveryProof: [
     [["backup", Vault]],
     "schedule",

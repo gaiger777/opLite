@@ -1,0 +1,45 @@
+{
+  "snapshotPage": {
+    "intro": "Snapshots of every VM and their schedules. A snapshot is stored on the same storage as the VM, so use backups as well to survive a disk failure.",
+    "tab": { "snapshots": "Snapshots", "schedules": "Schedules" },
+    "vm": "VM",
+    "chooseVm": "Choose a VM",
+    "noVms": "There is no VM you may take snapshots of.",
+    "search": "Search name, VM or description",
+    "emptyHint": "Save the current state with Take snapshot, or use Add schedule to take snapshots automatically at set times.",
+    "blocked": {
+      "ft": "fault tolerance is on",
+      "replication": "replicated to another node",
+      "disks": "disks without snapshot support"
+    },
+    "by": { "label": "Created by", "schedule": "Schedule", "manual": "Manual" },
+    "schedule": {
+      "add": "Add schedule",
+      "title": "Snapshot schedule",
+      "description": "The chosen VMs get the same schedule. A VM that already has one is changed to the new settings.",
+      "vms": "VMs",
+      "has": "Has a schedule",
+      "pick": "Choose at least one VM.",
+      "excluded_one": "{{count}} VM that cannot have snapshots is left out: {{names}}",
+      "excluded_other": "{{count}} VMs that cannot have snapshots are left out: {{names}}",
+      "when": "Period and retention",
+      "memoryHint": "Memory is saved only when the VM is running and all its disks are qcow2. Otherwise only the disks are saved.",
+      "saved_one": "Snapshot schedule applied to {{count}} VM.",
+      "saved_other": "Snapshot schedule applied to {{count}} VMs.",
+      "saveFailed": "Applied to {{ok}}. Not changed — {{failed}}",
+      "on": "Active",
+      "failed": "Last run failed",
+      "last": "Last scheduled snapshot",
+      "soon": "Soon",
+      "search": "Search VMs",
+      "empty": "There are no snapshot schedules.",
+      "emptyHint": "Choose VMs and a time with Add schedule. Snapshots are then taken automatically, and the oldest scheduled ones beyond the number to keep are deleted.",
+      "delete": "Delete schedule",
+      "deleteTitle_one": "Delete the snapshot schedule of {{count}} VM?",
+      "deleteTitle_other": "Delete the snapshot schedules of {{count}} VMs?",
+      "deleteHint": "{{names}}: no more snapshots are taken automatically. Existing snapshots stay.",
+      "deleted_one": "Deleted the snapshot schedule of {{count}} VM.",
+      "deleted_other": "Deleted the snapshot schedules of {{count}} VMs."
+    }
+  }
+}

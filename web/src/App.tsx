@@ -288,6 +288,17 @@ export const appRoutes: RouteObject[] = [
                 lazy: page(() => import("@/storage/PoolsPage"), "PoolsPage"),
               },
               { path: "ceph", lazy: page(() => import("@/ceph/CephPage"), "CephPage") },
+              // 모든 VM의 스냅샷과 예약
+              {
+                path: "snapshots",
+                lazy: async () => {
+                  const [m] = await Promise.all([
+                    import("@/snapshots/SnapshotsPage"),
+                    import("@/snapshots/strings").then((s) => s.loadSnapshotStrings()),
+                  ]);
+                  return { Component: m.SnapshotsPage };
+                },
+              },
               { path: "backups", lazy: page(() => import("@/backups/BackupsPage"), "BackupsPage") },
               // 백업 안 파일 찾아보기(계획 69): 백업 탭 아래 상세(사이드바 항목이 아니다)
               {

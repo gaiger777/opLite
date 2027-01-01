@@ -1,12 +1,11 @@
 import { useTranslation } from "react-i18next";
 
-import { Field } from "@/components/Field";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import type { ScheduleRow, VmFormValues } from "@/vms/form";
+import type { ScheduleRow } from "@/snapshots/schedule";
+import { ScheduleFields } from "@/snapshots/ScheduleFields";
+import type { VmFormValues } from "@/vms/form";
 import type { SnapshotSupport } from "@/vms/snapshots";
 
 /** 예약 스냅샷 */
@@ -40,27 +39,12 @@ export function ScheduleSection({
         <CardTitle>{t("vmForm.schedule")}</CardTitle>
       </CardHeader>
       <CardContent className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <Field
-          id="vm-schedule-every"
-          label={t("vmForm.scheduleEvery")}
-          help={t("vmForm.scheduleNote")}
-          info="vmForm.schedule"
-        >
-          {(a11y) => (
-            <NativeSelect
-              id="vm-schedule-every"
-              {...a11y}
-              className="w-full"
-              value={values.snapshotSchedule.every}
-              onChange={(e) => setSchedule({ every: e.target.value as ScheduleRow["every"] })}
-            >
-              <NativeSelectOption value="off">{t("vmForm.scheduleOff")}</NativeSelectOption>
-              <NativeSelectOption value="hourly">{t("snapshots.every.hourly")}</NativeSelectOption>
-              <NativeSelectOption value="daily">{t("snapshots.every.daily")}</NativeSelectOption>
-              <NativeSelectOption value="weekly">{t("snapshots.every.weekly")}</NativeSelectOption>
-            </NativeSelect>
-          )}
-        </Field>
+        <ScheduleFields
+          off
+          row={values.snapshotSchedule}
+          errors={{ keep: errors["schedule.keep"], days: errors["schedule.days"] }}
+          onChange={setSchedule}
+        />
         {on && support?.kind === "pool" && (
           <p className="text-sm text-destructive sm:col-span-2">
             {t("vmForm.scheduleSharedLvm", { volume: support.disk.volume })}
@@ -74,27 +58,9 @@ export function ScheduleSection({
         {on && support?.kind === "mixed" && (
           <p className="text-sm text-destructive sm:col-span-2">{t("vmForm.scheduleMixed")}</p>
         )}
-        {/* 끄면 보관 개수와 메모리는 쓰지 않으므로 묻지 않는다. */}
+        {/* 끄면 메모리는 쓰지 않으므로 묻지 않는다. */}
         {on && (
           <>
-            <Field
-              id="vm-schedule-keep"
-              label={t("vmForm.scheduleKeep")}
-              error={errors["schedule.keep"]}
-              help={t("help.vmForm.scheduleKeep")}
-            >
-              {(a11y) => (
-                <Input
-                  id="vm-schedule-keep"
-                  {...a11y}
-                  type="number"
-                  min={1}
-                  max={100}
-                  value={values.snapshotSchedule.keep}
-                  onChange={(e) => setSchedule({ keep: e.target.value })}
-                />
-              )}
-            </Field>
             {/* 기밀 VM(계획 106)의 예약 스냅샷은 디스크만 담는다(서버가 메모리 요청을 끈다) */}
             {noSnapshots || container ? null : block || values.confidential !== "" ? (
               <p className="text-xs text-muted-foreground sm:col-span-2">

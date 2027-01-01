@@ -748,6 +748,20 @@
         "secrets": "Sealed secrets",
         "note": "Lockdown turns SSH off. Strict mode blocks the server console login as well."
       },
+      "snapshotSchedule": {
+        "alt": "Snapshot schedule diagram: at the set time a snapshot of the VM is taken, the oldest ones beyond the number to keep are deleted, and the VM can be reverted to a kept snapshot.",
+        "vm": "Running VM",
+        "schedule": "At the set time",
+        "snapshots": "Snapshot",
+        "snapshotsSub": "disks and settings (memory optional)",
+        "keep": "Keep the newest n",
+        "keepSub": "for example 7",
+        "old": "Delete older ones",
+        "oldSub": "only scheduled ones",
+        "revert": "Revert",
+        "revertSub": "back to that point",
+        "note": "Stored on the same storage — a disk failure needs a backup."
+      },
       "recoveryProof": {
         "alt": "Scheduled recovery check diagram: at set times a backup is started as a VM on an isolated network and checked, and the result goes into a signed report. A failure raises an alert.",
         "backup": "Backup of a VM",
@@ -887,6 +901,17 @@
         "how": "VXLAN and SDN wrap packets in a tunnel, so the default is the physical MTU minus the tunnel header (with 1500: VXLAN 1450, SDN 1442). External (provider) networks have no tunnel, so the default is 1500.",
         "when": "Usually leave it empty. Raise it only when the physical switches take jumbo frames (9000) — even then subtract the tunnel header: VXLAN 8950, SDN 8942.",
         "caution": "Setting it larger than the physical network allows drops big packets, so web pages and file copies seem to hang. An SDN network's MTU cannot change after it is created."
+      }
+    },
+    "snapshots": {
+      "page": {
+        "what": "A snapshot marks the disks and settings of a VM as they are now, so you can go back to that point when something goes wrong. This page manages the snapshots of every VM and the schedules that take them.",
+        "when": "Take one right before work you may need to undo: an OS update, a software installation or a configuration change. Add a schedule to take them every night.",
+        "how": "Snapshots: choose a VM under Take snapshot. Revert in the list goes back to that point; Delete under ⋯ removes only the snapshot and keeps the VM as it is.\nSchedules: choose any number of VMs under Add schedule and set the period, the time and how many to keep. Beyond that number only scheduled snapshots are deleted, oldest first; manual ones stay.\nInclude memory: running programs are saved too, and a revert continues from that moment. It takes more time and space.",
+        "example": "Schedule 5 business VMs daily at 02:00 and keep 7, and you can go back to any day of the last week.",
+        "diagram": "snapshotSchedule",
+        "caution": "Snapshots are on the same disk as the VM and are lost with it. They do not replace backups. The more you keep, the more storage they use.",
+        "view": "See which snapshots each VM has and when they were taken. If a schedule shows Last run failed, point at it for the reason and tell your administrator."
       }
     },
     "backups": {

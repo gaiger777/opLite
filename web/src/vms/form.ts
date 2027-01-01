@@ -1,8 +1,10 @@
 import type { components } from "@/api/schema";
 import type { Node, NicSpec, Vm, VmSpec } from "@/api/types";
 import { emptyNuma, numaErrors, numaFrom, numaSpec, type NumaValues } from "@/numa/numa";
+import { browserOffset } from "@/backups/jobs";
 import { cidrFamily, MAX_NIC_SECURITY_GROUPS } from "@/security-groups/rules";
 import { formatIps, parseIps, splitList } from "@/sdn/ips";
+import { rowOf, type ScheduleRow, scheduleErrors, specOf } from "@/snapshots/schedule";
 import { effectiveBoot, MAX_BOOT_ORDER } from "@/vms/boot";
 import {
   cloudInitErrors,
@@ -46,8 +48,6 @@ export const MAX_CDROMS = 4;
 export const Q35_SATA_PORTS = 6;
 /** 서버의 `cores`(u16)의 최댓값 */
 const MAX_CORES = 65535;
-/** 서버의 `MAX_SCHEDULE_KEEP` */
-const MAX_SCHEDULE_KEEP = 100;
 const MAC = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i;
 /** `/volumes/import`·`/volumes/download` 경로와 겹쳐 서버가 볼륨 이름으로 받지 않는다. */
 export const RESERVED_VOLUMES: readonly string[] = ["import", "download"];
@@ -185,13 +185,6 @@ export function toQos(q: QosRow | undefined): NicSpec["qos"] {
     ...(n(q.burst) !== undefined && { burst_kbit: n(q.burst) }),
     ...(n(q.dscp) !== undefined && { dscp: n(q.dscp) }),
   };
-}
-
-/** 예약 스냅샷 입력. 끄더라도 보관 개수와 메모리는 남겨 두어 다시 켤 때 쓴다. */
-export interface ScheduleRow {
-  every: Schemas["ScheduleEvery"] | "off";
-  keep: string;
-  memory: boolean;
 }
 
 /** 복제 대상 하나(`spec.replication`). 주기는 `*\/N`의 N(분)이다. */
@@ -387,13 +380,7 @@ export function fromVm(vm: Vm): VmFormValues {
     cloudInit: cloudInitFrom(s.cloud_init),
     node: s.node ?? "",
     restart: s.restart ?? "never",
-    snapshotSchedule: s.snapshot_schedule
-      ? {
-          every: s.snapshot_schedule.every,
-          keep: String(s.snapshot_schedule.keep),
-          memory: s.snapshot_schedule.memory ?? false,
-        }
-      : { every: "off", keep: "7", memory: false },
+    snapshotSchedule: rowOf(s.snapshot_schedule, browserOffset()),
     // 틀린 주기(서버가 받지 않는 모양)는 그대로 두어 검증이 알린다.
     replication: (s.replication ?? []).map((r) => ({
       node: r.node,
@@ -681,9 +668,8 @@ export function validate(
     }
     macs.add(mac);
   });
-  const schedule = v.snapshotSchedule;
-  if (schedule.every !== "off" && !intIn(schedule.keep, 1, MAX_SCHEDULE_KEEP)) {
-    errors["schedule.keep"] = "vmForm.errors.keep";
+  for (const [field, key] of Object.entries(scheduleErrors(v.snapshotSchedule))) {
+    errors[`schedule.${field}`] = key;
   }
   Object.assign(errors, replicationErrors(v));
   Object.assign(errors, cloudInitErrors(v.cloudInit, v.nics.length, sdn));
@@ -912,14 +898,7 @@ export function toSpec(
     node: v.node === "" ? null : v.node,
     power,
     restart: v.restart,
-    snapshot_schedule:
-      v.snapshotSchedule.every === "off"
-        ? null
-        : {
-            every: v.snapshotSchedule.every,
-            keep: Number(v.snapshotSchedule.keep),
-            memory: v.snapshotSchedule.memory,
-          },
+    snapshot_schedule: specOf(v.snapshotSchedule, browserOffset()),
     // 복제가 없으면 보내지 않는다(옛 클러스터는 이 필드를 모른다).
     ...(v.replication.length > 0 && {
       replication: v.replication.map((r) => ({

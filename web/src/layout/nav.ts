@@ -371,6 +371,14 @@ export const GROUPS: NavGroup[] = [
     key: "nav.group.protect",
     keywords: "nav.oldArea.protect",
     items: [
+      // 모든 VM의 스냅샷과 예약(사용자 2027-01-02 — 전에는 VM 상세마다)
+      {
+        id: "snapshots",
+        key: "nav.menu.snapshots",
+        pages: [
+          { to: "/snapshots", help: "snapshots", key: "nav.menu.snapshots", kind: "snapshot" },
+        ],
+      },
       {
         id: "backups",
         key: "nav.menu.backups",

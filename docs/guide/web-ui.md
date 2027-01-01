@@ -44,7 +44,7 @@
 | 개요 | 대시보드 `/`(큰 인프라 맵은 대시보드의 넓은 서랍 `/?map=1` — 옛 `/cluster/map`은 넘기기) · 경보 `/alerts`(활성 \| 규칙 \| 보낸 알림 — 화면 탭 줄의 보기) · 활동(`/activity` 전체 활동 \| `/tasks` 작업 \| `/history` 변경 기록 \| `/apply-sets` 코드로 관리(루트 `system.read`) \| `/audit` 감사 로그(admin) — 계획 110-8, [활동](#활동-계획-110-8)) |
 | 가상 머신 | 공간 `/inventory`(계획 83·102 — [공간과 권한](folders.md#웹-화면); 계획 110-8에 개요에서 옮김) · 가상 머신 `/vms` · 템플릿 `/templates` · 이미지 `/images`(디스크 이미지 \| ISO \| 카탈로그 — 화면의 보기, 계획 116; 옛 `/isos`는 ISO 보기로 넘김) · 이전·가져오기(`/migrations` \| `/migrations/sources` 원본 연결 \| `/vm-exports` 내보내기 — 새 이전 `/migrations/-new`, [이전·가져오기 화면](#이전가져오기-화면); 2차 고도화 2일차에 항목 하나뿐이던 "이전" 묶음에서 옮김, 주소는 그대로) |
 | 인프라 | 노드·클러스터(`/nodes` \| `/capacity-planning` 용량 계획 — 옛 `/cluster`는 `/nodes`로 넘긴다 \| `/gpu` GPU \| `/node-groups` 노드 그룹 — 계획 94) · 스토리지(`/storage-pools` \| `/volumes` \| `/ceph`) · 네트워크(`/networks` \| `/networks/topology` 네트워크 구성도 \| `/routers` \| `/floating-ips` \| `/load-balancers` \| `/sdn` SDN 상태 — 계획 85-5: 구성도 둘째) · 방화벽 `/security-groups` · 가용성·배치(`/ha-groups` \| `/ha-checks` \| `/placement-rules` \| `/placement`) |
-| 보호 | 백업(`/backups` \| `/backup-jobs` \| `/backup-stores`) · 복제·재해 복구(`/remotes` \| `/remotes/-manage`(admin) \| `/dr-plans`) |
+| 보호 | 스냅샷(`/snapshots` — 보기 스냅샷 \| 예약 `?tab=schedules`, 0.1.74) · 백업(`/backups` \| `/backup-jobs` \| `/backup-stores`) · 복제·재해 복구(`/remotes` \| `/remotes/-manage`(admin) \| `/dr-plans`) |
 | **관리** (아래 고정, 모두 관리자만) | 전체 클러스터 `/fleet` · 보안 점검·패치(`/security` 보안 점검 \| `/patches` 보안 패치, 계획 199) · 설정(`/settings` 일반 · `/settings/updates` 업데이트·클러스터 업그레이드 · `/settings/ha` 고가용성 · `/settings/resources` 자원·CPU · `/settings/notifications` · `/settings/ai` · `/settings/security` · `/settings/hardening` 잠금·호스트 신뢰 · `/settings/certificates` · `/settings/key-providers` — 화면 안 탭 대신 설정 화면의 왼쪽 목차, [설정 화면](#설정-화면)) · 사용자·권한(`/settings/users` \| `/settings/groups` \| `/settings/roles` 역할·권한 — 옛 `/settings/menus`·`/settings/permissions`는 넘긴다 \| `/settings/realms`) · 라이선스 `/settings/license`(옛 `/settings/subscription`은 넘긴다) |
 
 - **VM 만들기는 메뉴 항목이 아니다.** 머리줄 **+ 만들기**, VM 목록의 "VM 생성", 팔레트 "VM 생성"으로 간다(`/vms/-new`). VMware
@@ -100,7 +100,7 @@
 | 노드 그룹 | 노드·클러스터 › 노드 그룹 | GPU 풀 만들기의 노드 그룹 칸(같은 대화상자) | 바로 앞 고침(GPU 화면 머리의 따로 만들기 단추를 뺌) |
 | 보안 그룹 | 방화벽 `/security-groups` | VM 빌더 NIC의 제자리 카드(같은 카드) | 그대로(같은 카드) |
 | 알림 대상 | 설정 › 알림 `/settings/notifications` | 경보 규칙 작성기의 제자리 카드(같은 카드) | 그대로(같은 카드) |
-| 스냅샷 일정 | VM 설정(빌더·편집의 스냅샷 일정 칸) | — (보호 메뉴에는 백업 일정만) | 그대로 — 집이 하나 |
+| 스냅샷 일정 | VM 설정(빌더·편집의 스냅샷 일정 칸) | 보호 › 스냅샷의 예약 탭(여러 VM에 함께, 0.1.74) | 같은 VM 설정을 보고 바꾼다 — 집은 하나 |
 
 **영역 탭은 한결같다.** 한 항목(영역)의 화면 탭 줄은 그 영역 어느 화면에서나 같은 탭·같은 차례다(노드 \| 용량 계획 \| GPU \|
 노드 그룹). 화면 자신의 보기(용량 계획의 예측·HA 대비·시뮬레이션, 이미지의 디스크 이미지·ISO·카탈로그, 풀의 목록·종류 안내, 경보의

@@ -83,6 +83,7 @@ export const ITEM_ICONS: Record<string, LucideIcon> = {
   network: Network,
   securityGroups: BrickWall,
   availability: ShieldCheck,
+  snapshots: Camera,
   backups: Archive,
   replication: RefreshCcw,
   patches: Bandage,

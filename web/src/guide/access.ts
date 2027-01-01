@@ -56,6 +56,7 @@ export const PAGE_PRIVILEGES: Readonly<Record<string, readonly Privilege[]>> = {
   haChecks: ["cluster.admin"],
   placementRules: ["cluster.admin"],
   placement: ["vm.migrate", "cluster.admin"],
+  snapshots: ["vm.snapshot", "vm.config"],
   backups: [
     "backup.create",
     "backup.restore",

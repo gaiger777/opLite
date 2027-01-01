@@ -1,0 +1,45 @@
+{
+  "snapshotPage": {
+    "intro": "모든 VM의 스냅샷과 스냅샷 예약입니다. 스냅샷은 VM과 같은 스토리지에 저장되므로 디스크 장애에 대비하려면 백업도 함께 사용하세요.",
+    "tab": { "snapshots": "스냅샷", "schedules": "예약" },
+    "vm": "VM",
+    "chooseVm": "VM 선택",
+    "noVms": "스냅샷을 생성할 권한이 있는 VM이 없습니다.",
+    "search": "이름·VM·설명 검색",
+    "emptyHint": "'스냅샷 생성'으로 지금 상태를 저장하거나, '예약 추가'로 지정한 시각마다 자동으로 생성하세요.",
+    "blocked": {
+      "ft": "무중단 이중화 사용 중",
+      "replication": "다른 노드로 복제 중",
+      "disks": "스냅샷을 지원하지 않는 디스크"
+    },
+    "by": { "label": "생성 방식", "schedule": "예약", "manual": "수동" },
+    "schedule": {
+      "add": "예약 추가",
+      "title": "스냅샷 예약",
+      "description": "선택한 VM에 같은 예약을 적용합니다. 이미 예약이 있는 VM은 새 설정으로 변경됩니다.",
+      "vms": "VM",
+      "has": "예약 있음",
+      "pick": "VM을 하나 이상 선택하세요.",
+      "excluded_one": "스냅샷을 생성할 수 없는 VM {{count}}대는 제외했습니다: {{names}}",
+      "excluded_other": "스냅샷을 생성할 수 없는 VM {{count}}대는 제외했습니다: {{names}}",
+      "when": "주기와 보존",
+      "memoryHint": "VM이 실행 중이고 모든 디스크가 qcow2일 때만 메모리도 저장합니다. 그 외에는 디스크만 저장합니다.",
+      "saved_one": "VM {{count}}대에 스냅샷 예약을 적용했습니다.",
+      "saved_other": "VM {{count}}대에 스냅샷 예약을 적용했습니다.",
+      "saveFailed": "VM {{ok}}대에 적용했습니다. 적용하지 못한 VM — {{failed}}",
+      "on": "활성",
+      "failed": "마지막 실행 실패",
+      "last": "마지막 예약 스냅샷",
+      "soon": "곧 실행",
+      "search": "VM 검색",
+      "empty": "스냅샷 예약이 없습니다.",
+      "emptyHint": "'예약 추가'에서 VM과 시각을 지정하면 스냅샷을 자동으로 생성하고, 보존 개수를 초과한 예약 스냅샷은 오래된 것부터 삭제합니다.",
+      "delete": "예약 삭제",
+      "deleteTitle_one": "VM {{count}}대의 스냅샷 예약을 삭제할까요?",
+      "deleteTitle_other": "VM {{count}}대의 스냅샷 예약을 삭제할까요?",
+      "deleteHint": "{{names}}: 새 스냅샷을 자동으로 생성하지 않습니다. 이미 생성한 스냅샷은 유지됩니다.",
+      "deleted_one": "VM {{count}}대의 스냅샷 예약을 삭제했습니다.",
+      "deleted_other": "VM {{count}}대의 스냅샷 예약을 삭제했습니다."
+    }
+  }
+}

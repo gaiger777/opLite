@@ -1,6 +1,6 @@
 import type { components } from "@/api/schema";
 import type { BackupJob, Weekday } from "@/api/types";
-import { validName } from "@/vms/form";
+import { validName } from "@/lib/validName";
 
 type Spec = BackupJob["spec"];
 type Keep = components["schemas"]["Keep"];

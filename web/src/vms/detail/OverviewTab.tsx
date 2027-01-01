@@ -11,6 +11,7 @@ import type { Vm, Volume } from "@/api/types";
 import { usePermissions, useVmCan } from "@/auth/usePermissions";
 import { newestFirst as newestBackups } from "@/backups/backups";
 import { BackupNowButton } from "@/backups/BackupNowButton";
+import { browserOffset } from "@/backups/jobs";
 import { DetailLayout, DetailSlot } from "@/components/DetailLayout";
 import { Section } from "@/components/Section";
 import { Stamp } from "@/components/Stamp";
@@ -36,6 +37,7 @@ import { sizedByLv, reservedText } from "@/storage/san";
 import { useTaskHref } from "@/tasks/taskLink";
 import { describeTask } from "@/tasks/tasks";
 import { newestFirst, TASK_TONE } from "@/tasks/TaskTable";
+import { whenText } from "@/snapshots/schedule";
 import { isBusy } from "@/vms/actions";
 import { strongContainer } from "@/vms/container";
 import { ConfidentialCard } from "@/vms/detail/ConfidentialCard";
@@ -767,7 +769,9 @@ function Protection({ vm }: { vm: Vm }) {
           <span className="text-muted-foreground">
             {" · "}
             {schedule
-              ? t("vms.overview.scheduled", { every: t(`snapshots.every.${schedule.every}`) })
+              ? t("vms.overview.scheduled", {
+                  every: whenText(t, schedule, browserOffset()),
+                })
               : t("vms.overview.unscheduled")}
           </span>
         </Row>

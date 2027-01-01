@@ -38,6 +38,7 @@ export const CHAPTERS: readonly Chapter[] = [
   {
     id: "protect",
     units: [
+      "/snapshots",
       "/backup-jobs",
       "/backups",
       "/backup-stores",

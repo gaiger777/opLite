@@ -3,11 +3,10 @@ import { lazy, type RefObject, Suspense, useEffect, useId, useRef, useState } fr
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
-import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Snapshot, Vm } from "@/api/types";
 import { useVmCan } from "@/auth/usePermissions";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { browserOffset } from "@/backups/jobs";
 import { ConsistencyBadge } from "@/components/ConsistencyBadge";
 import { ListPending } from "@/components/ListPending";
 import { useRows } from "@/components/Pager";
@@ -27,15 +26,15 @@ import {
 } from "@/components/ui/table";
 import { codeMessage } from "@/i18n/errors";
 import { formatBytes, formatTime } from "@/lib/format";
-import { trackTask } from "@/tasks/tasks";
+import { whenText } from "@/snapshots/schedule";
 import { isBusy } from "@/vms/actions";
+import { SnapshotConfirm } from "@/vms/SnapshotConfirm";
 import { snapshotSupport, snapshotTree, volumeDisk, zfsNotLatest } from "@/vms/snapshots";
 
 const SnapshotCard = lazy(() => import("@/backups/create/load").then((m) => m.loadSnapshotCard()));
 
 /** VM 상세의 스냅샷 탭: 나무 목록과 만들기·되돌리기·삭제 */
 export function VmSnapshots({ vm }: { vm: Vm }) {
-  const api = useApi();
   const { t, i18n } = useTranslation();
   const can = useVmCan(vm);
   const snapshots = useList("snapshot");
@@ -147,7 +146,7 @@ export function VmSnapshots({ vm }: { vm: Vm }) {
                     ? "snapshots.scheduleMemory"
                     : "snapshots.schedule",
                   {
-                    every: t(`snapshots.every.${schedule.every}`),
+                    every: whenText(t, schedule, browserOffset()),
                     keep: schedule.keep,
                   },
                 )
@@ -306,45 +305,15 @@ export function VmSnapshots({ vm }: { vm: Vm }) {
         </TableBody>
       </Table>
       {paged.pager}
-      <ConfirmDialog
-        open={confirmOpen && confirm?.action === "revert"}
-        onOpenChange={setConfirmOpen}
-        returnFocus={opener}
-        title={t("snapshots.revertTitle", { vm: vm.name, name: confirm?.snapshot.spec.name })}
-        description={t(
-          confirm?.snapshot.spec.memory
-            ? "snapshots.revertDescriptionMemory"
-            : "snapshots.revertDescription",
-          { vm: vm.name },
-        )}
-        confirmLabel={t("snapshots.revert")}
-        onConfirm={async () => {
-          const { snapshot } = confirm!;
-          const task = await call(
-            api.POST("/vms/{key}/snapshots/{name}/revert", {
-              params: { path: { key: vm.id, name: snapshot.id } },
-            }),
-          );
-          trackTask(task, t("snapshots.op.revert", { vm: vm.name, name: snapshot.spec.name }));
-        }}
-      />
-      <ConfirmDialog
-        open={confirmOpen && confirm?.action === "delete"}
-        onOpenChange={setConfirmOpen}
-        returnFocus={opener}
-        title={t("snapshots.deleteTitle", { name: confirm?.snapshot.spec.name })}
-        description={t("snapshots.deleteDescription")}
-        confirmLabel={t("common.delete")}
-        onConfirm={async () => {
-          const { snapshot } = confirm!;
-          const task = await call(
-            api.DELETE("/vms/{key}/snapshots/{name}", {
-              params: { path: { key: vm.id, name: snapshot.id } },
-            }),
-          );
-          trackTask(task, t("snapshots.op.delete", { vm: vm.name, name: snapshot.spec.name }));
-        }}
-      />
+      {confirm && (
+        <SnapshotConfirm
+          vm={vm}
+          {...confirm}
+          open={confirmOpen}
+          onOpenChange={setConfirmOpen}
+          returnFocus={opener}
+        />
+      )}
     </section>
   );
 }
